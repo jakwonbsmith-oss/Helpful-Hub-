@@ -1,4 +1,8 @@
-import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
+import { z } from "zod";
+type Ctx = { db: <T>() => any; invalidateQueries: () => void; tool: { weather: (q: string, opts?: any) => Promise<any> } };
+type ActionsModule = Record<string, any>;
+const defineAction = <T>(def: T): T => def;
+
 import { and, asc, eq } from "drizzle-orm";
 import * as schema from "./schema";
 
