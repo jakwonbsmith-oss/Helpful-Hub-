@@ -1,4 +1,4 @@
-import { createClient } from "@libsql/client";
+import { createClient } from "@libsql/client/web";
 import { drizzle } from "drizzle-orm/libsql";
 import { readdirSync, readFileSync, existsSync } from "fs";
 import path from "path";
@@ -6,9 +6,10 @@ import * as schema from "./src/schema";
 import { Actions } from "./src/actions";
 
 const client = createClient({
-  url: process.env.TURSO_DATABASE_URL!,
-  authToken: process.env.TURSO_AUTH_TOKEN,
+  url: process.env.TURSO_DATABASE_URL!.trim().replace(/^libsql:\/\//, "https://"),
+  authToken: process.env.TURSO_AUTH_TOKEN?.trim(),
 });
+
 
 await client.execute(`CREATE TABLE IF NOT EXISTS _migrations (name TEXT PRIMARY KEY);`);
 const appliedRows = await client.execute("SELECT name FROM _migrations");
