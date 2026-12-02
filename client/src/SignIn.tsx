@@ -486,13 +486,8 @@ export function SignInGate({
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setGoogleOpen(true)}
-              className="mt-4 flex w-full items-center justify-center gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 font-black"
-            >
-              <GoogleMark /> Continue with Google
-            </button>
+                        <div ref={googleBtnRef} className="mt-4 flex min-h-[44px] w-full justify-center" />
+
 
             <div className="my-4 flex items-center gap-3 text-sm font-bold text-[var(--dim)]" aria-hidden="true">
               <span className="h-px flex-1 bg-[var(--border)]" />
@@ -509,7 +504,7 @@ export function SignInGate({
                     id="signin-name"
                     type="text"
                     autoComplete="name"
-                    placeholder="e.g. Jakwon Smith"
+                    placeholder="e.g. John Smith"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     className={inputCls}
@@ -614,51 +609,7 @@ export function SignInGate({
         )}
       </section>
 
-      {googleOpen ? (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-labelledby="google-chooser-title">
-          <div className="w-full max-w-sm rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <GoogleMark />
-                <div>
-                  <h2 id="google-chooser-title" className="font-black">Choose an account</h2>
-                  <p className="text-sm font-semibold text-[var(--dim)]">
-                    to continue to Helpful Hub — this opens (or creates) your Helpful Hub account
-                    for that email; no Google password is asked for here
-                  </p>
-                </div>
-              </div>
-              <button type="button" aria-label="Close" onClick={() => setGoogleOpen(false)} className="grid h-9 w-9 place-items-center rounded-lg bg-[var(--surface-2)]">
-                <X size={18} />
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => void googleSignIn()}
-              disabled={busy}
-              className="mt-4 flex w-full items-center gap-3 rounded-2xl border border-[var(--border)] px-3 py-3 text-left disabled:opacity-60"
-            >
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[var(--accent)] font-black text-white">
-                {initials("Jakwon Smith", "jakwonbsmith@gmail.com")}
-              </span>
-              <span className="min-w-0">
-                <span className="block truncate font-black">Jakwon Smith</span>
-                <span className="block truncate text-sm font-semibold text-[var(--dim)]">jakwonbsmith@gmail.com</span>
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setGoogleOpen(false)}
-              className="mt-2 flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left font-bold text-[var(--dim)]"
-            >
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[var(--surface-2)] text-[var(--dim)]">
-                <User size={19} aria-hidden="true" />
-              </span>
-              Use another account — sign in with email below
-            </button>
-          </div>
-        </div>
-      ) : null}
+      
     </div>
   );
 }
