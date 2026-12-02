@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+
 import { Eye, EyeOff, Home, Moon, Sun, Ticket, User, X } from "lucide-react";
 import { FIELDS } from "./fields";
 
