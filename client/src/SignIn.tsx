@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from "react";
 import { Eye, EyeOff, Home, Moon, Sun, Ticket, User, X } from "lucide-react";
-import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
+import { FIELDS } from "./fields";
+
 import type { Actions } from "../../server/src/actions";
 import homeInteriorUrl from "./assets/home-interior.jpg";
 import { api, type ApiResponse } from "./api";
 
-const FIELDS = actionFields<typeof Actions>();
+
 
 export type AuthUser = {
   id?: number;
