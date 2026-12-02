@@ -167,26 +167,57 @@ export function SignInGate({
     }, 400);
   };
 
-  const googleSignIn = async () => {
-    setGoogleOpen(false);
-    setFormError("");
-    setBusy(true);
-    try {
-      const account = await api.googleAccount({
-        name: "Jakwon Smith",
-        email: "jakwonbsmith@gmail.com",
+    useEffect(() => {
+    if (view !== "auth") return;
+    const clientId = "://googleusercontent.com";
+
+    const handleCredential = async (response: { credential?: string }) => {
+      if (!response.credential) return;
+      setFormError("");
+      setBusy(true);
+      try {
+        const payload = JSON.parse(
+          atob(response.credential.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/")),
+        ) as { name?: string; email?: string };
+        if (!payload.email) throw new Error("Google didn't return an email.");
+        const account = await api.googleAccount({
+          name: payload.name || payload.email.split("@")[0] || "User",
+          email: payload.email,
+        });
+        setBusy(false);
+        onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role });
+      } catch (err) {
+        setBusy(false);
+        setFormError(
+          err instanceof Error && err.message
+            ? err.message
+            : "Google sign-in didn't work. Try again, or sign in with email.",
+        );
+      }
+    };
+
+    const initGoogle = () => {
+      const g = (window as unknown as { google?: { accounts?: { id?: { initialize: (c: unknown) => void; renderButton: (el: HTMLElement, o: unknown) => void } } } }).google;
+      if (!g?.accounts?.id || !googleBtnRef.current) return false;
+      g.accounts.id.initialize({ client_id: clientId, callback: handleCredential });
+      googleBtnRef.current.innerHTML = "";
+      g.accounts.id.renderButton(googleBtnRef.current, {
+        theme: theme === "dark" ? "filled_black" : "outline",
+        size: "large",
+        width: 340,
+        text: "continue_with",
       });
-      setBusy(false);
-      onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role });
-    } catch (err) {
-      setBusy(false);
-      setFormError(
-        err instanceof Error && err.message
-          ? err.message
-          : "Google sign-in didn't work. Try again, or sign in with email.",
-      );
+      return true;
+    };
+
+    if (!initGoogle()) {
+      const timer = window.setInterval(() => {
+        if (initGoogle()) window.clearInterval(timer);
+      }, 250);
+      return () => window.clearInterval(timer);
     }
-  };
+  }, [view, theme, onSignIn]);
+
 
   const checkJoinCode = async (e: FormEvent) => {
     e.preventDefault();
