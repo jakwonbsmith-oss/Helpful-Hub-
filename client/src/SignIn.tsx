@@ -169,7 +169,7 @@ export function SignInGate({
 
     useEffect(() => {
     if (view !== "auth") return;
-    const clientId = 475985197461-fej4mi0hs0co72l9h7olr92k7281d7eu• .apps.googleusercontent.com
+    const clientId = "475985197461-fej4mi0hs0co72l9h7olr92k7281d7eu.apps.googleusercontent.com";
 
 
     const handleCredential = async (response: { credential?: string }) => {
