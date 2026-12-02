@@ -1,0 +1,2139 @@
+import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
+import { and, asc, eq } from "drizzle-orm";
+import * as schema from "./schema";
+
+const dateStr = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD");
+/** Today as YYYY-MM-DD in the server's local time — past dates are not
+    allowed for dated items (events, chores, meals, expenses). */
+function todayKeyServer(): string {
+  const n = new Date();
+  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`;
+}
+const futureDateStr = dateStr.refine((v) => v >= todayKeyServer(), {
+  message: "date must be today or in the future — past dates are not allowed",
+});
+const timeStr = z.string().regex(/^\d{2}:\d{2}$/, "time must be HH:MM");
+const monthStr = z
+  .string()
+  .regex(/^\d{4}-(0[1-9]|1[0-2])$/, "month must be YYYY-MM");
+const futureMonthStr = monthStr.refine((v) => v >= todayKeyServer().slice(0, 7), {
+  message: "starting month must be this month or in the future — past months are not allowed",
+});
+const colorStr = z.string().trim().min(1).max(32);
+
+const memberOut = z.object({
+  id: z.number(),
+  name: z.string(),
+  color: z.string(),
+});
+const eventOut = z.object({
+  id: z.number(),
+  title: z.string(),
+  date: z.string(),
+  time: z.string(),
+  color: z.string(),
+  memberId: z.number().nullable(),
+  notes: z.string(),
+});
+const mealOut = z.object({
+  id: z.number(),
+  date: z.string(),
+  slot: z.enum(["breakfast", "lunch", "dinner"]),
+  dish: z.string(),
+});
+const choreRecurrence = z.enum([
+  "none",
+  "daily",
+  "weekly",
+  "biweekly",
+  "monthly",
+  "custom_days",
+  "every_n_days",
+]);
+const choreOut = z.object({
+  id: z.number(),
+  title: z.string(),
+  assigneeMemberId: z.number().nullable(),
+  dueDate: z.string(),
+  priority: z.enum(["low", "normal", "high"]),
+  recurrence: choreRecurrence,
+  recurrenceDays: z.string().nullable(),
+  recurrenceIntervalDays: z.number().nullable(),
+  done: z.boolean(),
+});
+
+/* ------------------------- Chore recurrence helpers ------------------------ */
+/** Weekday index Mon=0..Sun=6 for a YYYY-MM-DD key (household wall-clock). */
+function weekdayMon0(key: string): number {
+  const [y = 1970, m = 1, d = 1] = key.split("-").map(Number);
+  return (new Date(y, m - 1, d).getDay() + 6) % 7;
+}
+function addDaysKey(key: string, n: number): string {
+  const [y = 1970, m = 1, d = 1] = key.split("-").map(Number);
+  const dt = new Date(y, m - 1, d + n);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+}
+function addMonthKey(key: string): string {
+  const [y = 1970, m = 1, d = 1] = key.split("-").map(Number);
+  const daysInNext = new Date(y, m + 1, 0).getDate();
+  const dt = new Date(y, m, Math.min(d, daysInNext));
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+}
+/** One step forward from `fromKey` under the recurrence rule. */
+function stepRecurrence(
+  fromKey: string,
+  recurrence: string,
+  days: Set<number>,
+  intervalDays: number | null,
+): string {
+  switch (recurrence) {
+    case "daily":
+      return addDaysKey(fromKey, 1);
+    case "weekly":
+      return addDaysKey(fromKey, 7);
+    case "biweekly":
+      return addDaysKey(fromKey, 14);
+    case "monthly":
+      return addMonthKey(fromKey);
+    case "every_n_days":
+      return addDaysKey(fromKey, Math.max(2, intervalDays ?? 2));
+    case "custom_days": {
+      // Next day (1..7 ahead) whose weekday is one of the chosen days.
+      for (let n = 1; n <= 7; n++) {
+        const cand = addDaysKey(fromKey, n);
+        if (days.has(weekdayMon0(cand))) return cand;
+      }
+      return addDaysKey(fromKey, 7);
+    }
+    default:
+      return fromKey;
+  }
+}
+/**
+ * The next due date for a recurring chore after the occurrence due on
+ * `dueKey` is checked off: step forward from that due date, skipping any
+ * occurrences already in the past so a late check-off lands on the next
+ * upcoming day instead of instantly being overdue again.
+ */
+function nextRecurringDueKey(
+  dueKey: string,
+  recurrence: string,
+  recurrenceDays: string | null,
+  intervalDays: number | null,
+): string {
+  const days = new Set(
+    (recurrenceDays ?? "")
+      .split(",")
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6),
+  );
+  const today = todayKeyServer();
+  let next = stepRecurrence(dueKey, recurrence, days, intervalDays);
+  for (let i = 0; i < 400 && next < today; i++) {
+    next = stepRecurrence(next, recurrence, days, intervalDays);
+  }
+  return next;
+}
+/** Normalise the recurrence fields a client sends into stored values. */
+function normaliseRecurrence(args: {
+  recurrence: z.infer<typeof choreRecurrence>;
+  recurrenceDays?: string | null;
+  recurrenceIntervalDays?: number | null;
+}): { recurrence: z.infer<typeof choreRecurrence>; recurrenceDays: string | null; recurrenceIntervalDays: number | null } {
+  if (args.recurrence === "custom_days") {
+    const days = [
+      ...new Set(
+        (args.recurrenceDays ?? "")
+          .split(",")
+          .map((s) => Number(s.trim()))
+          .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6),
+      ),
+    ].sort((a, b) => a - b);
+    if (days.length === 0) {
+      throw new Error("Pick at least one day of the week for a by-day chore.");
+    }
+    return { recurrence: "custom_days", recurrenceDays: days.join(","), recurrenceIntervalDays: null };
+  }
+  if (args.recurrence === "every_n_days") {
+    const n = args.recurrenceIntervalDays ?? 2;
+    if (!Number.isInteger(n) || n < 2 || n > 365) {
+      throw new Error("Repeat interval must be between 2 and 365 days.");
+    }
+    return { recurrence: "every_n_days", recurrenceDays: null, recurrenceIntervalDays: n };
+  }
+  return { recurrence: args.recurrence, recurrenceDays: null, recurrenceIntervalDays: null };
+}
+const listItemOut = z.object({
+  id: z.number(),
+  listId: z.number(),
+  text: z.string(),
+  done: z.boolean(),
+});
+const listOut = z.object({
+  id: z.number(),
+  name: z.string(),
+  items: z.array(listItemOut),
+});
+const expenseOut = z.object({
+  id: z.number(),
+  label: z.string(),
+  amountCents: z.number(),
+  category: z.string(),
+  date: z.string(),
+  memberId: z.number().nullable(),
+  shared: z.boolean(),
+});
+const capOut = z.object({
+  category: z.string(),
+  capCents: z.number(),
+});
+const billOut = z.object({
+  id: z.number(),
+  name: z.string(),
+  amountCents: z.number(),
+  category: z.string(),
+  memberId: z.number().nullable(),
+  shared: z.boolean(),
+  dueDay: z.number().nullable(),
+  startMonth: z.string().nullable(),
+  createdAtMs: z.number(),
+});
+const billPaymentOut = z.object({
+  id: z.number(),
+  billId: z.number(),
+  monthKey: z.string(),
+});
+
+const reminderOut = z.object({
+  id: z.number(),
+  itemType: z.enum(["event", "chore", "bill", "meal"]),
+  itemKey: z.string(),
+  offsetMinutes: z.number(),
+});
+const reminderDismissalOut = z.object({
+  id: z.number(),
+  reminderId: z.number(),
+  occurrenceKey: z.string(),
+});
+const vehicleOut = z.object({
+  id: z.number(),
+  name: z.string(),
+  year: z.number().nullable(),
+  make: z.string(),
+  model: z.string(),
+  mileage: z.number().nullable(),
+  notes: z.string(),
+});
+const autoTaskOut = z.object({
+  id: z.number(),
+  vehicleId: z.number(),
+  title: z.string(),
+  dueDate: z.string(),
+  dueMileage: z.number().nullable(),
+  costCents: z.number().nullable(),
+  notes: z.string(),
+  done: z.boolean(),
+  completedDate: z.string().nullable(),
+});
+
+const HOME_HUB_SECTION_IDS = [
+  "weather",
+  "pastDue",
+  "auto",
+  "week",
+  "schedule",
+  "meals",
+  "chores",
+  "bills",
+  "weekAhead",
+  "listsBudget",
+] as const;
+type HomeHubSectionId = (typeof HOME_HUB_SECTION_IDS)[number];
+const homeHubSectionId = z.enum(HOME_HUB_SECTION_IDS);
+
+function parseHomeHubLayout(raw: string | undefined): {
+  order: HomeHubSectionId[];
+  hidden: HomeHubSectionId[];
+} {
+  let parsedOrder: string[] = [];
+  let parsedHidden: string[] = [];
+  if (raw) {
+    try {
+      const j = JSON.parse(raw) as { order?: unknown; hidden?: unknown };
+      if (Array.isArray(j.order)) parsedOrder = j.order.filter((x): x is string => typeof x === "string");
+      if (Array.isArray(j.hidden)) parsedHidden = j.hidden.filter((x): x is string => typeof x === "string");
+    } catch {
+      /* corrupted layout falls back to defaults */
+    }
+  }
+  const isId = (v: string): v is HomeHubSectionId =>
+    (HOME_HUB_SECTION_IDS as readonly string[]).includes(v);
+  const seen = new Set<string>();
+  const order: HomeHubSectionId[] = [];
+  for (const id of parsedOrder) {
+    if (isId(id) && !seen.has(id)) {
+      seen.add(id);
+      order.push(id);
+    }
+  }
+  for (const id of HOME_HUB_SECTION_IDS) {
+    if (!seen.has(id)) order.push(id);
+  }
+  const hiddenSeen = new Set<string>();
+  const hidden: HomeHubSectionId[] = [];
+  for (const id of parsedHidden) {
+    if (isId(id) && !hiddenSeen.has(id)) {
+      hiddenSeen.add(id);
+      hidden.push(id);
+    }
+  }
+  return { order, hidden };
+}
+
+/* ------------------------- Accounts & invites ------------------------- */
+/* Multiple people can log in: each person has their own account (name,
+   email, salted password hash) stored on the server, and every account
+   opens the same shared household hub. The invite loop: a signed-in
+   person creates an invite code, shares it, and the invited person
+   joins with that code and their own new login — then they can invite
+   the next person. Passwords are never stored in plain text. */
+
+const accountOut = z.object({
+  id: z.number(),
+  name: z.string(),
+  email: z.string(),
+  role: z.enum(["owner", "member"]),
+  invitedByName: z.string().nullable(),
+  createdAtMs: z.number(),
+  lastLoginAtMs: z.number().nullable(),
+});
+const inviteOut = z.object({
+  id: z.number(),
+  code: z.string(),
+  createdByName: z.string(),
+  inviteeName: z.string().nullable(),
+  inviteeEmail: z.string().nullable(),
+  status: z.enum(["pending", "accepted", "revoked"]),
+  acceptedByName: z.string().nullable(),
+  createdAtMs: z.number(),
+});
+const authResponse = z.object({
+  id: z.number(),
+  name: z.string(),
+  email: z.string(),
+  role: z.enum(["owner", "member"]),
+});
+const inviteCheckResponse = z.object({
+  valid: z.boolean(),
+  inviterName: z.string().nullable(),
+  householdName: z.string().nullable(),
+  inviteeName: z.string().nullable(),
+  inviteeEmail: z.string().nullable(),
+  message: z.string(),
+});
+const createInviteResponse = z.object({ id: z.number(), code: z.string() });
+
+function normaliseEmail(v: string): string {
+  return v.trim().toLowerCase();
+}
+function randomHex(bytes: number): string {
+  const arr = new Uint8Array(bytes);
+  crypto.getRandomValues(arr);
+  return [...arr].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function hashPassword(password: string, salt: string): Promise<string> {
+  const buf = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(`${salt}:${password}`),
+  );
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+const INVITE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+function newInviteCode(): string {
+  const arr = new Uint8Array(6);
+  crypto.getRandomValues(arr);
+  const body = [...arr].map((b) => INVITE_ALPHABET[b % INVITE_ALPHABET.length] ?? "A").join("");
+  return `HUB-${body}`;
+}
+function normaliseInviteCode(v: string): string {
+  return v.trim().toUpperCase().replace(/[\s_]+/g, "-");
+}
+type AccountRow = typeof schema.accounts.$inferSelect;
+function toAccountOut(a: AccountRow): z.infer<typeof accountOut> {
+  return {
+    id: a.id,
+    name: a.name,
+    email: a.email,
+    role: a.role,
+    invitedByName: a.invitedByName ?? null,
+    createdAtMs: a.createdAt.getTime(),
+    lastLoginAtMs: a.lastLoginAt ? a.lastLoginAt.getTime() : null,
+  };
+}
+async function createAccountRow(
+  ctx: Ctx,
+  args: { name: string; email: string; password: string; invitedByName: string | null },
+): Promise<z.infer<typeof authResponse>> {
+  const db = ctx.db<typeof schema>();
+  const email = normaliseEmail(args.email);
+  const existing = await db
+    .select()
+    .from(schema.accounts)
+    .where(eq(schema.accounts.email, email));
+  if (existing[0]) {
+    throw new Error(
+      "An account with that email already exists — sign in with it instead, or use a different email.",
+    );
+  }
+  const all = await db.select({ id: schema.accounts.id }).from(schema.accounts);
+  const role: "owner" | "member" = all.length === 0 ? "owner" : "member";
+  const salt = randomHex(16);
+  const passwordHash = await hashPassword(args.password, salt);
+  const rows = await db
+    .insert(schema.accounts)
+    .values({
+      name: args.name.trim(),
+      email,
+      passwordHash,
+      passwordSalt: salt,
+      role,
+      invitedByName: args.invitedByName,
+      lastLoginAt: new Date(),
+    })
+    .returning();
+  const row = rows[0];
+  if (!row) throw new Error("That account couldn't be created. Try again.");
+  ctx.invalidateQueries();
+  return { id: row.id, name: row.name, email: row.email, role: row.role };
+}
+
+const hubResponse = z.object({
+  homeHubOrder: z.array(z.string()),
+  homeHubHidden: z.array(z.string()),
+  members: z.array(memberOut),
+  events: z.array(eventOut),
+  meals: z.array(mealOut),
+  chores: z.array(choreOut),
+  lists: z.array(listOut),
+  expenses: z.array(expenseOut),
+  monthlyBudgetCents: z.number().nullable(),
+  categoryCaps: z.array(capOut),
+  bills: z.array(billOut),
+  billPayments: z.array(billPaymentOut),
+  weatherLocation: z.string().nullable(),
+  reminders: z.array(reminderOut),
+  reminderDismissals: z.array(reminderDismissalOut),
+  vehicles: z.array(vehicleOut),
+  autoTasks: z.array(autoTaskOut),
+  householdName: z.string().nullable(),
+  tipJarUrl: z.string().nullable(),
+  tipJarHidden: z.boolean(),
+  contactEmail: z.string().nullable(),
+  accounts: z.array(accountOut),
+  invites: z.array(inviteOut),
+});
+
+const weatherDayOut = z.object({
+  date: z.string().nullable(),
+  summary: z.string().nullable(),
+  high: z.number().nullable(),
+  low: z.number().nullable(),
+  precipitationChance: z.number().nullable(),
+});
+const weatherSourceOut = z.object({ title: z.string(), url: z.string() });
+const weatherResponse = z.object({
+  savedLocation: z.string().nullable(),
+  location: z.string().nullable(),
+  summary: z.string().nullable(),
+  temperature: z.number().nullable(),
+  unit: z.string(),
+  description: z.string().nullable(),
+  feelsLike: z.number().nullable(),
+  high: z.number().nullable(),
+  low: z.number().nullable(),
+  humidityPercent: z.number().nullable(),
+  precipitationChance: z.number().nullable(),
+  wind: z.string().nullable(),
+  forecast: z.array(weatherDayOut),
+  alerts: z.array(z.string()),
+  sources: z.array(weatherSourceOut),
+  error: z.string().nullable(),
+});
+
+async function deleteRemindersFor(ctx: Ctx, itemType: string, itemKey: string) {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.reminders)
+    .where(and(eq(schema.reminders.itemType, itemType), eq(schema.reminders.itemKey, itemKey)));
+  for (const r of rows) {
+    await db.delete(schema.reminderDismissals).where(eq(schema.reminderDismissals.reminderId, r.id));
+  }
+  if (rows.length > 0) {
+    await db
+      .delete(schema.reminders)
+      .where(and(eq(schema.reminders.itemType, itemType), eq(schema.reminders.itemKey, itemKey)));
+  }
+}
+
+const okResponse = z.object({ ok: z.literal(true) });
+const idResponse = z.object({ id: z.number() });
+
+export const Actions = {
+  getHub: defineAction({
+    description:
+      "Returns the full household hub state: family members, events, meal plans, chores, lists with items, expenses, the monthly budget target, recurring bills, vehicles and auto maintenance tasks, and which monthly bill occurrences are marked paid.",
+    request: z.object({}),
+    response: hubResponse,
+    async handler(ctx): Promise<z.infer<typeof hubResponse>> {
+      const db = ctx.db<typeof schema>();
+      const [members, events, meals, chores, lists, items, expenses, budget, caps, bills, payments, weatherLoc, reminderRows, dismissalRows, vehicleRows, autoTaskRows, householdNameRows, homeLayoutRows, tipJarRows, contactRows, tipJarHiddenRows, accountRows, inviteRows] =
+        await Promise.all([
+          db.select().from(schema.familyMembers).orderBy(asc(schema.familyMembers.id)),
+          db.select().from(schema.events).orderBy(asc(schema.events.date), asc(schema.events.time)),
+          db.select().from(schema.mealPlans).orderBy(asc(schema.mealPlans.date)),
+          db.select().from(schema.chores).orderBy(asc(schema.chores.dueDate), asc(schema.chores.id)),
+          db.select().from(schema.lists).orderBy(asc(schema.lists.id)),
+          db.select().from(schema.listItems).orderBy(asc(schema.listItems.id)),
+          db.select().from(schema.expenses).orderBy(asc(schema.expenses.date), asc(schema.expenses.id)),
+          db.select().from(schema.settings).where(eq(schema.settings.key, "monthly_budget_cents")),
+          db.select().from(schema.categoryCaps).orderBy(asc(schema.categoryCaps.category)),
+          db.select().from(schema.bills).orderBy(asc(schema.bills.id)),
+          db.select().from(schema.billPayments).orderBy(asc(schema.billPayments.id)),
+          db.select().from(schema.settings).where(eq(schema.settings.key, "weather_location")),
+          db.select().from(schema.reminders).orderBy(asc(schema.reminders.id)),
+          db.select().from(schema.reminderDismissals).orderBy(asc(schema.reminderDismissals.id)),
+          db.select().from(schema.vehicles).orderBy(asc(schema.vehicles.id)),
+          db.select().from(schema.autoTasks).orderBy(asc(schema.autoTasks.dueDate), asc(schema.autoTasks.id)),
+          db.select().from(schema.settings).where(eq(schema.settings.key, "household_name")),
+          db.select().from(schema.settings).where(eq(schema.settings.key, "home_hub_layout")),
+          db.select().from(schema.settings).where(eq(schema.settings.key, "tip_jar_url")),
+          db.select().from(schema.settings).where(eq(schema.settings.key, "contact_email")),
+          db.select().from(schema.settings).where(eq(schema.settings.key, "tip_jar_hidden")),
+          db.select().from(schema.accounts).orderBy(asc(schema.accounts.id)),
+          db.select().from(schema.invites).orderBy(asc(schema.invites.id)),
+        ]);
+      const budgetRow = budget[0];
+      const parsed = budgetRow ? Number.parseInt(budgetRow.value, 10) : NaN;
+      const weatherLocation = weatherLoc[0]?.value?.trim() ? weatherLoc[0].value.trim() : null;
+      const householdName = householdNameRows[0]?.value?.trim() ? householdNameRows[0].value.trim() : null;
+      const tipJarUrl = tipJarRows[0]?.value?.trim() ? tipJarRows[0].value.trim() : null;
+      const tipJarHidden = tipJarHiddenRows[0]?.value?.trim() === "1";
+      const contactEmail = contactRows[0]?.value?.trim() ? contactRows[0].value.trim() : null;
+      const homeLayout = parseHomeHubLayout(homeLayoutRows[0]?.value);
+      return {
+        homeHubOrder: homeLayout.order as string[],
+        homeHubHidden: homeLayout.hidden as string[],
+        members: members.map((m) => ({ id: m.id, name: m.name, color: m.color })),
+        events: events.map((e) => ({
+          id: e.id,
+          title: e.title,
+          date: e.date,
+          time: e.time,
+          color: e.color,
+          memberId: e.memberId ?? null,
+          notes: e.notes,
+        })),
+        meals: meals.map((m) => ({ id: m.id, date: m.date, slot: m.slot, dish: m.dish })),
+        chores: chores.map((c) => ({
+          id: c.id,
+          title: c.title,
+          assigneeMemberId: c.assigneeMemberId ?? null,
+          dueDate: c.dueDate,
+          priority: c.priority,
+          recurrence: c.recurrence,
+          recurrenceDays: c.recurrenceDays ?? null,
+          recurrenceIntervalDays: c.recurrenceIntervalDays ?? null,
+          done: c.done === 1,
+        })),
+        lists: lists.map((l) => ({
+          id: l.id,
+          name: l.name,
+          items: items
+            .filter((i) => i.listId === l.id)
+            .map((i) => ({ id: i.id, listId: i.listId, text: i.text, done: i.done === 1 })),
+        })),
+        expenses: expenses.map((e) => ({
+          id: e.id,
+          label: e.label,
+          amountCents: e.amountCents,
+          category: e.category,
+          date: e.date,
+          memberId: e.memberId ?? null,
+          shared: e.isShared === 1,
+        })),
+        monthlyBudgetCents: Number.isFinite(parsed) ? parsed : null,
+        categoryCaps: caps.map((c) => ({ category: c.category, capCents: c.capCents })),
+        bills: bills.map((b) => ({
+          id: b.id,
+          name: b.name,
+          amountCents: b.amountCents,
+          category: b.category,
+          memberId: b.memberId ?? null,
+          shared: b.isShared === 1,
+          dueDay: b.dueDay ?? null,
+          startMonth: b.startMonth ?? null,
+          createdAtMs: b.createdAt.getTime(),
+        })),
+        billPayments: payments.map((p) => ({
+          id: p.id,
+          billId: p.billId,
+          monthKey: p.monthKey,
+        })),
+        weatherLocation,
+        reminders: reminderRows
+          .filter(
+            (r): r is typeof r & { itemType: "event" | "chore" | "bill" | "meal" } =>
+              r.itemType === "event" || r.itemType === "chore" || r.itemType === "bill" || r.itemType === "meal",
+          )
+          .map((r) => ({
+            id: r.id,
+            itemType: r.itemType,
+            itemKey: r.itemKey,
+            offsetMinutes: r.offsetMinutes,
+          })),
+        reminderDismissals: dismissalRows.map((d) => ({
+          id: d.id,
+          reminderId: d.reminderId,
+          occurrenceKey: d.occurrenceKey,
+        })),
+        vehicles: vehicleRows.map((v) => ({
+          id: v.id,
+          name: v.name,
+          year: v.year ?? null,
+          make: v.make,
+          model: v.model,
+          mileage: v.mileage ?? null,
+          notes: v.notes,
+        })),
+        autoTasks: autoTaskRows.map((t) => ({
+          id: t.id,
+          vehicleId: t.vehicleId,
+          title: t.title,
+          dueDate: t.dueDate,
+          dueMileage: t.dueMileage ?? null,
+          costCents: t.costCents ?? null,
+          notes: t.notes,
+          done: t.done === 1,
+          completedDate: t.completedDate ?? null,
+        })),
+        householdName,
+        tipJarUrl,
+        tipJarHidden,
+        contactEmail,
+        accounts: accountRows.map(toAccountOut),
+        invites: inviteRows.map((i) => ({
+          id: i.id,
+          code: i.code,
+          createdByName: i.createdByName,
+          inviteeName: i.inviteeName ?? null,
+          inviteeEmail: i.inviteeEmail ?? null,
+          status: i.status,
+          acceptedByName: i.acceptedByName ?? null,
+          createdAtMs: i.createdAt.getTime(),
+        })),
+      };
+    },
+  }),
+
+  registerAccount: defineAction({
+    description:
+      "Creates a new login account for the hub (name, email, password). Each person gets their own account and password; every account opens the same shared household hub. The first account created becomes the owner. Fails if the email already has an account.",
+    request: z.object({
+      name: z.string().trim().min(2).max(60),
+      email: z.string().trim().email().max(200),
+      password: z.string().min(8).max(200),
+    }),
+    response: authResponse,
+    async handler(ctx, args): Promise<z.infer<typeof authResponse>> {
+      return createAccountRow(ctx, { ...args, invitedByName: null });
+    },
+  }),
+
+  loginAccount: defineAction({
+    description:
+      "Signs in with an existing account's email and password and returns that account. Fails when no account exists for the email or the password doesn't match, so the sign-in page can point the person to Create account or Join with an invite code.",
+    request: z.object({
+      email: z.string().trim().email().max(200),
+      password: z.string().min(1).max(200),
+    }),
+    response: authResponse,
+    async handler(ctx, args): Promise<z.infer<typeof authResponse>> {
+      const db = ctx.db<typeof schema>();
+      const email = normaliseEmail(args.email);
+      const rows = await db
+        .select()
+        .from(schema.accounts)
+        .where(eq(schema.accounts.email, email));
+      const account = rows[0];
+      if (!account) {
+        throw new Error(
+          "No account for that email yet — create an account, or join with an invite code if someone invited you.",
+        );
+      }
+      const hash = await hashPassword(args.password, account.passwordSalt);
+      if (hash !== account.passwordHash) {
+        throw new Error("That password doesn't match this account. Check it and try again.");
+      }
+      await db
+        .update(schema.accounts)
+        .set({ lastLoginAt: new Date() })
+        .where(eq(schema.accounts.id, account.id));
+      ctx.invalidateQueries();
+      return { id: account.id, name: account.name, email: account.email, role: account.role };
+    },
+  }),
+
+  googleAccount: defineAction({
+    description:
+      "Finds the account for a Google sign-in email, creating one (with an unusable random password) the first time, and returns it. Used by the Continue with Google button so that sign-in is a real server account too.",
+    request: z.object({
+      name: z.string().trim().min(1).max(60),
+      email: z.string().trim().email().max(200),
+    }),
+    response: authResponse,
+    async handler(ctx, args): Promise<z.infer<typeof authResponse>> {
+      const db = ctx.db<typeof schema>();
+      const email = normaliseEmail(args.email);
+      const rows = await db
+        .select()
+        .from(schema.accounts)
+        .where(eq(schema.accounts.email, email));
+      const account = rows[0];
+      if (account) {
+        await db
+          .update(schema.accounts)
+          .set({ lastLoginAt: new Date() })
+          .where(eq(schema.accounts.id, account.id));
+        ctx.invalidateQueries();
+        return { id: account.id, name: account.name, email: account.email, role: account.role };
+      }
+      return createAccountRow(ctx, {
+        name: args.name,
+        email,
+        password: randomHex(24),
+        invitedByName: null,
+      });
+    },
+  }),
+
+  createInvite: defineAction({
+    description:
+      "Creates an invite into the hub for the invite loop: returns a shareable invite code (like HUB-K7M2QX). The signed-in person shares the code however they like; the invited person enters it on the sign-in page and creates their own login. Optionally addressed to one person's name/email.",
+    request: z.object({
+      createdByName: z.string().trim().min(1).max(60),
+      createdByEmail: z.string().trim().email().max(200),
+      inviteeName: z.string().trim().max(60).default(""),
+      inviteeEmail: z.string().trim().max(200).default(""),
+    }),
+    response: createInviteResponse,
+    async handler(ctx, args): Promise<z.infer<typeof createInviteResponse>> {
+      const db = ctx.db<typeof schema>();
+      if (args.inviteeEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(args.inviteeEmail)) {
+        throw new Error("That invite email doesn't look right. Check it, or leave it blank to invite anyone with the code.");
+      }
+      let code = newInviteCode();
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const clash = await db
+          .select({ id: schema.invites.id })
+          .from(schema.invites)
+          .where(eq(schema.invites.code, code));
+        if (!clash[0]) break;
+        code = newInviteCode();
+      }
+      const rows = await db
+        .insert(schema.invites)
+        .values({
+          code,
+          createdByName: args.createdByName,
+          createdByEmail: normaliseEmail(args.createdByEmail),
+          inviteeName: args.inviteeName ? args.inviteeName : null,
+          inviteeEmail: args.inviteeEmail ? normaliseEmail(args.inviteeEmail) : null,
+        })
+        .returning({ id: schema.invites.id, code: schema.invites.code });
+      const row = rows[0];
+      if (!row) throw new Error("createInvite: insert returned no rows");
+      ctx.invalidateQueries();
+      return { id: row.id, code: row.code };
+    },
+  }),
+
+  checkInvite: defineAction({
+    description:
+      "Checks an invite code on the sign-in page before joining: says whether the code is a live pending invite, who invited them, and the household name, so the Join form can greet the invited person. Never creates anything.",
+    request: z.object({ code: z.string().trim().min(1).max(20) }),
+    response: inviteCheckResponse,
+    async handler(ctx, args): Promise<z.infer<typeof inviteCheckResponse>> {
+      const db = ctx.db<typeof schema>();
+      const code = normaliseInviteCode(args.code);
+      const rows = await db
+        .select()
+        .from(schema.invites)
+        .where(eq(schema.invites.code, code));
+      const invite = rows[0];
+      const nameRows = await db
+        .select()
+        .from(schema.settings)
+        .where(eq(schema.settings.key, "household_name"));
+      const householdName = nameRows[0]?.value?.trim() ? nameRows[0].value.trim() : null;
+      if (!invite) {
+        return {
+          valid: false,
+          inviterName: null,
+          householdName,
+          inviteeName: null,
+          inviteeEmail: null,
+          message: "That invite code wasn't found. Check the code and try again — codes look like HUB-K7M2QX.",
+        };
+      }
+      if (invite.status === "accepted") {
+        return {
+          valid: false,
+          inviterName: invite.createdByName,
+          householdName,
+          inviteeName: invite.inviteeName ?? null,
+          inviteeEmail: invite.inviteeEmail ?? null,
+          message: "That invite was already used. If that was you, just sign in — or ask for a fresh invite code.",
+        };
+      }
+      if (invite.status === "revoked") {
+        return {
+          valid: false,
+          inviterName: invite.createdByName,
+          householdName,
+          inviteeName: invite.inviteeName ?? null,
+          inviteeEmail: invite.inviteeEmail ?? null,
+          message: "That invite was cancelled by the person who sent it. Ask them for a new code.",
+        };
+      }
+      return {
+        valid: true,
+        inviterName: invite.createdByName,
+        householdName,
+        inviteeName: invite.inviteeName ?? null,
+        inviteeEmail: invite.inviteeEmail ?? null,
+        message: `${invite.createdByName} invited you to join this hub. Create your login below and you're in.`,
+      };
+    },
+  }),
+
+  joinWithInvite: defineAction({
+    description:
+      "Joins the hub with an invite code: creates the invited person's own login account, marks the invite accepted (recording who joined), and returns the new account so they are signed in. This is what closes the invite loop — once in, they can create invites of their own.",
+    request: z.object({
+      code: z.string().trim().min(1).max(20),
+      name: z.string().trim().min(2).max(60),
+      email: z.string().trim().email().max(200),
+      password: z.string().min(8).max(200),
+    }),
+    response: authResponse,
+    async handler(ctx, args): Promise<z.infer<typeof authResponse>> {
+      const db = ctx.db<typeof schema>();
+      const code = normaliseInviteCode(args.code);
+      const rows = await db
+        .select()
+        .from(schema.invites)
+        .where(eq(schema.invites.code, code));
+      const invite = rows[0];
+      if (!invite) {
+        throw new Error("That invite code wasn't found. Check the code and try again.");
+      }
+      if (invite.status === "accepted") {
+        throw new Error("That invite was already used. If that was you, just sign in instead.");
+      }
+      if (invite.status === "revoked") {
+        throw new Error("That invite was cancelled. Ask the person who invited you for a new code.");
+      }
+      const account = await createAccountRow(ctx, {
+        name: args.name,
+        email: args.email,
+        password: args.password,
+        invitedByName: invite.createdByName,
+      });
+      await db
+        .update(schema.invites)
+        .set({
+          status: "accepted",
+          acceptedByName: account.name,
+          acceptedByEmail: account.email,
+          acceptedAt: new Date(),
+        })
+        .where(eq(schema.invites.id, invite.id));
+      ctx.invalidateQueries();
+      return account;
+    },
+  }),
+
+  revokeInvite: defineAction({
+    description:
+      "Cancels a pending invite so its code can no longer be used to join. Accepted invites are kept as the record of who invited whom.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db
+        .update(schema.invites)
+        .set({ status: "revoked" })
+        .where(and(eq(schema.invites.id, args.id), eq(schema.invites.status, "pending")));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  removeAccount: defineAction({
+    description:
+      "Removes one person's login account so they can no longer sign in. Only the login is removed — the shared hub and everything in it (bills, chores, meals, events) stay exactly as they are. The owner account cannot be removed while it is the only account left.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const all = await db.select({ id: schema.accounts.id }).from(schema.accounts);
+      if (all.length <= 1 && all[0]?.id === args.id) {
+        throw new Error("This is the only login left — add another person's login before removing it, so the hub always has a way in.");
+      }
+      await db.delete(schema.accounts).where(eq(schema.accounts.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  addReminder: defineAction({
+    description:
+      "Adds a reminder to a dated item (event, chore, bill, or meal), firing offsetMinutes before it is due. Each item can have at most 3 reminders and cannot repeat the same offset.",
+    request: z.object({
+      itemType: z.enum(["event", "chore", "bill", "meal"]),
+      itemKey: z.string().trim().min(1).max(40),
+      offsetMinutes: z.number().int().min(0).max(40320),
+    }),
+    response: idResponse,
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const existing = await db
+        .select()
+        .from(schema.reminders)
+        .where(
+          and(eq(schema.reminders.itemType, args.itemType), eq(schema.reminders.itemKey, args.itemKey)),
+        );
+      if (existing.length >= 3) {
+        throw new Error("This item already has 3 reminders — the maximum. Remove one to add another.");
+      }
+      if (existing.some((r) => r.offsetMinutes === args.offsetMinutes)) {
+        throw new Error("This item already has a reminder at that time.");
+      }
+      const rows = await db
+        .insert(schema.reminders)
+        .values({ itemType: args.itemType, itemKey: args.itemKey, offsetMinutes: args.offsetMinutes })
+        .returning({ id: schema.reminders.id });
+      const row = rows[0];
+      if (!row) throw new Error("addReminder: insert returned no rows");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  deleteReminder: defineAction({
+    description: "Removes one reminder from an item, along with its dismissals.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db.delete(schema.reminderDismissals).where(eq(schema.reminderDismissals.reminderId, args.id));
+      await db.delete(schema.reminders).where(eq(schema.reminders.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  dismissReminder: defineAction({
+    description:
+      "Dismisses one firing of a reminder for one occurrence (occurrenceKey: due date for events/chores, YYYY-MM for bills, date:slot for meals), so it stops showing as due until its next occurrence.",
+    request: z.object({
+      reminderId: z.number().int().positive(),
+      occurrenceKey: z.string().trim().min(1).max(40),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const existing = await db
+        .select()
+        .from(schema.reminderDismissals)
+        .where(
+          and(
+            eq(schema.reminderDismissals.reminderId, args.reminderId),
+            eq(schema.reminderDismissals.occurrenceKey, args.occurrenceKey),
+          ),
+        );
+      if (!existing[0]) {
+        await db
+          .insert(schema.reminderDismissals)
+          .values({ reminderId: args.reminderId, occurrenceKey: args.occurrenceKey });
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  setWeatherLocation: defineAction({
+    description:
+      "Saves the household location used for weather at the top of the Home Hub. Accepts a typed place (city, state or ZIP) or a 'lat, lon' coordinate string from automatic device detection.",
+    request: z.object({ location: z.string().trim().min(1).max(120) }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const existing = await db
+        .select()
+        .from(schema.settings)
+        .where(eq(schema.settings.key, "weather_location"));
+      if (existing[0]) {
+        await db
+          .update(schema.settings)
+          .set({ value: args.location })
+          .where(eq(schema.settings.key, "weather_location"));
+      } else {
+        await db
+          .insert(schema.settings)
+          .values({ key: "weather_location", value: args.location });
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  clearWeatherLocation: defineAction({
+    description: "Clears the saved weather location so no weather is shown until a new location is set or detected.",
+    request: z.object({}),
+    response: okResponse,
+    async handler(ctx): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db.delete(schema.settings).where(eq(schema.settings.key, "weather_location"));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  getWeather: defineAction({
+    description:
+      "Returns today's weather only (current conditions plus today's outlook/high/low — no multi-day forecast) for the household's saved location (typed place or device coordinates). Returns an empty result with savedLocation null when no location is set, and an error message when the weather source cannot be reached — never invented weather.",
+    request: z.object({}),
+    response: weatherResponse,
+    async handler(ctx): Promise<z.infer<typeof weatherResponse>> {
+      const empty: z.infer<typeof weatherResponse> = {
+        savedLocation: null,
+        location: null,
+        summary: null,
+        temperature: null,
+        unit: "°F",
+        description: null,
+        feelsLike: null,
+        high: null,
+        low: null,
+        humidityPercent: null,
+        precipitationChance: null,
+        wind: null,
+        forecast: [],
+        alerts: [],
+        sources: [],
+        error: null,
+      };
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.settings)
+        .where(eq(schema.settings.key, "weather_location"));
+      const saved = rows[0]?.value?.trim() ?? "";
+      if (!saved) return empty;
+      // Coordinate string from automatic detection, e.g. "38.8977, -77.0365"
+      const coordMatch = saved.match(/^(-?\d{1,3}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)$/);
+      const lat = coordMatch ? Number(coordMatch[1]) : NaN;
+      const lon = coordMatch ? Number(coordMatch[2]) : NaN;
+      const hasCoords = Number.isFinite(lat) && Number.isFinite(lon);
+      // Automatic detection saves coordinates; resolve them to a place name
+      // first (free reverse-geocode, no key) because the weather source
+      // returns much richer structured data for a named place than for a
+      // raw coordinate query.
+      let queryPlace = saved;
+      if (hasCoords) {
+        try {
+          const geoRes = await fetch(
+            `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`,
+          );
+          if (geoRes.ok) {
+            const geo = (await geoRes.json()) as {
+              city?: string;
+              locality?: string;
+              principalSubdivision?: string;
+              countryName?: string;
+            };
+            const place = geo.city || geo.locality || "";
+            if (place) {
+              queryPlace = geo.principalSubdivision
+                ? `${place}, ${geo.principalSubdivision}`
+                : geo.countryName
+                  ? `${place}, ${geo.countryName}`
+                  : place;
+            }
+          }
+        } catch {
+          /* fall through with the coordinate string as the query */
+        }
+      }
+      try {
+        const result = await ctx.tool.weather(
+          `weather in ${queryPlace}`,
+          hasCoords ? { location: { lat, lon } } : undefined,
+        );
+        const c = result.content;
+        if (hasCoords && c.conditions?.temperature == null && queryPlace !== saved) {
+          // Named-place lookup came back empty; retry with the raw coordinates.
+          const retry = await ctx.tool.weather(saved, { location: { lat, lon } });
+          if (retry.content.conditions?.temperature != null) {
+            const rc = retry.content;
+            return {
+              savedLocation: saved,
+              location: rc.location ?? queryPlace,
+              summary: rc.summary ?? null,
+              temperature: rc.conditions?.temperature ?? null,
+              unit: rc.conditions?.unit ?? "°F",
+              description: rc.conditions?.description ?? null,
+              feelsLike: rc.conditions?.feels_like ?? null,
+              high: rc.conditions?.high ?? null,
+              low: rc.conditions?.low ?? null,
+              humidityPercent: rc.conditions?.humidity_percent ?? null,
+              precipitationChance: rc.conditions?.precipitation_chance ?? null,
+              wind: rc.conditions?.wind ?? null,
+              forecast: (rc.forecast_days ?? []).slice(0, 1).map((d) => ({
+                date: d.date ?? null,
+                summary: d.summary ?? null,
+                high: d.high ?? null,
+                low: d.low ?? null,
+                precipitationChance: d.precipitation_chance ?? null,
+              })),
+              alerts: rc.alerts ?? [],
+              sources: (rc.sources ?? []).map((s) => ({ title: s.title, url: s.url })),
+              error: null,
+            };
+          }
+        }
+        const cond = c.conditions;
+        if (cond?.temperature == null && (c.forecast_days ?? []).length === 0) {
+          return {
+            ...empty,
+            savedLocation: saved,
+            location: queryPlace,
+            error: `No weather data found for "${queryPlace}". Try a nearby city name instead.`,
+          };
+        }
+        return {
+          savedLocation: saved,
+          location: c.location && c.location !== "Unknown" ? c.location : queryPlace,
+          summary: c.summary ?? null,
+          temperature: cond?.temperature ?? null,
+          unit: cond?.unit ?? "°F",
+          description: cond?.description ?? null,
+          feelsLike: cond?.feels_like ?? null,
+          high: cond?.high ?? null,
+          low: cond?.low ?? null,
+          humidityPercent: cond?.humidity_percent ?? null,
+          precipitationChance: cond?.precipitation_chance ?? null,
+          wind: cond?.wind ?? null,
+          forecast: (c.forecast_days ?? []).slice(0, 1).map((d) => ({
+            date: d.date ?? null,
+            summary: d.summary ?? null,
+            high: d.high ?? null,
+            low: d.low ?? null,
+            precipitationChance: d.precipitation_chance ?? null,
+          })),
+          alerts: c.alerts ?? [],
+          sources: (c.sources ?? []).map((s) => ({ title: s.title, url: s.url })),
+          error: null,
+        };
+      } catch {
+        return {
+          ...empty,
+          savedLocation: saved,
+          location: saved,
+          error: "Weather couldn't be loaded right now. Check the location or try Refresh.",
+        };
+      }
+    },
+  }),
+
+  addMember: defineAction({
+    description: "Adds a family member with a display name and color.",
+    request: z.object({ name: z.string().trim().min(1).max(40), color: colorStr }),
+    response: idResponse,
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .insert(schema.familyMembers)
+        .values({ name: args.name, color: args.color })
+        .returning({ id: schema.familyMembers.id });
+      const row = rows[0];
+      if (!row) throw new Error("addMember: insert returned no rows");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  updateMember: defineAction({
+    description: "Renames a family member or changes their color.",
+    request: z.object({
+      id: z.number().int().positive(),
+      name: z.string().trim().min(1).max(40),
+      color: colorStr,
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db
+        .update(schema.familyMembers)
+        .set({ name: args.name, color: args.color })
+        .where(eq(schema.familyMembers.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deleteMember: defineAction({
+    description: "Removes a family member from the household.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db.delete(schema.familyMembers).where(eq(schema.familyMembers.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  addEvent: defineAction({
+    description: "Adds a calendar event on a date at a time, optionally tagged to a family member.",
+    request: z.object({
+      title: z.string().trim().min(1).max(120),
+      date: futureDateStr,
+      time: timeStr,
+      color: colorStr,
+      memberId: z.number().int().positive().nullable(),
+      notes: z.string().trim().max(300).default(""),
+    }),
+    response: idResponse,
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .insert(schema.events)
+        .values({
+          title: args.title,
+          date: args.date,
+          time: args.time,
+          color: args.color,
+          memberId: args.memberId,
+          notes: args.notes,
+        })
+        .returning({ id: schema.events.id });
+      const row = rows[0];
+      if (!row) throw new Error("addEvent: insert returned no rows");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  updateEvent: defineAction({
+    description: "Edits an existing calendar event.",
+    request: z.object({
+      id: z.number().int().positive(),
+      title: z.string().trim().min(1).max(120),
+      date: futureDateStr,
+      time: timeStr,
+      color: colorStr,
+      memberId: z.number().int().positive().nullable(),
+      notes: z.string().trim().max(300).default(""),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db
+        .update(schema.events)
+        .set({
+          title: args.title,
+          date: args.date,
+          time: args.time,
+          color: args.color,
+          memberId: args.memberId,
+          notes: args.notes,
+        })
+        .where(eq(schema.events.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deleteEvent: defineAction({
+    description: "Deletes a calendar event.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await deleteRemindersFor(ctx, "event", String(args.id));
+      await db.delete(schema.events).where(eq(schema.events.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  setMeal: defineAction({
+    description: "Sets the dish for one meal slot (breakfast, lunch, or dinner) on one day.",
+    request: z.object({
+      date: futureDateStr,
+      slot: z.enum(["breakfast", "lunch", "dinner"]),
+      dish: z.string().trim().min(1).max(120),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const existing = await db
+        .select()
+        .from(schema.mealPlans)
+        .where(eq(schema.mealPlans.date, args.date));
+      const match = existing.find((m) => m.slot === args.slot);
+      if (match) {
+        await db
+          .update(schema.mealPlans)
+          .set({ dish: args.dish })
+          .where(eq(schema.mealPlans.id, match.id));
+      } else {
+        await db.insert(schema.mealPlans).values({ date: args.date, slot: args.slot, dish: args.dish });
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  clearMeal: defineAction({
+    description: "Clears the dish planned for one meal slot on one day.",
+    request: z.object({ date: dateStr, slot: z.enum(["breakfast", "lunch", "dinner"]) }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const existing = await db
+        .select()
+        .from(schema.mealPlans)
+        .where(eq(schema.mealPlans.date, args.date));
+      const match = existing.find((m) => m.slot === args.slot);
+      if (match) {
+        await deleteRemindersFor(ctx, "meal", `${args.date}:${args.slot}`);
+        await db.delete(schema.mealPlans).where(eq(schema.mealPlans.id, match.id));
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  addChore: defineAction({
+    description:
+      "Adds a chore with a due date, priority, optional assignee, and an optional recurrence (daily, weekly, every 2 weeks, monthly, by chosen days of the week, or every N days).",
+    request: z.object({
+      title: z.string().trim().min(1).max(120),
+      assigneeMemberId: z.number().int().positive().nullable(),
+      dueDate: futureDateStr,
+      priority: z.enum(["low", "normal", "high"]).default("normal"),
+      recurrence: choreRecurrence.default("none"),
+      recurrenceDays: z.string().trim().max(20).nullable().optional(),
+      recurrenceIntervalDays: z.number().int().min(2).max(365).nullable().optional(),
+    }),
+    response: idResponse,
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rec = normaliseRecurrence(args);
+      const rows = await db
+        .insert(schema.chores)
+        .values({
+          title: args.title,
+          assigneeMemberId: args.assigneeMemberId,
+          dueDate: args.dueDate,
+          priority: args.priority,
+          recurrence: rec.recurrence,
+          recurrenceDays: rec.recurrenceDays,
+          recurrenceIntervalDays: rec.recurrenceIntervalDays,
+        })
+        .returning({ id: schema.chores.id });
+      const row = rows[0];
+      if (!row) throw new Error("addChore: insert returned no rows");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  updateChore: defineAction({
+    description: "Edits a chore's title, assignee, due date, priority, or recurrence.",
+    request: z.object({
+      id: z.number().int().positive(),
+      title: z.string().trim().min(1).max(120),
+      assigneeMemberId: z.number().int().positive().nullable(),
+      dueDate: futureDateStr,
+      priority: z.enum(["low", "normal", "high"]),
+      recurrence: choreRecurrence.default("none"),
+      recurrenceDays: z.string().trim().max(20).nullable().optional(),
+      recurrenceIntervalDays: z.number().int().min(2).max(365).nullable().optional(),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const rec = normaliseRecurrence(args);
+      await db
+        .update(schema.chores)
+        .set({
+          title: args.title,
+          assigneeMemberId: args.assigneeMemberId,
+          dueDate: args.dueDate,
+          priority: args.priority,
+          recurrence: rec.recurrence,
+          recurrenceDays: rec.recurrenceDays,
+          recurrenceIntervalDays: rec.recurrenceIntervalDays,
+        })
+        .where(eq(schema.chores.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  toggleChore: defineAction({
+    description:
+      "Marks a chore done or not done. Checking off a recurring chore keeps that occurrence in Done and schedules the next open occurrence (next day / week / month, next chosen weekday, or N days later), carrying its reminders over.",
+    request: z.object({ id: z.number().int().positive(), done: z.boolean() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.chores).where(eq(schema.chores.id, args.id));
+      const chore = rows[0];
+      await db
+        .update(schema.chores)
+        .set({ done: args.done ? 1 : 0 })
+        .where(eq(schema.chores.id, args.id));
+      // Recurring: checking this occurrence off schedules the next one.
+      if (args.done && chore && chore.done !== 1 && chore.recurrence !== "none") {
+        const nextDue = nextRecurringDueKey(
+          chore.dueDate,
+          chore.recurrence,
+          chore.recurrenceDays ?? null,
+          chore.recurrenceIntervalDays ?? null,
+        );
+        const existing = await db.select().from(schema.chores);
+        const alreadyScheduled = existing.some(
+          (c) =>
+            c.done === 0 &&
+            c.title === chore.title &&
+            (c.assigneeMemberId ?? null) === (chore.assigneeMemberId ?? null) &&
+            c.recurrence === chore.recurrence &&
+            c.dueDate === nextDue,
+        );
+        if (!alreadyScheduled) {
+          const inserted = await db
+            .insert(schema.chores)
+            .values({
+              title: chore.title,
+              assigneeMemberId: chore.assigneeMemberId ?? null,
+              dueDate: nextDue,
+              priority: chore.priority,
+              recurrence: chore.recurrence,
+              recurrenceDays: chore.recurrenceDays ?? null,
+              recurrenceIntervalDays: chore.recurrenceIntervalDays ?? null,
+            })
+            .returning({ id: schema.chores.id });
+          const newRow = inserted[0];
+          if (newRow) {
+            // Carry this chore's reminders onto the next occurrence.
+            const rems = await db
+              .select()
+              .from(schema.reminders)
+              .where(
+                and(
+                  eq(schema.reminders.itemType, "chore"),
+                  eq(schema.reminders.itemKey, String(chore.id)),
+                ),
+              );
+            for (const r of rems) {
+              await db.insert(schema.reminders).values({
+                itemType: "chore",
+                itemKey: String(newRow.id),
+                offsetMinutes: r.offsetMinutes,
+              });
+            }
+          }
+        }
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deleteChore: defineAction({
+    description: "Deletes a chore.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await deleteRemindersFor(ctx, "chore", String(args.id));
+      await db.delete(schema.chores).where(eq(schema.chores.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  addList: defineAction({
+    description: "Creates a new household list (for example a shopping list).",
+    request: z.object({ name: z.string().trim().min(1).max(60) }),
+    response: idResponse,
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .insert(schema.lists)
+        .values({ name: args.name })
+        .returning({ id: schema.lists.id });
+      const row = rows[0];
+      if (!row) throw new Error("addList: insert returned no rows");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  deleteList: defineAction({
+    description: "Deletes a list and all of its items.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db.delete(schema.listItems).where(eq(schema.listItems.listId, args.id));
+      await db.delete(schema.lists).where(eq(schema.lists.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  addListItem: defineAction({
+    description: "Adds an item to a list.",
+    request: z.object({
+      listId: z.number().int().positive(),
+      text: z.string().trim().min(1).max(120),
+    }),
+    response: idResponse,
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .insert(schema.listItems)
+        .values({ listId: args.listId, text: args.text })
+        .returning({ id: schema.listItems.id });
+      const row = rows[0];
+      if (!row) throw new Error("addListItem: insert returned no rows");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  toggleListItem: defineAction({
+    description: "Checks or unchecks a list item.",
+    request: z.object({ id: z.number().int().positive(), done: z.boolean() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db
+        .update(schema.listItems)
+        .set({ done: args.done ? 1 : 0 })
+        .where(eq(schema.listItems.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deleteListItem: defineAction({
+    description: "Removes an item from a list.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db.delete(schema.listItems).where(eq(schema.listItems.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  addExpense: defineAction({
+    description: "Records a household expense against the monthly budget, optionally for one person or split across the household.",
+    request: z.object({
+      label: z.string().trim().min(1).max(120),
+      amountCents: z.number().int().positive().max(100_000_000),
+      category: z.string().trim().min(1).max(40).default("General"),
+      date: futureDateStr,
+      memberId: z.number().int().positive().nullable().default(null),
+      shared: z.boolean().default(false),
+    }),
+    response: idResponse,
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .insert(schema.expenses)
+        .values({
+          label: args.label,
+          amountCents: args.amountCents,
+          category: args.category,
+          date: args.date,
+          memberId: args.memberId,
+          isShared: args.shared ? 1 : 0,
+        })
+        .returning({ id: schema.expenses.id });
+      const row = rows[0];
+      if (!row) throw new Error("addExpense: insert returned no rows");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  updateExpense: defineAction({
+    description: "Edits a recorded expense, including who it belongs to or whether it is shared.",
+    request: z.object({
+      id: z.number().int().positive(),
+      label: z.string().trim().min(1).max(120),
+      amountCents: z.number().int().positive().max(100_000_000),
+      category: z.string().trim().min(1).max(40),
+      date: futureDateStr,
+      memberId: z.number().int().positive().nullable(),
+      shared: z.boolean(),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db
+        .update(schema.expenses)
+        .set({
+          label: args.label,
+          amountCents: args.amountCents,
+          category: args.category,
+          date: args.date,
+          memberId: args.memberId,
+          isShared: args.shared ? 1 : 0,
+        })
+        .where(eq(schema.expenses.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deleteExpense: defineAction({
+    description: "Deletes a recorded expense.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db.delete(schema.expenses).where(eq(schema.expenses.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  setCategoryCap: defineAction({
+    description: "Sets the monthly spending cap for one expense category, in cents.",
+    request: z.object({
+      category: z.string().trim().min(1).max(40),
+      capCents: z.number().int().min(0).max(100_000_000),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const existing = await db
+        .select()
+        .from(schema.categoryCaps)
+        .where(eq(schema.categoryCaps.category, args.category));
+      if (existing[0]) {
+        await db
+          .update(schema.categoryCaps)
+          .set({ capCents: args.capCents })
+          .where(eq(schema.categoryCaps.category, args.category));
+      } else {
+        await db
+          .insert(schema.categoryCaps)
+          .values({ category: args.category, capCents: args.capCents });
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deleteCategoryCap: defineAction({
+    description: "Removes the monthly cap for one expense category.",
+    request: z.object({ category: z.string().trim().min(1).max(40) }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db
+        .delete(schema.categoryCaps)
+        .where(eq(schema.categoryCaps.category, args.category));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  addBill: defineAction({
+    description: "Adds a recurring monthly bill, personal to one member or shared across the household. The bill only shows up and counts from its starting month (YYYY-MM) onward.",
+    request: z.object({
+      name: z.string().trim().min(1).max(120),
+      amountCents: z.number().int().positive().max(100_000_000),
+      category: z.string().trim().min(1).max(40).default("Bills"),
+      memberId: z.number().int().positive().nullable().default(null),
+      shared: z.boolean().default(true),
+      dueDay: z.number().int().min(1).max(31).nullable().default(null),
+      startMonth: futureMonthStr.nullable().default(null),
+    }),
+    response: idResponse,
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .insert(schema.bills)
+        .values({
+          name: args.name,
+          amountCents: args.amountCents,
+          category: args.category,
+          memberId: args.memberId,
+          isShared: args.shared ? 1 : 0,
+          dueDay: args.dueDay,
+          startMonth: args.startMonth,
+        })
+        .returning({ id: schema.bills.id });
+      const row = rows[0];
+      if (!row) throw new Error("addBill: insert returned no rows");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  updateBill: defineAction({
+    description: "Edits a recurring monthly bill, including its starting month (YYYY-MM); it only shows up and counts from that month onward.",
+    request: z.object({
+      id: z.number().int().positive(),
+      name: z.string().trim().min(1).max(120),
+      amountCents: z.number().int().positive().max(100_000_000),
+      category: z.string().trim().min(1).max(40),
+      memberId: z.number().int().positive().nullable(),
+      shared: z.boolean(),
+      dueDay: z.number().int().min(1).max(31).nullable(),
+      startMonth: monthStr.nullable(),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      // Past months aren't allowed for a new starting month, but a bill
+      // that already started keeps its original starting month when other
+      // fields are edited.
+      if (args.startMonth && args.startMonth < todayKeyServer().slice(0, 7)) {
+        const existing = await db
+          .select()
+          .from(schema.bills)
+          .where(eq(schema.bills.id, args.id));
+        const bill = existing[0];
+        const originalStart = bill
+          ? (bill.startMonth ??
+            `${bill.createdAt.getFullYear()}-${String(bill.createdAt.getMonth() + 1).padStart(2, "0")}`)
+          : null;
+        if (!bill || args.startMonth !== originalStart) {
+          throw new Error(
+            "Starting month must be this month or in the future — past months are not allowed.",
+          );
+        }
+      }
+      await db
+        .update(schema.bills)
+        .set({
+          name: args.name,
+          amountCents: args.amountCents,
+          category: args.category,
+          memberId: args.memberId,
+          isShared: args.shared ? 1 : 0,
+          dueDay: args.dueDay,
+          startMonth: args.startMonth,
+        })
+        .where(eq(schema.bills.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deleteBill: defineAction({
+    description: "Deletes a recurring monthly bill.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await deleteRemindersFor(ctx, "bill", String(args.id));
+      await db.delete(schema.billPayments).where(eq(schema.billPayments.billId, args.id));
+      await db.delete(schema.bills).where(eq(schema.bills.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  markBillPaid: defineAction({
+    description:
+      "Marks one monthly occurrence of a recurring bill as paid (monthKey is YYYY-MM). A paid occurrence stops showing as due or overdue on the Hub and Calendar; the next month's occurrence is a fresh, unpaid one.",
+    request: z.object({
+      billId: z.number().int().positive(),
+      monthKey: z.string().regex(/^\d{4}-\d{2}$/, "monthKey must be YYYY-MM"),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const existing = await db
+        .select()
+        .from(schema.billPayments)
+        .where(
+          and(
+            eq(schema.billPayments.billId, args.billId),
+            eq(schema.billPayments.monthKey, args.monthKey),
+          ),
+        );
+      if (!existing[0]) {
+        await db
+          .insert(schema.billPayments)
+          .values({ billId: args.billId, monthKey: args.monthKey });
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  markBillUnpaid: defineAction({
+    description:
+      "Undoes a paid mark for one monthly occurrence of a recurring bill (monthKey is YYYY-MM), so it shows as due or overdue again.",
+    request: z.object({
+      billId: z.number().int().positive(),
+      monthKey: z.string().regex(/^\d{4}-\d{2}$/, "monthKey must be YYYY-MM"),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db
+        .delete(schema.billPayments)
+        .where(
+          and(
+            eq(schema.billPayments.billId, args.billId),
+            eq(schema.billPayments.monthKey, args.monthKey),
+          ),
+        );
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  setMonthlyBudget: defineAction({
+    description: "Sets the household's monthly budget target in cents.",
+    request: z.object({ amountCents: z.number().int().min(0).max(100_000_000) }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const existing = await db
+        .select()
+        .from(schema.settings)
+        .where(eq(schema.settings.key, "monthly_budget_cents"));
+      if (existing[0]) {
+        await db
+          .update(schema.settings)
+          .set({ value: String(args.amountCents) })
+          .where(eq(schema.settings.key, "monthly_budget_cents"));
+      } else {
+        await db
+          .insert(schema.settings)
+          .values({ key: "monthly_budget_cents", value: String(args.amountCents) });
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  setHouseholdName: defineAction({
+    description: "Sets the household display name shown in Settings and the Home Hub header area.",
+    request: z.object({ name: z.string().trim().min(1).max(60) }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const existing = await db.select().from(schema.settings).where(eq(schema.settings.key, "household_name"));
+      if (existing[0]) {
+        await db.update(schema.settings).set({ value: args.name }).where(eq(schema.settings.key, "household_name"));
+      } else {
+        await db.insert(schema.settings).values({ key: "household_name", value: args.name });
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  setTipJarUrl: defineAction({
+    description:
+      "Sets the tip jar link shown in Settings — the household's own tip page (Cash App, Venmo, PayPal, Ko-fi, or similar) that the Leave a tip button opens. An empty string removes the tip jar link.",
+    request: z.object({ url: z.string().trim().max(500) }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const value = args.url;
+      if (value) {
+        let parsed: URL;
+        try {
+          parsed = new URL(value);
+        } catch {
+          throw new Error("That doesn't look like a valid link. Paste the full web address, starting with https://");
+        }
+        if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+          throw new Error("Tip links must start with https://");
+        }
+      }
+      const existing = await db.select().from(schema.settings).where(eq(schema.settings.key, "tip_jar_url"));
+      if (!value) {
+        if (existing[0]) {
+          await db.delete(schema.settings).where(eq(schema.settings.key, "tip_jar_url"));
+        }
+      } else if (existing[0]) {
+        await db.update(schema.settings).set({ value }).where(eq(schema.settings.key, "tip_jar_url"));
+      } else {
+        await db.insert(schema.settings).values({ key: "tip_jar_url", value });
+      }
+      // Saving a tip link brings the Support Us bar back at the top if it
+      // had been removed with its X.
+      if (value) {
+        await db.delete(schema.settings).where(eq(schema.settings.key, "tip_jar_hidden"));
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  setTipJarHidden: defineAction({
+    description:
+      "Shows or hides the Support Us (tip jar) bar at the top of the app. Hiding it with the X at the top only removes that top bar — the tip link stays saved in Settings and the bar can be shown again there.",
+    request: z.object({ hidden: z.boolean() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      if (!args.hidden) {
+        await db.delete(schema.settings).where(eq(schema.settings.key, "tip_jar_hidden"));
+      } else {
+        const existing = await db.select().from(schema.settings).where(eq(schema.settings.key, "tip_jar_hidden"));
+        if (existing[0]) {
+          await db.update(schema.settings).set({ value: "1" }).where(eq(schema.settings.key, "tip_jar_hidden"));
+        } else {
+          await db.insert(schema.settings).values({ key: "tip_jar_hidden", value: "1" });
+        }
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  setContactEmail: defineAction({
+    description:
+      "Sets the Contact Us email shown at the top of Helpful Hub — the household's own contact address that the Contact Us / Email us button opens (mailto:). An empty string removes it. No email is invented or prefilled; the household supplies its own address.",
+    request: z.object({ contactEmail: z.string().trim().max(200) }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const value = args.contactEmail;
+      if (value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
+        throw new Error("That doesn't look like a valid email address. Check it and try again.");
+      }
+      const existing = await db.select().from(schema.settings).where(eq(schema.settings.key, "contact_email"));
+      if (!value) {
+        if (existing[0]) {
+          await db.delete(schema.settings).where(eq(schema.settings.key, "contact_email"));
+        }
+      } else if (existing[0]) {
+        await db.update(schema.settings).set({ value }).where(eq(schema.settings.key, "contact_email"));
+      } else {
+        await db.insert(schema.settings).values({ key: "contact_email", value });
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  setHomeHubLayout: defineAction({
+    description:
+      "Saves the Home Hub card layout from Settings: the order cards appear in and which cards are removed (hidden) from the Home Hub. Removing a card only hides it — its data stays in its own tab and the card can be added back.",
+    request: z.object({
+      order: z.array(homeHubSectionId).min(1).max(10),
+      hidden: z.array(homeHubSectionId).max(10).default([]),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      // Dedupe order and append any missing sections in default order so
+      // a partial client list can never lose a card permanently.
+      const seen = new Set<string>();
+      const order: HomeHubSectionId[] = [];
+      for (const id of args.order) {
+        if (!seen.has(id)) {
+          seen.add(id);
+          order.push(id);
+        }
+      }
+      for (const id of HOME_HUB_SECTION_IDS) {
+        if (!seen.has(id)) order.push(id);
+      }
+      const hidden = [...new Set(args.hidden)];
+      const value = JSON.stringify({ order, hidden });
+      const existing = await db
+        .select()
+        .from(schema.settings)
+        .where(eq(schema.settings.key, "home_hub_layout"));
+      if (existing[0]) {
+        await db
+          .update(schema.settings)
+          .set({ value })
+          .where(eq(schema.settings.key, "home_hub_layout"));
+      } else {
+        await db.insert(schema.settings).values({ key: "home_hub_layout", value });
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  resetHomeHubLayout: defineAction({
+    description:
+      "Resets the Home Hub to its default card order with every card shown again, clearing any layout saved from Settings.",
+    request: z.object({}),
+    response: okResponse,
+    async handler(ctx): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db.delete(schema.settings).where(eq(schema.settings.key, "home_hub_layout"));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  addVehicle: defineAction({
+    description: "Adds a vehicle for auto maintenance tracking.",
+    request: z.object({
+      name: z.string().trim().min(1).max(80),
+      year: z.number().int().min(1950).max(2100).nullable().default(null),
+      make: z.string().trim().max(40).default(""),
+      model: z.string().trim().max(40).default(""),
+      mileage: z.number().int().min(0).max(2000000).nullable().default(null),
+      notes: z.string().trim().max(300).default(""),
+    }),
+    response: idResponse,
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db.insert(schema.vehicles).values({
+        name: args.name, year: args.year, make: args.make, model: args.model, mileage: args.mileage, notes: args.notes,
+      }).returning({ id: schema.vehicles.id });
+      const row = rows[0];
+      if (!row) throw new Error("addVehicle: insert returned no rows");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  updateVehicle: defineAction({
+    description: "Edits a vehicle's name, year, make, model, mileage, or notes.",
+    request: z.object({
+      id: z.number().int().positive(),
+      name: z.string().trim().min(1).max(80),
+      year: z.number().int().min(1950).max(2100).nullable(),
+      make: z.string().trim().max(40),
+      model: z.string().trim().max(40),
+      mileage: z.number().int().min(0).max(2000000).nullable(),
+      notes: z.string().trim().max(300),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db.update(schema.vehicles).set({
+        name: args.name, year: args.year, make: args.make, model: args.model, mileage: args.mileage, notes: args.notes,
+      }).where(eq(schema.vehicles.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deleteVehicle: defineAction({
+    description: "Deletes a vehicle and all of its maintenance tasks.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db.delete(schema.autoTasks).where(eq(schema.autoTasks.vehicleId, args.id));
+      await db.delete(schema.vehicles).where(eq(schema.vehicles.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  addAutoTask: defineAction({
+    description: "Adds an auto maintenance task for a vehicle, with a due date and optional due mileage and cost.",
+    request: z.object({
+      vehicleId: z.number().int().positive(),
+      title: z.string().trim().min(1).max(120),
+      dueDate: dateStr,
+      dueMileage: z.number().int().min(0).max(2000000).nullable().default(null),
+      costCents: z.number().int().min(0).max(100000000).nullable().default(null),
+      notes: z.string().trim().max(300).default(""),
+    }),
+    response: idResponse,
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db.insert(schema.autoTasks).values({
+        vehicleId: args.vehicleId, title: args.title, dueDate: args.dueDate, dueMileage: args.dueMileage, costCents: args.costCents, notes: args.notes,
+      }).returning({ id: schema.autoTasks.id });
+      const row = rows[0];
+      if (!row) throw new Error("addAutoTask: insert returned no rows");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  updateAutoTask: defineAction({
+    description: "Edits an auto maintenance task.",
+    request: z.object({
+      id: z.number().int().positive(),
+      vehicleId: z.number().int().positive(),
+      title: z.string().trim().min(1).max(120),
+      dueDate: dateStr,
+      dueMileage: z.number().int().min(0).max(2000000).nullable(),
+      costCents: z.number().int().min(0).max(100000000).nullable(),
+      notes: z.string().trim().max(300),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db.update(schema.autoTasks).set({
+        vehicleId: args.vehicleId, title: args.title, dueDate: args.dueDate, dueMileage: args.dueMileage, costCents: args.costCents, notes: args.notes,
+      }).where(eq(schema.autoTasks.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  toggleAutoTask: defineAction({
+    description: "Marks an auto maintenance task done or not done, recording the completion date when done.",
+    request: z.object({ id: z.number().int().positive(), done: z.boolean(), completedDate: dateStr.nullable().default(null) }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db.update(schema.autoTasks).set({
+        done: args.done ? 1 : 0,
+        completedDate: args.done ? (args.completedDate ?? todayKeyServer()) : null,
+      }).where(eq(schema.autoTasks.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deleteAutoTask: defineAction({
+    description: "Deletes an auto maintenance task.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db.delete(schema.autoTasks).where(eq(schema.autoTasks.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+} satisfies ActionsModule;
