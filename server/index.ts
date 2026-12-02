@@ -1,0 +1,155 @@
+import { Database } from "bun:sqlite";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import { readdirSync, readFileSync, existsSync, mkdirSync } from "fs";
+import path from "path";
+import * as schema from "./src/schema";
+import { Actions } from "./src/actions";
+
+if (!existsSync("./data")) mkdirSync("./data", { recursive: true });
+const sqlite = new Database("./data/hearth-hub.sqlite");
+sqlite.exec("PRAGMA journal_mode = WAL;");
+
+sqlite.exec(`CREATE TABLE IF NOT EXISTS _migrations (name TEXT PRIMARY KEY);`);
+const applied = new Set(
+  sqlite.query("SELECT name FROM _migrations").all().map((r: any) => r.name),
+);
+
+if (existsSync("./drizzle")) {
+  const files = readdirSync("./drizzle")
+    .filter((f) => f.endsWith(".sql"))
+    .sort();
+  for (const file of files) {
+    if (applied.has(file)) continue;
+    const sql = readFileSync(path.join("./drizzle", file), "utf-8");
+    const statements = sql
+      .split("--> statement-breakpoint")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const stmt of statements) {
+      sqlite.exec(stmt);
+    }
+    sqlite.query("INSERT INTO _migrations (name) VALUES (?)").run(file);
+    console.log(`Applied migration: ${file}`);
+  }
+}
+
+const db = drizzle(sqlite, { schema });
+
+function weatherCodeToDesc(code: number): string {
+  if (code === 0) return "Clear sky";
+  if (code <= 3) return "Partly cloudy";
+  if (code <= 48) return "Foggy";
+  if (code <= 57) return "Drizzle";
+  if (code <= 67) return "Rain";
+  if (code <= 77) return "Snow";
+  if (code <= 82) return "Rain showers";
+  if (code <= 86) return "Snow showers";
+  return "Thunderstorm";
+}
+
+async function fetchWeather(
+  query: string,
+  opts?: { location?: { lat: number; lon: number } },
+) {
+  let lat = opts?.location?.lat;
+  let lon = opts?.location?.lon;
+  let resolvedName = query.replace(/^weather in\s+/i, "").trim();
+
+  if (lat == null || lon == null) {
+    const geoRes = await fetch(
+      "https://open-meteo.com" +
+        encodeURIComponent(resolvedName) +
+        "&count=1&language=en&format=json",
+    );
+    const geo = (await geoRes.json()) as any;
+    const hit = geo?.results?.[0];
+    if (!hit) {
+      return { content: { location: resolvedName, conditions: null, forecast_days: [] } };
+    }
+    lat = hit.latitude;
+    lon = hit.longitude;
+    resolvedName = [hit.name, hit.admin1].filter(Boolean).join(", ");
+  }
+
+  const wRes = await fetch(
+    "https://open-meteo.com" +
+      lat +
+      "&longitude=" +
+      lon +
+      "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=1",
+  );
+  const w = (await wRes.json()) as any;
+  const cur = w.current;
+  const daily = w.daily;
+  const desc = weatherCodeToDesc(cur?.weather_code ?? 1);
+
+  return {
+    content: {
+      location: resolvedName,
+      summary: `${desc}, ${Math.round(cur?.temperature_2m ?? 0)}°F`,
+      conditions: {
+        temperature: cur?.temperature_2m ?? null,
+        unit: "°F",
+        description: desc,
+        feels_like: cur?.apparent_temperature ?? null,
+        high: daily?.temperature_2m_max?.[0] ?? null,
+        low: daily?.temperature_2m_min?.[0] ?? null,
+        humidity_percent: cur?.relative_humidity_2m ?? null,
+        precipitation_chance: daily?.precipitation_probability_max?.[0] ?? null,
+        wind: cur?.wind_speed_10m != null ? `${Math.round(cur.wind_speed_10m)} mph` : null,
+      },
+      forecast_days: [
+        {
+          date: daily?.time?.[0] ?? null,
+          summary: `${weatherCodeToDesc(daily?.weather_code?.[0] ?? 1)} with a high of ${Math.round(daily?.temperature_2m_max?.[0] ?? 0)}°F`,
+          high: daily?.temperature_2m_max?.[0] ?? null,
+          low: daily?.temperature_2m_min?.[0] ?? null,
+          precipitation_chance: daily?.precipitation_probability_max?.[0] ?? null,
+        },
+      ],
+      alerts: [],
+      sources: [{ title: "Open-Meteo", url: "https://open-meteo.com" }],
+    },
+  };
+}
+
+const ctx = {
+  db: () => db,
+  invalidateQueries: () => {},
+  tool: { weather: fetchWeather },
+};
+
+const port = Number(process.env.PORT || 3000);
+const distDir = path.resolve(process.cwd(), "dist");
+
+Bun.serve({
+  port,
+  async fetch(req) {
+    const url = new URL(req.url);
+
+    if (req.method === "POST" && url.pathname === "/api/actions") {
+      try {
+        const body = (await req.json()) as { action?: string; args?: unknown };
+        const actionDef = (Actions as Record<string, any>)[body.action ?? ""];
+        if (!actionDef) {
+          return Response.json({ error: `Unknown action: ${body.action}` }, { status: 404 });
+        }
+        const parsedArgs = actionDef.request.parse(body.args ?? {});
+        const result = await actionDef.handler(ctx, parsedArgs);
+        return Response.json({ result });
+      } catch (err: any) {
+        const msg =
+          err?.issues?.[0]?.message || err?.message || "Something went wrong.";
+        return Response.json({ error: msg }, { status: 400 });
+      }
+    }
+
+    let filePath = path.join(distDir, url.pathname === "/" ? "index.html" : url.pathname);
+    if (existsSync(filePath) && !filePath.endsWith("/")) {
+      return new Response(Bun.file(filePath));
+    }
+    return new Response(Bun.file(path.join(distDir, "index.html")));
+  },
+});
+
+console.log(`Helpful Hub running on http://localhost:${port}`);
