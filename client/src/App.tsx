@@ -5,7 +5,8 @@ useQuery,
 useQueryClient,
 type UseMutationResult,
 } from "@tanstack/react-query";
-import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
+import { FIELDS } from "./fields";
+
 import {
 AlertCircle,
 ArrowDown,
@@ -119,7 +120,7 @@ type ReminderItemType,
 type Vehicle,
 } from "./hub";
 
-const FIELDS = actionFields<typeof Actions>();
+
 
 type Tab = "home" | "calendar" | "lists" | "chores" | "meals" | "budget" | "family" | "auto" | "settings";
 
