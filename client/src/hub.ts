@@ -1,0 +1,644 @@
+import type { ApiResponse } from "./api";
+import { api } from "./api";
+
+export type HubData = ApiResponse<typeof api, "getHub">;
+export type Member = HubData["members"][number];
+export type HubEvent = HubData["events"][number];
+export type Meal = HubData["meals"][number];
+export type Chore = HubData["chores"][number];
+export type HubList = HubData["lists"][number];
+export type Expense = HubData["expenses"][number];
+export type Bill = HubData["bills"][number];
+export type BillPayment = HubData["billPayments"][number];
+export type CategoryCap = HubData["categoryCaps"][number];
+export type Reminder = HubData["reminders"][number];
+export type ReminderDismissal = HubData["reminderDismissals"][number];
+export type Vehicle = HubData["vehicles"][number];
+export type AutoTask = HubData["autoTasks"][number];
+export type ReminderItemType = Reminder["itemType"];
+export type MealSlot = "breakfast" | "lunch" | "dinner";
+
+export const MEAL_SLOTS: { slot: MealSlot; label: string; time: string }[] = [
+  { slot: "breakfast", label: "Breakfast", time: "08:00" },
+  { slot: "lunch", label: "Lunch", time: "12:30" },
+  { slot: "dinner", label: "Dinner", time: "18:30" },
+];
+
+export const PALETTE = [
+  { name: "Ember", value: "#F97316" },
+  { name: "Teal", value: "#2DD4BF" },
+  { name: "Violet", value: "#A78BFA" },
+  { name: "Sky", value: "#38BDF8" },
+  { name: "Rose", value: "#FB7185" },
+  { name: "Lime", value: "#A3E635" },
+  { name: "Amber", value: "#FBBF24" },
+  { name: "Pink", value: "#F472B6" },
+];
+
+export const EXPENSE_CATEGORIES = [
+  "Groceries",
+  "Dining",
+  "Home",
+  "Bills",
+  "Transport",
+  "Fun",
+  "Health",
+  "Other",
+];
+
+const DOW_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const DOW_LONG = [
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+  "Sunday",
+];
+const MONTH_LONG = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
+export function dateFromKey(key: string): Date {
+  const [y = 1970, m = 1, d = 1] = key.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
+export function toKey(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+export function todayKey(): string {
+  return toKey(new Date());
+}
+
+export function addDays(key: string, n: number): string {
+  const d = dateFromKey(key);
+  d.setDate(d.getDate() + n);
+  return toKey(d);
+}
+
+/** Monday (YYYY-MM-DD) of the week containing `key`. */
+export function mondayOf(key: string): string {
+  const d = dateFromKey(key);
+  const dow = (d.getDay() + 6) % 7; // Mon=0
+  d.setDate(d.getDate() - dow);
+  return toKey(d);
+}
+
+export function weekKeys(weekStart: string): string[] {
+  return Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
+}
+
+export function dowShort(key: string): string {
+  const dow = (dateFromKey(key).getDay() + 6) % 7;
+  return DOW_SHORT[dow] ?? "";
+}
+
+export function dowLong(key: string): string {
+  const dow = (dateFromKey(key).getDay() + 6) % 7;
+  return DOW_LONG[dow] ?? "";
+}
+
+/** "Monday, November 30, 2026" */
+export function formatDayLong(key: string): string {
+  const d = dateFromKey(key);
+  return `${dowLong(key)}, ${MONTH_LONG[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+}
+
+/** "Mon, Nov 30" */
+export function formatDayShort(key: string): string {
+  const d = dateFromKey(key);
+  const mon = (MONTH_LONG[d.getMonth()] ?? "").slice(0, 3);
+  return `${dowShort(key)}, ${mon} ${d.getDate()}`;
+}
+
+/** "Nov 30 – Dec 6" for a Monday-start week. */
+export function formatWeekRange(weekStart: string): string {
+  const a = dateFromKey(weekStart);
+  const b = dateFromKey(addDays(weekStart, 6));
+  const am = (MONTH_LONG[a.getMonth()] ?? "").slice(0, 3);
+  const bm = (MONTH_LONG[b.getMonth()] ?? "").slice(0, 3);
+  return am === bm
+    ? `${am} ${a.getDate()} – ${b.getDate()}`
+    : `${am} ${a.getDate()} – ${bm} ${b.getDate()}`;
+}
+
+/** "December 2026" for a YYYY-MM month key. */
+export function formatMonthLong(monthKey: string): string {
+  const [y = 1970, m = 1] = monthKey.split("-").map(Number);
+  return `${MONTH_LONG[m - 1] ?? ""} ${y}`;
+}
+
+export function monthOf(key: string): string {
+  return key.slice(0, 7);
+}
+
+export function shiftMonth(monthKey: string, n: number): string {
+  const [y = 1970, m = 1] = monthKey.split("-").map(Number);
+  const d = new Date(y, m - 1 + n, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+/** "8:00 AM" from "08:00". */
+export function formatTime(time: string): string {
+  const [hRaw = 0, mRaw = 0] = time.split(":").map(Number);
+  const suffix = hRaw >= 12 ? "PM" : "AM";
+  const h = hRaw % 12 === 0 ? 12 : hRaw % 12;
+  return `${h}:${String(mRaw).padStart(2, "0")} ${suffix}`;
+}
+
+/** Always two decimals, e.g. "$3,420.00" — used on the Budget tab cards. */
+export function moneyExact(cents: number): string {
+  return `$${(cents / 100).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+/** "$247" when whole dollars, else "$247.50". */
+export function money(cents: number): string {
+  if (cents % 100 === 0) return `$${(cents / 100).toLocaleString("en-US")}`;
+  return `$${(cents / 100).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+export function relativeDayLabel(key: string): string {
+  const t = todayKey();
+  if (key === t) return "Today";
+  if (key === addDays(t, 1)) return "Tomorrow";
+  if (key === addDays(t, -1)) return "Yesterday";
+  return formatDayShort(key);
+}
+
+/* ------------------------------ Bills on dates ----------------------------- */
+/* Recurring bills carry a due day of the month (1–31, nullable) and a
+   starting month (YYYY-MM, nullable). A bill is due on its due day each
+   month from its starting month onward — never before it; in a shorter
+   month it lands on the month's last day (a bill due on the 31st is due
+   Feb 28/29). Bills with no starting month fall back to the month they
+   were added. Bills with no due day have no calendar date and only
+   appear in undated lists. */
+
+/**
+ * The first month (YYYY-MM) a bill shows up and counts: its chosen
+ * starting month, or — for bills added before starting months existed —
+ * the month it was created.
+ */
+export function billStartMonth(bill: Bill): string {
+  if (bill.startMonth) return bill.startMonth;
+  return monthOf(toKey(new Date(bill.createdAtMs)));
+}
+
+/** True when the bill has started by the given YYYY-MM month. */
+export function billActiveInMonth(bill: Bill, monthKey: string): boolean {
+  return monthKey >= billStartMonth(bill);
+}
+
+/** Bills that have started by the given YYYY-MM month. */
+export function billsActiveInMonth(bills: Bill[], monthKey: string): Bill[] {
+  return bills.filter((b) => billActiveInMonth(b, monthKey));
+}
+
+/** The YYYY-MM-DD a bill falls on in the given YYYY-MM month, or null. */
+export function billDueKeyForMonth(bill: Bill, monthKey: string): string | null {
+  if (bill.dueDay == null) return null;
+  if (!billActiveInMonth(bill, monthKey)) return null;
+  const [y = 1970, m = 1] = monthKey.split("-").map(Number);
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const day = Math.min(bill.dueDay, daysInMonth);
+  return `${y}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+/** Bills due on one specific date (only bills that have started by then). */
+export function billsDueOn(bills: Bill[], dateKey: string): Bill[] {
+  return bills.filter((b) => billDueKeyForMonth(b, monthOf(dateKey)) === dateKey);
+}
+
+/** The next date (on or after `fromKey`) a bill is due, or null if undated. */
+export function nextBillDueKey(bill: Bill, fromKey: string): string | null {
+  if (bill.dueDay == null) return null;
+  const startMonth = billStartMonth(bill);
+  // Not started yet: its first due date is in its starting month.
+  if (monthOf(fromKey) < startMonth) return billDueKeyForMonth(bill, startMonth);
+  const thisMonth = billDueKeyForMonth(bill, monthOf(fromKey));
+  if (thisMonth && thisMonth >= fromKey) return thisMonth;
+  return billDueKeyForMonth(bill, shiftMonth(monthOf(fromKey), 1));
+}
+
+/** True when this bill's occurrence in `monthKey` (YYYY-MM) is marked paid. */
+export function isBillPaid(
+  payments: BillPayment[],
+  billId: number,
+  monthKey: string,
+): boolean {
+  return payments.some((p) => p.billId === billId && p.monthKey === monthKey);
+}
+
+export type BillOccurrence = {
+  bill: Bill;
+  /** YYYY-MM-DD the occurrence falls due. */
+  dueKey: string;
+  /** YYYY-MM of the occurrence (the paid-mark key). */
+  monthKey: string;
+  paid: boolean;
+  /** Due date has passed and the occurrence is not marked paid. */
+  overdue: boolean;
+};
+
+/**
+ * Every unpaid bill occurrence that is due on or before `throughKey`,
+ * looking back up to 12 months — an unpaid bill stays on the board past
+ * its due date until it is marked paid. Paid occurrences drop off, and a
+ * bill whose earlier occurrence is still unpaid does not pile up later
+ * occurrences here (only its oldest unpaid one is listed).
+ */
+export function unpaidDueOccurrences(
+  bills: Bill[],
+  payments: BillPayment[],
+  throughKey: string,
+): BillOccurrence[] {
+  const today = todayKey();
+  const out: BillOccurrence[] = [];
+  for (const bill of bills) {
+    if (bill.dueDay == null) continue;
+    // Never look back past the bill's starting month (or, for older
+    // bills with none set, the month it was added).
+    const firstMonth = billStartMonth(bill);
+    // Walk back from this month to find the oldest unpaid due occurrence.
+    let found: BillOccurrence | null = null;
+    for (let back = 11; back >= 0; back--) {
+      const mk = shiftMonth(monthOf(throughKey), -back);
+      if (mk < firstMonth) continue;
+      const dueKey = billDueKeyForMonth(bill, mk);
+      if (!dueKey || dueKey > throughKey) continue;
+      if (isBillPaid(payments, bill.id, mk)) continue;
+      found = {
+        bill,
+        dueKey,
+        monthKey: mk,
+        paid: false,
+        overdue: dueKey < today,
+      };
+      break;
+    }
+    if (found) out.push(found);
+  }
+  return out.sort((a, b) => a.dueKey.localeCompare(b.dueKey));
+}
+
+/* ------------------------------- Past due -------------------------------- */
+/* Everything past its due date and not yet cleared — the same set the
+   Home Hub Past Due card lists: unpaid bills past their due day,
+   unfinished chores past their due date, and open auto service past its
+   due date. Past-due notifications (browser pop-ups and the in-app
+   notification banner) are driven from this one list so every surface
+   agrees on what counts as past due. */
+
+export type PastDueItem = {
+  kind: "bill" | "chore" | "auto";
+  kindLabel: string;
+  /** Stable per-occurrence key, used to dedupe notifications. */
+  key: string;
+  title: string;
+  /** YYYY-MM-DD the item was due. */
+  dueKey: string;
+  daysOverdue: number;
+};
+
+/** Whole days between a past due date (YYYY-MM-DD) and today (min 1). */
+export function daysOverdueCount(dueKey: string, today: string): number {
+  const [y1 = 1970, m1 = 1, d1 = 1] = dueKey.split("-").map(Number);
+  const [y2 = 1970, m2 = 1, d2 = 1] = today.split("-").map(Number);
+  const a = new Date(y1, m1 - 1, d1).getTime();
+  const b = new Date(y2, m2 - 1, d2).getTime();
+  return Math.max(1, Math.round((b - a) / 86_400_000));
+}
+
+export function pastDueItems(data: HubData, throughKey: string = todayKey()): PastDueItem[] {
+  const out: PastDueItem[] = [];
+  for (const occ of unpaidDueOccurrences(data.bills, data.billPayments, throughKey)) {
+    if (!occ.overdue) continue;
+    out.push({
+      kind: "bill",
+      kindLabel: "Bill",
+      key: `bill-${occ.bill.id}-${occ.monthKey}`,
+      title: occ.bill.name,
+      dueKey: occ.dueKey,
+      daysOverdue: daysOverdueCount(occ.dueKey, throughKey),
+    });
+  }
+  for (const c of data.chores) {
+    if (c.done || c.dueDate >= throughKey) continue;
+    out.push({
+      kind: "chore",
+      kindLabel: "Chore",
+      key: `chore-${c.id}-${c.dueDate}`,
+      title: c.title,
+      dueKey: c.dueDate,
+      daysOverdue: daysOverdueCount(c.dueDate, throughKey),
+    });
+  }
+  for (const t of data.autoTasks ?? []) {
+    if (t.done || t.dueDate >= throughKey) continue;
+    const veh = (data.vehicles ?? []).find((v) => v.id === t.vehicleId);
+    out.push({
+      kind: "auto",
+      kindLabel: "Auto service",
+      key: `auto-${t.id}-${t.dueDate}`,
+      title: veh ? `${t.title} — ${veh.name}` : t.title,
+      dueKey: t.dueDate,
+      daysOverdue: daysOverdueCount(t.dueDate, throughKey),
+    });
+  }
+  return out.sort((a, b) => a.dueKey.localeCompare(b.dueKey));
+}
+
+/* ---------------------------- Chore recurrence ---------------------------- */
+/* A chore can repeat: every day, every week (same weekday), every 2 weeks,
+   every month (same day, clamped), on chosen days of the week
+   (recurrenceDays, comma-separated Mon=0..Sun=6), or every N days.
+   Checking a recurring chore off keeps that occurrence in Done and the
+   server schedules the next open occurrence. */
+
+export type ChoreRecurrence = Chore["recurrence"];
+
+export const CHORE_RECURRENCE_OPTIONS: { value: ChoreRecurrence; label: string }[] = [
+  { value: "none", label: "Doesn't repeat" },
+  { value: "daily", label: "Every day" },
+  { value: "custom_days", label: "By day of the week" },
+  { value: "weekly", label: "Every week" },
+  { value: "biweekly", label: "Every 2 weeks" },
+  { value: "monthly", label: "Every month" },
+  { value: "every_n_days", label: "Every N days" },
+];
+
+/** Short weekday labels, Mon-first (index 0 = Monday). */
+export const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/** Parse a stored recurrenceDays string ("0,2,4") into weekday indexes. */
+export function parseRecurrenceDays(raw: string | null | undefined): number[] {
+  return (raw ?? "")
+    .split(",")
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6);
+}
+
+/** Human label for a chore's repeat rule, e.g. "Repeats Mon · Wed · Fri". */
+export function choreRecurrenceLabel(c: {
+  recurrence: ChoreRecurrence;
+  recurrenceDays: string | null;
+  recurrenceIntervalDays: number | null;
+}): string | null {
+  switch (c.recurrence) {
+    case "daily":
+      return "Repeats daily";
+    case "weekly":
+      return "Repeats weekly";
+    case "biweekly":
+      return "Repeats every 2 weeks";
+    case "monthly":
+      return "Repeats monthly";
+    case "every_n_days":
+      return `Repeats every ${c.recurrenceIntervalDays ?? 2} days`;
+    case "custom_days": {
+      const days = parseRecurrenceDays(c.recurrenceDays);
+      if (days.length === 0) return "Repeats by day";
+      if (days.length === 7) return "Repeats daily";
+      return `Repeats ${days.map((d) => WEEKDAY_LABELS[d] ?? "").join(" · ")}`;
+    }
+    default:
+      return null;
+  }
+}
+
+/* ------------------------------- Reminders ------------------------------- */
+/* A reminder fires offsetMinutes before its item is due. Due moments are
+   local wall-clock: events at their date+time, chores at 9:00 AM on their
+   due date, bills at 9:00 AM on their due day, meals at their slot time. */
+
+export const REMINDER_PRESETS: { label: string; minutes: number }[] = [
+  { label: "At due time", minutes: 0 },
+  { label: "15 min before", minutes: 15 },
+  { label: "30 min before", minutes: 30 },
+  { label: "1 hour before", minutes: 60 },
+  { label: "2 hours before", minutes: 120 },
+  { label: "3 hours before", minutes: 180 },
+  { label: "1 day before", minutes: 1440 },
+  { label: "2 days before", minutes: 2880 },
+  { label: "3 days before", minutes: 4320 },
+  { label: "1 week before", minutes: 10080 },
+];
+
+export function reminderOffsetLabel(minutes: number): string {
+  return REMINDER_PRESETS.find((p) => p.minutes === minutes)?.label ?? `${minutes} min before`;
+}
+
+export function remindersFor(
+  reminders: Reminder[],
+  itemType: ReminderItemType,
+  itemKey: string,
+): Reminder[] {
+  return reminders
+    .filter((r) => r.itemType === itemType && r.itemKey === itemKey)
+    .sort((a, b) => a.offsetMinutes - b.offsetMinutes);
+}
+
+function localDateTime(dateKey: string, time: string): Date {
+  const [y = 1970, m = 1, d = 1] = dateKey.split("-").map(Number);
+  const [hh = 0, mm = 0] = time.split(":").map(Number);
+  return new Date(y, m - 1, d, hh, mm);
+}
+
+export type ReminderOccurrence = {
+  reminder: Reminder;
+  itemType: ReminderItemType;
+  itemKey: string;
+  title: string;
+  kindLabel: string;
+  dueAt: Date;
+  fireAt: Date;
+  occurrenceKey: string;
+  dismissed: boolean;
+  /** fireAt has passed and it has not been dismissed. */
+  active: boolean;
+};
+
+export function reminderOccurrences(data: HubData, now = new Date()): ReminderOccurrence[] {
+  const out: ReminderOccurrence[] = [];
+  const dismissed = new Set(data.reminderDismissals.map((d) => `${d.reminderId}:${d.occurrenceKey}`));
+  const push = (
+    reminder: Reminder,
+    title: string,
+    kindLabel: string,
+    dueAt: Date,
+    occurrenceKey: string,
+  ) => {
+    const fireAt = new Date(dueAt.getTime() - reminder.offsetMinutes * 60_000);
+    const isDismissed = dismissed.has(`${reminder.id}:${occurrenceKey}`);
+    out.push({
+      reminder,
+      itemType: reminder.itemType,
+      itemKey: reminder.itemKey,
+      title,
+      kindLabel,
+      dueAt,
+      fireAt,
+      occurrenceKey,
+      dismissed: isDismissed,
+      active: !isDismissed && fireAt <= now,
+    });
+  };
+  for (const r of data.reminders) {
+    if (r.itemType === "event") {
+      const ev = data.events.find((e) => String(e.id) === r.itemKey);
+      if (ev) push(r, ev.title, "Event", localDateTime(ev.date, ev.time), ev.date);
+    } else if (r.itemType === "chore") {
+      const ch = data.chores.find((c) => String(c.id) === r.itemKey);
+      if (ch && !ch.done) push(r, ch.title, "Chore", localDateTime(ch.dueDate, "09:00"), ch.dueDate);
+    } else if (r.itemType === "meal") {
+      const [date = "", slot = ""] = r.itemKey.split(":");
+      const meal = data.meals.find((m) => m.date === date && m.slot === slot);
+      if (meal) {
+        const meta = MEAL_SLOTS.find((s) => s.slot === meal.slot);
+        push(r, `${meta?.label ?? meal.slot}: ${meal.dish}`, "Meal", localDateTime(meal.date, meta?.time ?? "12:00"), r.itemKey);
+      }
+    } else if (r.itemType === "bill") {
+      const bill = data.bills.find((b) => String(b.id) === r.itemKey);
+      if (!bill || bill.dueDay == null) continue;
+      const today = todayKey();
+      const unpaid = unpaidDueOccurrences([bill], data.billPayments, today);
+      const occ = unpaid[0] ?? currentBillOccurrence(bill, data.billPayments, today);
+      if (!occ) continue;
+      push(r, `Bill due: ${bill.name}`, "Bill", localDateTime(occ.dueKey, "09:00"), occ.monthKey);
+    }
+  }
+  return out.sort((a, b) => a.fireAt.getTime() - b.fireAt.getTime());
+}
+
+/** "Today 4:30 PM", "Tomorrow 9:00 AM", or "Mon, Dec 7 9:00 AM" */
+export function formatDateTime(dt: Date): string {
+  const key = toKey(dt);
+  const day =
+    key === todayKey() ? "Today" : key === addDays(todayKey(), 1) ? "Tomorrow" : formatDayShort(key);
+  const hh = dt.getHours();
+  const suffix = hh >= 12 ? "PM" : "AM";
+  const h = hh % 12 === 0 ? 12 : hh % 12;
+  return `${day} ${h}:${String(dt.getMinutes()).padStart(2, "0")} ${suffix}`;
+}
+
+/* --------------------------- Auto maintenance --------------------------- */
+
+export function vehicleLabel(v: Vehicle): string {
+  const parts = [v.year ? String(v.year) : "", v.make, v.model].filter(Boolean).join(" ");
+  return parts ? `${v.name} · ${parts}` : v.name;
+}
+
+export function vehicleShortLabel(v: Vehicle): string {
+  const parts = [v.year ? String(v.year) : "", v.make, v.model].filter(Boolean).join(" ");
+  return parts || v.name;
+}
+
+/* --------------------------- Home Hub layout --------------------------- */
+/* The Home Hub is a stack of cards. Settings lets the household reorder
+   them and remove (hide) the ones they don't want — the underlying data
+   is never deleted, the card just stops showing on the Home Hub and can
+   be added back in Settings. The layout is saved on the server in the
+   settings table under `home_hub_layout`. */
+
+export const HOME_HUB_SECTIONS = [
+  { id: "weather", title: "Weather", description: "Today's weather for your location" },
+  { id: "pastDue", title: "Past Due", description: "Overdue bills, chores, and auto service" },
+  { id: "auto", title: "Auto Maintenance", description: "Your vehicles and the next service due" },
+  { id: "week", title: "This Week", description: "Week-at-a-glance strip — tap a day to see it" },
+  { id: "schedule", title: "Schedule", description: "Events, meals, bills, and auto service for the selected day" },
+  { id: "meals", title: "Meal Plan", description: "Breakfast, lunch, and dinner for the selected day" },
+  { id: "chores", title: "Priority Chores", description: "High-priority and due chores" },
+  { id: "bills", title: "Bills Due", description: "Upcoming, due, and overdue recurring bills" },
+  { id: "weekAhead", title: "The Week Ahead", description: "Day-by-day summary for the whole week" },
+  { id: "listsBudget", title: "Lists & Monthly Budget", description: "Open list items and how much of the budget is spent" },
+] as const;
+
+export type HomeHubSectionId = (typeof HOME_HUB_SECTIONS)[number]["id"];
+
+export const DEFAULT_HOME_HUB_ORDER: HomeHubSectionId[] = HOME_HUB_SECTIONS.map(
+  (s) => s.id,
+) as HomeHubSectionId[];
+
+export function isHomeHubSectionId(v: string): v is HomeHubSectionId {
+  return HOME_HUB_SECTIONS.some((s) => s.id === v);
+}
+
+/** Sanitise a saved order/hidden pair: known ids only, no duplicates,
+    and any section missing from the order is appended in default order. */
+export function resolveHomeHubLayout(
+  orderRaw: readonly string[] | null | undefined,
+  hiddenRaw: readonly string[] | null | undefined,
+): { order: HomeHubSectionId[]; hidden: HomeHubSectionId[] } {
+  const seen = new Set<string>();
+  const order: HomeHubSectionId[] = [];
+  for (const id of orderRaw ?? []) {
+    if (isHomeHubSectionId(id) && !seen.has(id)) {
+      seen.add(id);
+      order.push(id);
+    }
+  }
+  for (const id of DEFAULT_HOME_HUB_ORDER) {
+    if (!seen.has(id)) order.push(id);
+  }
+  const hidden: HomeHubSectionId[] = [];
+  const hiddenSeen = new Set<string>();
+  for (const id of hiddenRaw ?? []) {
+    if (isHomeHubSectionId(id) && !hiddenSeen.has(id)) {
+      hiddenSeen.add(id);
+      hidden.push(id);
+    }
+  }
+  return { order, hidden };
+}
+
+export const AUTO_SERVICE_SUGGESTIONS = [
+  "Oil Change",
+  "Tire Rotation",
+  "Brake Inspection",
+  "Brake Pads",
+  "Air Filter",
+  "Cabin Filter",
+  "Battery Check",
+  "Coolant Flush",
+  "Transmission Service",
+  "Spark Plugs",
+  "Inspection / Emissions",
+  "Wheel Alignment",
+];
+
+/**
+ * The occurrence to surface for a bill around `fromKey`: its oldest unpaid
+ * due occurrence if one exists (that is the one blocking the board),
+ * otherwise its next upcoming occurrence.
+ */
+export function currentBillOccurrence(
+  bill: Bill,
+  payments: BillPayment[],
+  fromKey: string,
+): BillOccurrence | null {
+  const unpaid = unpaidDueOccurrences([bill], payments, fromKey);
+  if (unpaid[0]) return unpaid[0];
+  const next = nextBillDueKey(bill, fromKey);
+  if (!next) return null;
+  const mk = monthOf(next);
+  return {
+    bill,
+    dueKey: next,
+    monthKey: mk,
+    paid: isBillPaid(payments, bill.id, mk),
+    overdue: false,
+  };
+}

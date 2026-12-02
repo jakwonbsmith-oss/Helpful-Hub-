@@ -1,0 +1,71 @@
+@import url('https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400;0,600;0,700;0,800;0,900;1,400&display=swap');
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --font-sans: "Nunito", "Segoe UI", system-ui, sans-serif;
+}
+
+/* Helpful Hub is a dark navy blue design: very dark navy backgrounds,
+   near-black navy surfaces, and a bright blue accent. The sun/moon toggle in the
+   top bar switches to a light navy-tinted theme via [data-theme="light"]. */
+:root {
+  color-scheme: dark;
+  --bg: #020814;
+  --surface: #050e1f;
+  --surface-2: #0a1830;
+  --surface-3: #102240;
+  --text: #eef3fb;
+  --dim: #8198b5;
+  --border: #16294a;
+  --accent: #60a5fa;
+  --accent-ink: #ffffff;
+  --radius: 20px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface-2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #e8eef7;
+  --surface: #ffffff;
+  --surface-2: #dde6f2;
+  --surface-3: #c9d6ea;
+  --text: #0c1d38;
+  --dim: #5a708f;
+  --border: #c2d0e4;
+  --accent: #1d4ed8;
+  --accent-ink: #ffffff;
+}
+
+body {
+  font-family: var(--font-sans);
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Phone tap targets: at least 32px tall. */
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2rem;
+  }
+}

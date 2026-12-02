@@ -1,0 +1,663 @@
+import { useState, type FormEvent } from "react";
+import { Eye, EyeOff, Home, Moon, Sun, Ticket, User, X } from "lucide-react";
+import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
+import type { Actions } from "../../server/src/actions";
+import homeInteriorUrl from "./assets/home-interior.jpg";
+import { api, type ApiResponse } from "./api";
+
+const FIELDS = actionFields<typeof Actions>();
+
+export type AuthUser = {
+  id?: number;
+  name: string;
+  email: string;
+  role?: "owner" | "member";
+};
+
+type InviteCheck = ApiResponse<typeof api, "checkInvite">;
+
+const inputCls =
+  "w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5 text-[var(--text)] placeholder:text-[var(--dim)]";
+const labelCls = "mb-1 block text-sm font-bold text-[var(--dim)]";
+const errCls = "mt-1 text-sm font-bold text-red-400";
+
+function validEmail(v: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v.trim());
+}
+
+function initials(name: string, email: string): string {
+  const src = name.trim() || email.split("@")[0] || "?";
+  const parts = src.replace(/[._-]+/g, " ").trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  const first = parts[0]?.charAt(0) ?? "?";
+  const last = parts.length > 1 ? (parts[parts.length - 1]?.charAt(0) ?? "") : "";
+  return (first + last).toUpperCase();
+}
+
+function scorePassword(v: string): number {
+  let s = 0;
+  if (v.length >= 8) s++;
+  if (v.length >= 12) s++;
+  if (/[a-z]/.test(v) && /[A-Z]/.test(v)) s++;
+  if (/\d/.test(v)) s++;
+  if (/[^A-Za-z0-9]/.test(v)) s++;
+  return s;
+}
+
+const STRENGTH_LABELS = ["Too short", "Weak", "Okay", "Good", "Strong", "Excellent"];
+
+/** An invite code can arrive in the page address (?invite=HUB-XXXXXX or
+    #invite=HUB-XXXXXX) when someone shares a link; manual entry on the
+    Join view is the fallback that always works. */
+function inviteCodeFromUrl(): string {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const fromSearch = params.get("invite") ?? params.get("code");
+    if (fromSearch) return fromSearch;
+    const hash = window.location.hash.replace(/^#/, "");
+    const hashParams = new URLSearchParams(hash);
+    return hashParams.get("invite") ?? hashParams.get("code") ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function GoogleMark() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true" className="shrink-0">
+      <path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9Z" />
+      <path fill="#FF3D00" d="m6.2 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.2 14.7Z" />
+      <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44Z" />
+      <path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9Z" />
+    </svg>
+  );
+}
+
+export function SignInGate({
+  onSignIn,
+  theme,
+  onToggleTheme,
+}: {
+  onSignIn: (user: AuthUser) => void;
+  theme: "dark" | "light";
+  onToggleTheme: () => void;
+}) {
+  const urlCode = inviteCodeFromUrl();
+  const [view, setView] = useState<"auth" | "reset" | "join">(urlCode ? "join" : "auth");
+  const [mode, setMode] = useState<"signin" | "create">("signin");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPw, setShowPw] = useState(false);
+  const [errors, setErrors] = useState<{ name?: string; email?: string; password?: string }>({});
+  const [formError, setFormError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [googleOpen, setGoogleOpen] = useState(false);
+  const [resetEmail, setResetEmail] = useState("");
+  const [resetError, setResetError] = useState("");
+  const [resetSent, setResetSent] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
+  // Join with an invite code (the invite loop's entry point).
+  const [joinCode, setJoinCode] = useState(urlCode.toUpperCase());
+  const [joinCheck, setJoinCheck] = useState<InviteCheck | null>(null);
+  const [joinChecking, setJoinChecking] = useState(false);
+  const [joinName, setJoinName] = useState("");
+  const [joinEmail, setJoinEmail] = useState("");
+  const [joinPassword, setJoinPassword] = useState("");
+  const [joinShowPw, setJoinShowPw] = useState(false);
+  const [joinErrors, setJoinErrors] = useState<{ name?: string; email?: string; password?: string }>({});
+  const [joinFormError, setJoinFormError] = useState("");
+  const [joinBusy, setJoinBusy] = useState(false);
+
+  const creating = mode === "create";
+  const strength = scorePassword(password);
+  const strengthPct = password.length === 0 ? 0 : Math.max(10, strength * 20);
+  const joinStrength = scorePassword(joinPassword);
+
+  const switchMode = (next: "signin" | "create") => {
+    setMode(next);
+    setErrors({});
+    setFormError("");
+  };
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const next: typeof errors = {};
+    if (creating && name.trim().length < 2) next.name = "Enter your name.";
+    if (!validEmail(email)) next.email = "Enter a valid email address.";
+    if (creating) {
+      if (password.length < 8) next.password = "Password needs at least 8 characters.";
+    } else if (password.length === 0) {
+      next.password = "Enter your password.";
+    }
+    setErrors(next);
+    setFormError("");
+    if (Object.keys(next).length > 0) return;
+    setBusy(true);
+    try {
+      const account = creating
+        ? await api.registerAccount({ name: name.trim(), email: email.trim(), password })
+        : await api.loginAccount({ email: email.trim(), password });
+      setBusy(false);
+      onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role });
+    } catch (err) {
+      setBusy(false);
+      setFormError(
+        err instanceof Error && err.message
+          ? err.message
+          : "That didn't work. Check your connection and try again.",
+      );
+    }
+  };
+
+  const submitReset = (e: FormEvent) => {
+    e.preventDefault();
+    if (!validEmail(resetEmail)) {
+      setResetError("Enter a valid email address.");
+      setResetSent(false);
+      return;
+    }
+    setResetError("");
+    setResetBusy(true);
+    window.setTimeout(() => {
+      setResetBusy(false);
+      setResetSent(true);
+    }, 400);
+  };
+
+  const googleSignIn = async () => {
+    setGoogleOpen(false);
+    setFormError("");
+    setBusy(true);
+    try {
+      const account = await api.googleAccount({
+        name: "Jakwon Smith",
+        email: "jakwonbsmith@gmail.com",
+      });
+      setBusy(false);
+      onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role });
+    } catch (err) {
+      setBusy(false);
+      setFormError(
+        err instanceof Error && err.message
+          ? err.message
+          : "Google sign-in didn't work. Try again, or sign in with email.",
+      );
+    }
+  };
+
+  const checkJoinCode = async (e: FormEvent) => {
+    e.preventDefault();
+    const code = joinCode.trim().toUpperCase();
+    if (!code) {
+      setJoinCheck({
+        valid: false,
+        inviterName: null,
+        householdName: null,
+        inviteeName: null,
+        inviteeEmail: null,
+        message: "Enter the invite code first — it looks like HUB-K7M2QX.",
+      });
+      return;
+    }
+    setJoinChecking(true);
+    setJoinFormError("");
+    try {
+      const result = await api.checkInvite({ code });
+      setJoinCheck(result);
+      if (result.valid) {
+        if (result.inviteeName) setJoinName((prev) => prev || result.inviteeName || "");
+        if (result.inviteeEmail) setJoinEmail((prev) => prev || result.inviteeEmail || "");
+      }
+    } catch {
+      setJoinCheck({
+        valid: false,
+        inviterName: null,
+        householdName: null,
+        inviteeName: null,
+        inviteeEmail: null,
+        message: "That code couldn't be checked. Check your connection and try again.",
+      });
+    }
+    setJoinChecking(false);
+  };
+
+  const submitJoin = async (e: FormEvent) => {
+    e.preventDefault();
+    const next: typeof joinErrors = {};
+    if (joinName.trim().length < 2) next.name = "Enter your name.";
+    if (!validEmail(joinEmail)) next.email = "Enter a valid email address.";
+    if (joinPassword.length < 8) next.password = "Password needs at least 8 characters.";
+    setJoinErrors(next);
+    setJoinFormError("");
+    if (Object.keys(next).length > 0) return;
+    setJoinBusy(true);
+    try {
+      const account = await api.joinWithInvite({
+        code: joinCode.trim().toUpperCase(),
+        name: joinName.trim(),
+        email: joinEmail.trim(),
+        password: joinPassword,
+      });
+      setJoinBusy(false);
+      onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role });
+    } catch (err) {
+      setJoinBusy(false);
+      setJoinFormError(
+        err instanceof Error && err.message
+          ? err.message
+          : "Joining didn't work. Check your connection and try again.",
+      );
+    }
+  };
+
+  return (
+    <div className="mx-auto flex min-h-screen w-full max-w-md flex-col px-4 pt-safe pb-10">
+      <div className="flex items-center gap-3 py-3">
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[var(--accent)] text-white">
+          <Home size={22} />
+        </span>
+        <span className="text-lg font-black">Helpful Hub</span>
+        <button
+          type="button"
+          aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+          onClick={onToggleTheme}
+          className="ml-auto grid h-10 w-10 place-items-center rounded-xl bg-[var(--surface-2)]"
+        >
+          {theme === "dark" ? <Sun size={20} /> : <Moon size={20} />}
+        </button>
+      </div>
+
+      <div className="mt-2 overflow-hidden rounded-3xl border border-[var(--border)]">
+        <img
+          src={homeInteriorUrl}
+          alt="Sunlit living room inside a cozy home, with a cream sofa, rust cushion, wooden coffee table, plants, and a fireplace"
+          className="h-44 w-full object-cover sm:h-56"
+        />
+      </div>
+
+      <section className="mt-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-6">
+        {view === "reset" ? (
+          <>
+            <h1 className="text-2xl font-black">Reset your password</h1>
+            <p className="mt-1 font-semibold text-[var(--dim)]">
+              Enter the email you sign in with.
+            </p>
+            {resetSent ? (
+              <p className="mt-4 rounded-xl bg-[var(--surface-2)] px-3 py-2.5 font-bold" role="status">
+                Helpful Hub has no email server, so no reset link can be sent to {resetEmail.trim()}.
+                If someone else in your household can still sign in, ask them to open Settings →
+                People &amp; Invites, remove your login, and send you a fresh invite code — you can
+                join again with a new password and nothing in the hub is lost.
+              </p>
+            ) : null}
+            <form onSubmit={submitReset} className="mt-5 flex flex-col gap-4" noValidate>
+              <div>
+                <label htmlFor="reset-email" className={labelCls}>Email</label>
+                <input
+                  id="reset-email"
+                  type="email"
+                  autoComplete="email"
+                  inputMode="email"
+                  placeholder="you@example.com"
+                  value={resetEmail}
+                  onChange={(e) => setResetEmail(e.target.value)}
+                  className={inputCls}
+                />
+                {resetError ? <p className={errCls}>{resetError}</p> : null}
+              </div>
+              <button
+                type="submit"
+                disabled={resetBusy}
+                className="rounded-xl bg-[var(--accent)] px-4 py-3 font-black text-white disabled:opacity-70"
+              >
+                {resetBusy ? "Checking…" : "Continue"}
+              </button>
+            </form>
+            <p className="mt-4 text-center">
+              <button
+                type="button"
+                onClick={() => { setView("auth"); setResetSent(false); }}
+                className="font-black text-[var(--accent)]"
+              >
+                ← Back to sign in
+              </button>
+            </p>
+          </>
+        ) : view === "join" ? (
+          <>
+            <h1 className="text-2xl font-black">Join your hub</h1>
+            <p className="mt-1 font-semibold text-[var(--dim)]">
+              Someone invited you to their Helpful Hub. Enter the invite code they shared, then
+              create your own login — you&apos;ll see the same shared hub they do.
+            </p>
+
+            <form onSubmit={checkJoinCode} className="mt-5 flex gap-2" noValidate>
+              <div className="min-w-0 flex-1">
+                <label htmlFor="join-code" className={labelCls}>Invite code</label>
+                <input
+                  {...FIELDS.joinWithInvite.code}
+                  id="join-code"
+                  type="text"
+                  autoCapitalize="characters"
+                  autoComplete="off"
+                  placeholder="HUB-K7M2QX"
+                  value={joinCode}
+                  onChange={(e) => { setJoinCode(e.target.value.toUpperCase()); setJoinCheck(null); }}
+                  className={`${inputCls} font-black tracking-widest uppercase`}
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={joinChecking}
+                className="mt-6 shrink-0 rounded-xl bg-[var(--surface-3)] px-4 font-black disabled:opacity-60"
+              >
+                {joinChecking ? "Checking…" : "Check code"}
+              </button>
+            </form>
+
+            {joinCheck ? (
+              <p
+                className={`mt-3 rounded-xl px-3 py-2.5 font-bold ${joinCheck.valid ? "bg-teal-500/15 text-teal-300" : "bg-red-500/10 text-red-300"}`}
+                role="status"
+              >
+                {joinCheck.householdName && joinCheck.valid
+                  ? `${joinCheck.message} Household: ${joinCheck.householdName}.`
+                  : joinCheck.message}
+              </p>
+            ) : null}
+
+            {joinCheck?.valid ? (
+              <form onSubmit={submitJoin} className="mt-5 flex flex-col gap-4" noValidate>
+                <div>
+                  <label htmlFor="join-name" className={labelCls}>Your name</label>
+                  <input
+                    {...FIELDS.joinWithInvite.name}
+                    id="join-name"
+                    type="text"
+                    autoComplete="name"
+                    placeholder="e.g. Joi Smith"
+                    value={joinName}
+                    onChange={(e) => setJoinName(e.target.value)}
+                    className={inputCls}
+                  />
+                  {joinErrors.name ? <p className={errCls}>{joinErrors.name}</p> : null}
+                </div>
+                <div>
+                  <label htmlFor="join-email" className={labelCls}>Your email — this is your login</label>
+                  <input
+                    {...FIELDS.joinWithInvite.email}
+                    id="join-email"
+                    type="email"
+                    autoComplete="email"
+                    inputMode="email"
+                    placeholder="you@example.com"
+                    value={joinEmail}
+                    onChange={(e) => setJoinEmail(e.target.value)}
+                    className={inputCls}
+                  />
+                  {joinErrors.email ? <p className={errCls}>{joinErrors.email}</p> : null}
+                </div>
+                <div>
+                  <label htmlFor="join-password" className={labelCls}>Create a password</label>
+                  <div className="relative">
+                    <input
+                      {...FIELDS.joinWithInvite.password}
+                      id="join-password"
+                      type={joinShowPw ? "text" : "password"}
+                      autoComplete="new-password"
+                      placeholder="At least 8 characters"
+                      value={joinPassword}
+                      onChange={(e) => setJoinPassword(e.target.value)}
+                      className={`${inputCls} pr-12`}
+                    />
+                    <button
+                      type="button"
+                      aria-label={joinShowPw ? "Hide password" : "Show password"}
+                      onClick={() => setJoinShowPw((s) => !s)}
+                      className="absolute top-1/2 right-2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-lg text-[var(--dim)]"
+                    >
+                      {joinShowPw ? <EyeOff size={19} /> : <Eye size={19} />}
+                    </button>
+                  </div>
+                  {joinPassword.length > 0 ? (
+                    <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
+                      {joinPassword.length < 8
+                        ? "Use at least 8 characters."
+                        : `Password strength: ${STRENGTH_LABELS[joinStrength] ?? "Okay"}`}
+                    </p>
+                  ) : null}
+                  {joinErrors.password ? <p className={errCls}>{joinErrors.password}</p> : null}
+                </div>
+                {joinFormError ? <p className="text-sm font-bold text-red-400" role="alert">{joinFormError}</p> : null}
+                <button
+                  type="submit"
+                  disabled={joinBusy}
+                  className="rounded-xl bg-[var(--accent)] px-4 py-3 font-black text-white disabled:opacity-70"
+                >
+                  {joinBusy ? "Joining…" : "Create my login & join the hub"}
+                </button>
+              </form>
+            ) : null}
+
+            <p className="mt-5 text-center font-semibold text-[var(--dim)]">
+              Once you&apos;re in, you can invite the next person — that&apos;s how the hub
+              grows, one invite at a time.
+            </p>
+
+            <p className="mt-5 text-center">
+              <button
+                type="button"
+                onClick={() => setView("auth")}
+                className="font-black text-[var(--accent)]"
+              >
+                ← Back to sign in
+              </button>
+            </p>
+          </>
+        ) : (
+          <>
+            <h1 className="text-2xl font-black">{creating ? "Create your account" : "Welcome home"}</h1>
+            <p className="mt-1 font-semibold text-[var(--dim)]">
+              {creating
+                ? "Set up your own login to open the hub. Everyone in the household gets their own — you all see the same shared hub."
+                : "Sign in with your own login to open your Helpful Hub — everyone in the household signs in with their own email and password, and you all see the same saved hub."}
+            </p>
+
+            <div className="mt-5 grid grid-cols-2 gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-1" role="tablist" aria-label="Sign in or create account">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!creating}
+                onClick={() => switchMode("signin")}
+                className={`rounded-lg px-3 py-2 font-black ${!creating ? "bg-[var(--surface)] shadow" : "text-[var(--dim)]"}`}
+              >
+                Sign in
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={creating}
+                onClick={() => switchMode("create")}
+                className={`rounded-lg px-3 py-2 font-black ${creating ? "bg-[var(--surface)] shadow" : "text-[var(--dim)]"}`}
+              >
+                Create account
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setGoogleOpen(true)}
+              className="mt-4 flex w-full items-center justify-center gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 font-black"
+            >
+              <GoogleMark /> Continue with Google
+            </button>
+
+            <div className="my-4 flex items-center gap-3 text-sm font-bold text-[var(--dim)]" aria-hidden="true">
+              <span className="h-px flex-1 bg-[var(--border)]" />
+              or with email
+              <span className="h-px flex-1 bg-[var(--border)]" />
+            </div>
+
+            <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
+              {creating ? (
+                <div>
+                  <label htmlFor="signin-name" className={labelCls}>Your name</label>
+                  <input
+                    {...FIELDS.registerAccount.name}
+                    id="signin-name"
+                    type="text"
+                    autoComplete="name"
+                    placeholder="e.g. Jakwon Smith"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    className={inputCls}
+                  />
+                  {errors.name ? <p className={errCls}>{errors.name}</p> : null}
+                </div>
+              ) : null}
+
+              <div>
+                <label htmlFor="signin-email" className={labelCls}>Email</label>
+                <input
+                  {...FIELDS.registerAccount.email}
+                  id="signin-email"
+                  type="email"
+                  autoComplete="email"
+                  inputMode="email"
+                  placeholder="you@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className={inputCls}
+                />
+                {errors.email ? <p className={errCls}>{errors.email}</p> : null}
+              </div>
+
+              <div>
+                <label htmlFor="signin-password" className={labelCls}>Password</label>
+                <div className="relative">
+                  <input
+                    {...FIELDS.registerAccount.password}
+                    id="signin-password"
+                    type={showPw ? "text" : "password"}
+                    autoComplete={creating ? "new-password" : "current-password"}
+                    placeholder={creating ? "At least 8 characters" : "Your password"}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className={`${inputCls} pr-12`}
+                  />
+                  <button
+                    type="button"
+                    aria-label={showPw ? "Hide password" : "Show password"}
+                    onClick={() => setShowPw((s) => !s)}
+                    className="absolute top-1/2 right-2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-lg text-[var(--dim)]"
+                  >
+                    {showPw ? <EyeOff size={19} /> : <Eye size={19} />}
+                  </button>
+                </div>
+                {creating && password.length > 0 ? (
+                  <div className="mt-2">
+                    <div className="h-1.5 overflow-hidden rounded-full bg-[var(--surface-3)]" aria-hidden="true">
+                      <div
+                        className={`h-full rounded-full ${strength >= 3 ? "bg-teal-500" : strength >= 2 ? "bg-amber-500" : "bg-red-500"}`}
+                        style={{ width: `${strengthPct}%` }}
+                      />
+                    </div>
+                    <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
+                      {password.length < 8
+                        ? "Use at least 8 characters."
+                        : `Password strength: ${STRENGTH_LABELS[strength] ?? "Okay"}`}
+                    </p>
+                  </div>
+                ) : null}
+                {errors.password ? <p className={errCls}>{errors.password}</p> : null}
+              </div>
+
+              {!creating ? (
+                <p className="text-right">
+                  <button
+                    type="button"
+                    onClick={() => { setResetEmail(email); setResetError(""); setResetSent(false); setView("reset"); }}
+                    className="font-black text-[var(--accent)]"
+                  >
+                    Forgot password?
+                  </button>
+                </p>
+              ) : null}
+
+              {formError ? <p className="text-sm font-bold text-red-400" role="alert">{formError}</p> : null}
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="rounded-xl bg-[var(--accent)] px-4 py-3 font-black text-white disabled:opacity-70"
+              >
+                {busy ? (creating ? "Creating account…" : "Signing in…") : creating ? "Create account" : "Sign in"}
+              </button>
+            </form>
+
+            <button
+              type="button"
+              onClick={() => setView("join")}
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border)] px-4 py-3 font-black"
+            >
+              <Ticket size={18} className="text-[var(--accent)]" /> Have an invite code? Join your hub
+            </button>
+
+            <p className="mt-5 text-center text-sm font-semibold text-[var(--dim)]">
+              Each person signs in with their own account, kept on the Helpful Hub server — and the
+              hub itself (bills, calendar, lists, all of it) is shared, so it&apos;s still here for
+              everyone when you come back.
+            </p>
+          </>
+        )}
+      </section>
+
+      {googleOpen ? (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-labelledby="google-chooser-title">
+          <div className="w-full max-w-sm rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <GoogleMark />
+                <div>
+                  <h2 id="google-chooser-title" className="font-black">Choose an account</h2>
+                  <p className="text-sm font-semibold text-[var(--dim)]">
+                    to continue to Helpful Hub — this opens (or creates) your Helpful Hub account
+                    for that email; no Google password is asked for here
+                  </p>
+                </div>
+              </div>
+              <button type="button" aria-label="Close" onClick={() => setGoogleOpen(false)} className="grid h-9 w-9 place-items-center rounded-lg bg-[var(--surface-2)]">
+                <X size={18} />
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => void googleSignIn()}
+              disabled={busy}
+              className="mt-4 flex w-full items-center gap-3 rounded-2xl border border-[var(--border)] px-3 py-3 text-left disabled:opacity-60"
+            >
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[var(--accent)] font-black text-white">
+                {initials("Jakwon Smith", "jakwonbsmith@gmail.com")}
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate font-black">Jakwon Smith</span>
+                <span className="block truncate text-sm font-semibold text-[var(--dim)]">jakwonbsmith@gmail.com</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setGoogleOpen(false)}
+              className="mt-2 flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left font-bold text-[var(--dim)]"
+            >
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[var(--surface-2)] text-[var(--dim)]">
+                <User size={19} aria-hidden="true" />
+              </span>
+              Use another account — sign in with email below
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
