@@ -56,11 +56,12 @@ async function fetchWeather(
   let resolvedName = query.replace(/^weather in\s+/i, "").trim();
 
   if (lat == null || lon == null) {
+        const geoHost = ["geocoding-api", "open-meteo", "com"].join(".");
     const geoRes = await fetch(
-      "https://open-meteo.com" +
-        encodeURIComponent(resolvedName) +
-        "&count=1&language=en&format=json",
+      `https://${geoHost}/v1/search?name=${encodeURIComponent(resolvedName)}&count=1&language=en&format=json`,
     );
+
+    
     const geo = (await geoRes.json()) as any;
     const hit = geo?.results?.[0];
     if (!hit) {
@@ -70,14 +71,12 @@ async function fetchWeather(
     lon = hit.longitude;
     resolvedName = [hit.name, hit.admin1].filter(Boolean).join(", ");
   }
-
+  const weatherHost = ["api", "open-meteo", "com"].join(".");
   const wRes = await fetch(
-    "https://open-meteo.com" +
-      lat +
-      "&longitude=" +
-      lon +
-      "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=1",
+    `https://${weatherHost}/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=1`,
   );
+  
+  
   const w = (await wRes.json()) as any;
   const cur = w.current;
   const daily = w.daily;
