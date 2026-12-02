@@ -1,18 +1,18 @@
-import { Database } from "bun:sqlite";
-import { drizzle } from "drizzle-orm/bun-sqlite";
-import { readdirSync, readFileSync, existsSync, mkdirSync } from "fs";
+import { createClient } from "@libsql/client";
+import { drizzle } from "drizzle-orm/libsql";
+import { readdirSync, readFileSync, existsSync } from "fs";
 import path from "path";
 import * as schema from "./src/schema";
 import { Actions } from "./src/actions";
 
-if (!existsSync("./data")) mkdirSync("./data", { recursive: true });
-const sqlite = new Database("./data/hearth-hub.sqlite");
-sqlite.exec("PRAGMA journal_mode = WAL;");
+const client = createClient({
+  url: process.env.TURSO_DATABASE_URL!,
+  authToken: process.env.TURSO_AUTH_TOKEN,
+});
 
-sqlite.exec(`CREATE TABLE IF NOT EXISTS _migrations (name TEXT PRIMARY KEY);`);
-const applied = new Set(
-  sqlite.query("SELECT name FROM _migrations").all().map((r: any) => r.name),
-);
+await client.execute(`CREATE TABLE IF NOT EXISTS _migrations (name TEXT PRIMARY KEY);`);
+const appliedRows = await client.execute("SELECT name FROM _migrations");
+const applied = new Set(appliedRows.rows.map((r: any) => String(r.name)));
 
 if (existsSync("./drizzle")) {
   const files = readdirSync("./drizzle")
@@ -26,14 +26,17 @@ if (existsSync("./drizzle")) {
       .map((s) => s.trim())
       .filter(Boolean);
     for (const stmt of statements) {
-      sqlite.exec(stmt);
+      await client.execute(stmt);
     }
-    sqlite.query("INSERT INTO _migrations (name) VALUES (?)").run(file);
+    await client.execute({
+      sql: "INSERT INTO _migrations (name) VALUES (?)",
+      args: [file],
+    });
     console.log(`Applied migration: ${file}`);
   }
 }
 
-const db = drizzle(sqlite, { schema });
+const db = drizzle(client, { schema });
 
 function weatherCodeToDesc(code: number): string {
   if (code === 0) return "Clear sky";
