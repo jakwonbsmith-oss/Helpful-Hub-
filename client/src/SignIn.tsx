@@ -14,6 +14,9 @@ export type AuthUser = {
   name: string;
   email: string;
   role?: "owner" | "member";
+  /** Session token for this device — stored with the user and sent with
+      every call so the server knows whose household to serve. */
+  sessionToken?: string;
 };
 
 type InviteCheck = ApiResponse<typeof api, "checkInvite">;
@@ -141,7 +144,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
         ? await api.registerAccount({ name: name.trim(), email: email.trim(), password })
         : await api.loginAccount({ email: email.trim(), password });
       setBusy(false);
-      onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role });
+      onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role, sessionToken: account.sessionToken });
     } catch (err) {
       setBusy(false);
       setFormError(
@@ -186,7 +189,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
           email: payload.email,
         });
         setBusy(false);
-        onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role });
+        onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role, sessionToken: account.sessionToken });
       } catch (err) {
         setBusy(false);
         setFormError(
@@ -274,7 +277,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
         password: joinPassword,
       });
       setJoinBusy(false);
-      onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role });
+      onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role, sessionToken: account.sessionToken });
     } catch (err) {
       setJoinBusy(false);
       setJoinFormError(
@@ -363,7 +366,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
             <h1 className="text-2xl font-black">Join your hub</h1>
             <p className="mt-1 font-semibold text-[var(--dim)]">
               Someone invited you to their Helpful Hub. Enter the invite code they shared, then
-              create your own login — you&apos;ll see the same shared hub they do.
+              create your own login — you&apos;ll join their hub and see the same shared hub they do.
             </p>
 
             <form onSubmit={checkJoinCode} className="mt-5 flex gap-2" noValidate>
@@ -494,8 +497,8 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
             <h1 className="text-2xl font-black">{creating ? "Create your account" : "Welcome home"}</h1>
             <p className="mt-1 font-semibold text-[var(--dim)]">
               {creating
-                ? "Set up your own login to open the hub. Everyone in the household gets their own — you all see the same shared hub."
-                : "Sign in with your own login to open your Helpful Hub — everyone in the household signs in with their own email and password, and you all see the same saved hub."}
+                ? "Create your own login and start a brand-new hub for your household — your bills, calendar, lists, and everything else start empty. If someone already invited you to their hub, join with an invite code instead."
+                : "Sign in with your own login to open your hub — everyone in your household signs in with their own email and password, and you all see the same saved hub."}
             </p>
 
             <div className="mt-5 grid grid-cols-2 gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-1" role="tablist" aria-label="Sign in or create account">
