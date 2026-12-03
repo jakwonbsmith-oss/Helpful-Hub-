@@ -613,7 +613,7 @@ export function displayEventsOnDay(data: HubData, day: string): DisplayEvent[] {
 
 export const HOME_HUB_SECTIONS = [
   { id: "weather", title: "Weather", description: "Today's weather for your location" },
-  { id: "news", title: "Chicago News", description: "Top Chicago headlines" },
+  { id: "news", title: "Local News", description: "Top headlines for your location" },
   { id: "stocks", title: "My Stock", description: "Your chosen stock and its price reminders" },
   { id: "pastDue", title: "Past Due", description: "Overdue bills, chores, and auto service" },
   { id: "auto", title: "Auto Maintenance", description: "Your vehicles and the next service due" },
@@ -634,6 +634,14 @@ export const DEFAULT_HOME_HUB_ORDER: HomeHubSectionId[] = HOME_HUB_SECTIONS.map(
 
 export function isHomeHubSectionId(v: string): v is HomeHubSectionId {
   return HOME_HUB_SECTIONS.some((s) => s.id === v);
+}
+
+/** The display title for a Home Hub section. The news card is named for
+    the city its headlines cover ("Milwaukee News"); every other section
+    keeps its static title. */
+export function homeHubSectionTitle(id: HomeHubSectionId, newsCity?: string | null): string {
+  if (id === "news" && newsCity) return `${newsCity} News`;
+  return HOME_HUB_SECTIONS.find((s) => s.id === id)?.title ?? id;
 }
 
 /** Menu tabs controlled by each Home Hub section: hiding the card hides
