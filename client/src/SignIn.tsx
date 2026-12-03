@@ -98,10 +98,18 @@ export function SignInGate({
   const [formError, setFormError] = useState("");
   const [busy, setBusy] = useState(false);
   const [googleOpen, setGoogleOpen] = useState(false);
+  // Forgot password: two steps — ask for a 6-digit code by email, then
+  // enter the code with a new password. Codes are emailed by the server
+  // from the app owner's Gmail and expire after 15 minutes.
+  const [resetStep, setResetStep] = useState<"email" | "code" | "done">("email");
   const [resetEmail, setResetEmail] = useState("");
+  const [resetCode, setResetCode] = useState("");
+  const [resetNewPassword, setResetNewPassword] = useState("");
+  const [resetShowPw, setResetShowPw] = useState(false);
   const [resetError, setResetError] = useState("");
-  const [resetSent, setResetSent] = useState(false);
+  const [resetNote, setResetNote] = useState("");
   const [resetBusy, setResetBusy] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
   // Join with an invite code (the invite loop's entry point).
   const [joinCode, setJoinCode] = useState(urlCode.toUpperCase());
   const [joinCheck, setJoinCheck] = useState<InviteCheck | null>(null);
@@ -155,19 +163,77 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
     }
   };
 
-  const submitReset = (e: FormEvent) => {
-    e.preventDefault();
+  const resetResetState = () => {
+    setResetStep("email");
+    setResetCode("");
+    setResetNewPassword("");
+    setResetShowPw(false);
+    setResetError("");
+    setResetNote("");
+    setResendCooldown(0);
+  };
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setTimeout(() => setResendCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendCooldown]);
+
+  const sendResetCode = async () => {
     if (!validEmail(resetEmail)) {
       setResetError("Enter a valid email address.");
-      setResetSent(false);
       return;
     }
     setResetError("");
+    setResetNote("");
     setResetBusy(true);
-    window.setTimeout(() => {
+    try {
+      await api.requestPasswordReset({ email: resetEmail.trim() });
       setResetBusy(false);
-      setResetSent(true);
-    }, 400);
+      setResetStep("code");
+      setResetNote(`Code sent — check ${resetEmail.trim()} for your 6-digit code. It expires in 15 minutes.`);
+      setResendCooldown(60);
+    } catch (err) {
+      setResetBusy(false);
+      setResetError(
+        err instanceof Error && err.message
+          ? err.message
+          : "That didn't work. Check your connection and try again.",
+      );
+    }
+  };
+
+  const submitReset = (e: FormEvent) => {
+    e.preventDefault();
+    void sendResetCode();
+  };
+
+  const submitResetCode = async (e: FormEvent) => {
+    e.preventDefault();
+    const code = resetCode.trim();
+    if (!/^\d{6}$/.test(code)) {
+      setResetError("Enter the 6-digit code from your email.");
+      return;
+    }
+    if (resetNewPassword.length < 8) {
+      setResetError("Your new password needs at least 8 characters.");
+      return;
+    }
+    setResetError("");
+    setResetNote("");
+    setResetBusy(true);
+    try {
+      await api.resetPassword({ email: resetEmail.trim(), code, newPassword: resetNewPassword });
+      setResetBusy(false);
+      setResetStep("done");
+    } catch (err) {
+      setResetBusy(false);
+      setResetError(
+        err instanceof Error && err.message
+          ? err.message
+          : "That didn't work. Check the code and try again.",
+      );
+    }
   };
 
     useEffect(() => {
@@ -317,49 +383,140 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
         {view === "reset" ? (
           <>
             <h1 className="text-2xl font-black">Reset your password</h1>
-            <p className="mt-1 font-semibold text-[var(--dim)]">
-              Enter the email you sign in with.
-            </p>
-            {resetSent ? (
-              <p className="mt-4 rounded-xl bg-[var(--surface-2)] px-3 py-2.5 font-bold" role="status">
-                Helpful Hub has no email server, so no reset link can be sent to {resetEmail.trim()}.
-                If someone else in your household can still sign in, ask them to open Settings →
-                People &amp; Invites, remove your login, and send you a fresh invite code — you can
-                join again with a new password and nothing in the hub is lost.
+            {resetStep === "email" ? (
+              <>
+                <p className="mt-1 font-semibold text-[var(--dim)]">
+                  Enter the email you sign in with and we&apos;ll send you a 6-digit code.
+                </p>
+                <form onSubmit={submitReset} className="mt-5 flex flex-col gap-4" noValidate>
+                  <div>
+                    <label htmlFor="reset-email" className={labelCls}>Email</label>
+                    <input
+                      {...FIELDS.requestPasswordReset.email}
+                      id="reset-email"
+                      type="email"
+                      autoComplete="email"
+                      inputMode="email"
+                      placeholder="you@example.com"
+                      value={resetEmail}
+                      onChange={(e) => setResetEmail(e.target.value)}
+                      className={inputCls}
+                    />
+                    {resetError ? <p className={errCls}>{resetError}</p> : null}
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={resetBusy}
+                    className="rounded-xl bg-[var(--accent)] px-4 py-3 font-black text-white disabled:opacity-70"
+                  >
+                    {resetBusy ? "Sending…" : "Send code"}
+                  </button>
+                </form>
+              </>
+            ) : resetStep === "code" ? (
+              <>
+                <p className="mt-1 font-semibold text-[var(--dim)]">
+                  We sent a 6-digit code to {resetEmail.trim()}. Enter it below with your new password.
+                </p>
+                {resetNote ? (
+                  <p className="mt-4 rounded-xl bg-[var(--surface-2)] px-3 py-2.5 font-bold" role="status">{resetNote}</p>
+                ) : null}
+                <form onSubmit={submitResetCode} className="mt-5 flex flex-col gap-4" noValidate>
+                  <div>
+                    <label htmlFor="reset-code" className={labelCls}>6-digit code</label>
+                    <input
+                      {...FIELDS.resetPassword.code}
+                      id="reset-code"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      placeholder="123456"
+                      value={resetCode}
+                      onChange={(e) => setResetCode(e.target.value.replace(/\D/g, ""))}
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="reset-new-password" className={labelCls}>New password</label>
+                    <div className="relative">
+                      <input
+                        {...FIELDS.resetPassword.newPassword}
+                        id="reset-new-password"
+                        type={resetShowPw ? "text" : "password"}
+                        autoComplete="new-password"
+                        placeholder="At least 8 characters"
+                        value={resetNewPassword}
+                        onChange={(e) => setResetNewPassword(e.target.value)}
+                        className={`${inputCls} pr-12`}
+                      />
+                      <button
+                        type="button"
+                        aria-label={resetShowPw ? "Hide new password" : "Show new password"}
+                        onClick={() => setResetShowPw((s) => !s)}
+                        className="absolute top-1/2 right-2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-lg text-[var(--dim)]"
+                      >
+                        {resetShowPw ? <EyeOff size={19} /> : <Eye size={19} />}
+                      </button>
+                    </div>
+                    {resetNewPassword.length > 0 && resetNewPassword.length < 8 ? (
+                      <p className={errCls}>Your new password needs at least 8 characters.</p>
+                    ) : null}
+                  </div>
+                  {resetError ? <p className={errCls}>{resetError}</p> : null}
+                  <button
+                    type="submit"
+                    disabled={resetBusy}
+                    className="rounded-xl bg-[var(--accent)] px-4 py-3 font-black text-white disabled:opacity-70"
+                  >
+                    {resetBusy ? "Resetting…" : "Reset password"}
+                  </button>
+                </form>
+                <p className="mt-4 text-center text-sm font-semibold text-[var(--dim)]">
+                  Didn&apos;t get the code?{" "}
+                  <button
+                    type="button"
+                    onClick={() => void sendResetCode()}
+                    disabled={resetBusy || resendCooldown > 0}
+                    className="font-black text-[var(--accent)] disabled:opacity-50"
+                  >
+                    {resendCooldown > 0 ? `Resend code (${resendCooldown}s)` : "Resend code"}
+                  </button>
+                </p>
+                <p className="mt-2 text-center">
+                  <button
+                    type="button"
+                    onClick={() => { setResetStep("email"); setResetError(""); setResetNote(""); }}
+                    className="font-black text-[var(--accent)]"
+                  >
+                    Use a different email
+                  </button>
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="mt-4 rounded-xl bg-[var(--surface-2)] px-3 py-2.5 font-bold" role="status">
+                  Password reset — sign in with your new password.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => { setEmail(resetEmail); setView("auth"); resetResetState(); }}
+                  className="mt-5 w-full rounded-xl bg-[var(--accent)] px-4 py-3 font-black text-white"
+                >
+                  Back to sign in
+                </button>
+              </>
+            )}
+            {resetStep !== "done" ? (
+              <p className="mt-4 text-center">
+                <button
+                  type="button"
+                  onClick={() => { setView("auth"); resetResetState(); }}
+                  className="font-black text-[var(--accent)]"
+                >
+                  ← Back to sign in
+                </button>
               </p>
             ) : null}
-            <form onSubmit={submitReset} className="mt-5 flex flex-col gap-4" noValidate>
-              <div>
-                <label htmlFor="reset-email" className={labelCls}>Email</label>
-                <input
-                  id="reset-email"
-                  type="email"
-                  autoComplete="email"
-                  inputMode="email"
-                  placeholder="you@example.com"
-                  value={resetEmail}
-                  onChange={(e) => setResetEmail(e.target.value)}
-                  className={inputCls}
-                />
-                {resetError ? <p className={errCls}>{resetError}</p> : null}
-              </div>
-              <button
-                type="submit"
-                disabled={resetBusy}
-                className="rounded-xl bg-[var(--accent)] px-4 py-3 font-black text-white disabled:opacity-70"
-              >
-                {resetBusy ? "Checking…" : "Continue"}
-              </button>
-            </form>
-            <p className="mt-4 text-center">
-              <button
-                type="button"
-                onClick={() => { setView("auth"); setResetSent(false); }}
-                className="font-black text-[var(--accent)]"
-              >
-                ← Back to sign in
-              </button>
-            </p>
           </>
         ) : view === "join" ? (
           <>
@@ -609,7 +766,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
                 <p className="text-right">
                   <button
                     type="button"
-                    onClick={() => { setResetEmail(email); setResetError(""); setResetSent(false); setView("reset"); }}
+                    onClick={() => { setResetEmail(email); resetResetState(); setView("reset"); }}
                     className="font-black text-[var(--accent)]"
                   >
                     Forgot password?
