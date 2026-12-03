@@ -342,14 +342,11 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
       setFormError("");
       setBusy(true);
       try {
-        const payload = JSON.parse(
-          atob(response.credential.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/")),
-        ) as { name?: string; email?: string };
-        if (!payload.email) throw new Error("Google didn't return an email.");
-        const account = await api.googleAccount({
-          name: payload.name || payload.email.split("@")[0] || "User",
-          email: payload.email,
-        });
+        // Send ONLY the ID token. The server verifies it with Google
+        // (signature, audience, expiry, verified email) and takes the
+        // email/name from the verified token — never trust a decoded
+        // token or a client-supplied email here.
+        const account = await api.googleAccount({ credential: response.credential });
         setBusy(false);
         onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role, sessionToken: account.sessionToken });
       } catch (err) {
