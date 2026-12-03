@@ -37,7 +37,8 @@ import { randomHex } from "./session";
  * edit of that event overwrites the Google copy. */
 
 export const HOUSEHOLD_TIME_ZONE = "America/Chicago";
-export const GOOGLE_CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.events";
+export const GOOGLE_CALENDAR_SCOPE =
+  "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/userinfo.email";
 const GOOGLE_CLIENT_ID_FALLBACK = "475985197461-fej4mi0hs0co72l9h7olr92k7281d7eu.apps.googleusercontent.com";
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
