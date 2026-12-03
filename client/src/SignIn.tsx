@@ -110,7 +110,7 @@ export function SignInGate({
   const [joinErrors, setJoinErrors] = useState<{ name?: string; email?: string; password?: string }>({});
   const [joinFormError, setJoinFormError] = useState("");
   const [joinBusy, setJoinBusy] = useState(false);
-
+const googleBtnRef = useRef<HTMLDivElement>(null);
   const creating = mode === "create";
   const strength = scorePassword(password);
   const strengthPct = password.length === 0 ? 0 : Math.max(10, strength * 20);
