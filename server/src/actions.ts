@@ -99,6 +99,7 @@ import * as schema from "./schema";
 import { createSession, deleteSession, randomHex, sha256Hex } from "./session";
 import { sendMail } from "./mailer";
 import { pushConfigured } from "./push";
+import * as googleCal from "./googleCalendar";
 
 const dateStr = z
   .string()
@@ -134,6 +135,28 @@ const eventOut = z.object({
   color: z.string(),
   memberId: z.number().nullable(),
   notes: z.string(),
+});
+/** One imported Google Calendar event, for the calling account only.
+    time is null for all-day events; endDate is Google's exclusive end
+    date, so a multi-day all-day event covers date .. endDate - 1. */
+const googleEventOut = z.object({
+  googleId: z.string(),
+  title: z.string(),
+  date: z.string(),
+  time: z.string().nullable(),
+  allDay: z.boolean(),
+  endDate: z.string().nullable(),
+  endTime: z.string().nullable(),
+  notes: z.string(),
+});
+/** The calling account's Google Calendar connection, or
+    { connected: false } when they never connected. lastSyncedAt is an
+    epoch-ms number so the client can throttle auto-refreshes. */
+const googleCalendarStatusOut = z.object({
+  connected: z.boolean(),
+  googleEmail: z.string().nullable(),
+  lastSyncedAt: z.number().nullable(),
+  lastError: z.string().nullable(),
 });
 const mealOut = z.object({
   id: z.number(),
@@ -623,6 +646,10 @@ const hubResponse = z.object({
   contactEmail: z.string().nullable(),
   accounts: z.array(accountOut),
   invites: z.array(inviteOut),
+  /** Imported Google Calendar events — only the calling account's own,
+      never anyone else's. Empty when they never connected. */
+  googleEvents: z.array(googleEventOut),
+  googleCalendar: googleCalendarStatusOut,
 });
 
 const weatherDayOut = z.object({
@@ -708,6 +735,11 @@ async function deleteRemindersFor(ctx: Ctx, itemType: string, itemKey: string) {
 
 const okResponse = z.object({ ok: z.literal(true) });
 const idResponse = z.object({ id: z.number() });
+/** Event save responses also carry the Google mirror outcome: null
+    when there is no Google connection or the mirror worked, otherwise
+    a plain message — the hub event itself always saved. */
+const idWithGoogleSyncResponse = z.object({ id: z.number(), googleSyncError: z.string().nullable() });
+const okWithGoogleSyncResponse = z.object({ ok: z.literal(true), googleSyncError: z.string().nullable() });
 
 export const Actions = {
   getHub: defineAction({
@@ -717,7 +749,7 @@ export const Actions = {
     response: hubResponse,
     async handler(ctx): Promise<z.infer<typeof hubResponse>> {
       const db = ctx.db<typeof schema>();
-      const [members, events, meals, chores, lists, items, expenses, budget, caps, bills, payments, weatherLoc, reminderRows, dismissalRows, vehicleRows, autoTaskRows, householdNameRows, homeLayoutRows, tipJarRows, contactRows, tipJarHiddenRows, accountRows, inviteRows, householdRows] =
+      const [members, events, meals, chores, lists, items, expenses, budget, caps, bills, payments, weatherLoc, reminderRows, dismissalRows, vehicleRows, autoTaskRows, householdNameRows, homeLayoutRows, tipJarRows, contactRows, tipJarHiddenRows, accountRows, inviteRows, householdRows, googleConnectionRows, googleEventRows] =
         await Promise.all([
           db.select().from(schema.familyMembers).where(eq(schema.familyMembers.householdId, hid(ctx))).orderBy(asc(schema.familyMembers.id)),
           db.select().from(schema.events).where(eq(schema.events.householdId, hid(ctx))).orderBy(asc(schema.events.date), asc(schema.events.time)),
@@ -746,6 +778,16 @@ export const Actions = {
           db.select().from(schema.accounts).where(eq(schema.accounts.householdId, hid(ctx))).orderBy(asc(schema.accounts.id)),
           db.select().from(schema.invites).where(eq(schema.invites.householdId, hid(ctx))).orderBy(asc(schema.invites.id)),
           db.select().from(schema.households).where(eq(schema.households.id, hid(ctx))),
+          // Google Calendar: only the CALLING account's connection and
+          // imported events — another member's phone calendar never
+          // leaks into this hub. Null accountId (public callers) gets
+          // nothing; getHub requires a session anyway.
+          ctx.accountId != null
+            ? db.select().from(schema.googleCalendarConnections).where(eq(schema.googleCalendarConnections.accountId, ctx.accountId))
+            : Promise.resolve([]),
+          ctx.accountId != null
+            ? db.select().from(schema.googleCalendarEvents).where(eq(schema.googleCalendarEvents.accountId, ctx.accountId)).orderBy(asc(schema.googleCalendarEvents.date), asc(schema.googleCalendarEvents.time))
+            : Promise.resolve([]),
         ]);
       const budgetRow = budget[0];
       const parsed = budgetRow ? Number.parseInt(budgetRow.value, 10) : NaN;
@@ -868,6 +910,28 @@ export const Actions = {
           acceptedByName: i.acceptedByName ?? null,
           createdAtMs: i.createdAt.getTime(),
         })),
+        googleEvents: googleEventRows.map((g) => ({
+          googleId: g.googleEventId,
+          title: g.title,
+          date: g.date,
+          time: g.time ?? null,
+          allDay: g.allDay === 1,
+          endDate: g.endDate ?? null,
+          endTime: g.endTime ?? null,
+          notes: g.notes,
+        })),
+        googleCalendar: (() => {
+          const conn = googleConnectionRows[0];
+          if (!conn || !conn.refreshToken) {
+            return { connected: false, googleEmail: null, lastSyncedAt: null, lastError: conn?.lastError ?? null };
+          }
+          return {
+            connected: true,
+            googleEmail: conn.googleEmail,
+            lastSyncedAt: conn.lastSyncedAt ? new Date(conn.lastSyncedAt).getTime() : null,
+            lastError: conn.lastError ?? null,
+          };
+        })(),
       };
     },
   }),
@@ -1041,6 +1105,63 @@ export const Actions = {
           .delete(schema.pushSubscriptions)
           .where(eq(schema.pushSubscriptions.accountId, ctx.accountId));
       }
+      return { ok: true };
+    },
+  }),
+
+  /* ------------------------- Google Calendar sync ------------------------- */
+  /* The caller's own phone calendar (Google Calendar) and the hub
+     calendar, kept in sync. Imported Google events are stored per
+     account and shown only to that account — never to the rest of the
+     household. Hub events are mirrored to the connected Google
+     calendar on create/edit/delete (see addEvent/updateEvent/
+     deleteEvent); a mirror failure never loses the hub event. */
+
+  getGoogleCalendarAuthUrl: defineAction({
+    description:
+      "Starts connecting Google Calendar: returns the Google authorization URL to send the browser to. The Google sign-in the app already uses only proves identity — calendar access needs this separate authorization.",
+    request: z.object({}),
+    response: z.object({ url: z.string() }),
+    async handler(ctx): Promise<{ url: string }> {
+      if (ctx.accountId == null) {
+        throw new Error("Please sign in again — your session expired or wasn't recognised.");
+      }
+      return googleCal.startGoogleCalendarConnect(ctx.db<typeof schema>(), ctx.accountId);
+    },
+  }),
+
+  syncGoogleCalendar: defineAction({
+    description:
+      "Imports the connected account's Google Calendar events (past 7 days through the next 90 days) into the hub. Throttled to one import per 5 minutes unless forced (the Refresh button). Returns how many events came in.",
+    request: z.object({ force: z.boolean().default(false) }),
+    response: z.object({
+      imported: z.number(),
+      removed: z.number(),
+      lastSyncedAt: z.number(),
+    }),
+    async handler(ctx, args) {
+      if (ctx.accountId == null) {
+        throw new Error("Please sign in again — your session expired or wasn't recognised.");
+      }
+      const result = await googleCal.importGoogleEvents(ctx.db<typeof schema>(), ctx.accountId, {
+        force: args.force,
+      });
+      ctx.invalidateQueries();
+      return { imported: result.imported, removed: result.removed, lastSyncedAt: result.lastSyncedAt.getTime() };
+    },
+  }),
+
+  disconnectGoogleCalendar: defineAction({
+    description:
+      "Disconnects Google Calendar for the signed-in account: forgets its Google tokens and deletes its imported events from the hub. Google itself is untouched — the hub just stops syncing.",
+    request: z.object({}),
+    response: okResponse,
+    async handler(ctx): Promise<z.infer<typeof okResponse>> {
+      if (ctx.accountId == null) {
+        throw new Error("Please sign in again — your session expired or wasn't recognised.");
+      }
+      await googleCal.disconnectGoogleCalendar(ctx.db<typeof schema>(), ctx.accountId);
+      ctx.invalidateQueries();
       return { ok: true };
     },
   }),
@@ -1468,8 +1589,13 @@ export const Actions = {
       if (target?.role === "owner" && all.filter((a) => a.role === "owner").length <= 1) {
         throw new Error("This is the only owner login left — the hub always needs an owner, so make another login an owner before removing this one.");
       }
-      // A removed login's sessions stop working immediately.
+      // A removed login's sessions stop working immediately, and its
+      // Google Calendar connection + imported events go with it — the
+      // tokens belong to that login alone.
       await db.delete(schema.sessions).where(eq(schema.sessions.accountId, args.id));
+      await db.delete(schema.googleCalendarEvents).where(eq(schema.googleCalendarEvents.accountId, args.id));
+      await db.delete(schema.googleCalendarConnections).where(eq(schema.googleCalendarConnections.accountId, args.id));
+      await db.delete(schema.googleCalendarOauthStates).where(eq(schema.googleCalendarOauthStates.accountId, args.id));
       await db
         .delete(schema.accounts)
         .where(and(eq(schema.accounts.id, args.id), eq(schema.accounts.householdId, hid(ctx))));
@@ -1504,6 +1630,9 @@ export const Actions = {
       await db.transaction(async (tx) => {
         for (const a of accountRows) {
           await tx.delete(schema.sessions).where(eq(schema.sessions.accountId, a.id));
+          await tx.delete(schema.googleCalendarEvents).where(eq(schema.googleCalendarEvents.accountId, a.id));
+          await tx.delete(schema.googleCalendarConnections).where(eq(schema.googleCalendarConnections.accountId, a.id));
+          await tx.delete(schema.googleCalendarOauthStates).where(eq(schema.googleCalendarOauthStates.accountId, a.id));
         }
         await tx.delete(schema.familyMembers).where(eq(schema.familyMembers.householdId, householdId));
         await tx.delete(schema.events).where(eq(schema.events.householdId, householdId));
@@ -1860,7 +1989,7 @@ export const Actions = {
       memberId: z.number().int().positive().nullable(),
       notes: z.string().trim().max(300).default(""),
     }),
-    response: idResponse,
+    response: idWithGoogleSyncResponse,
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       if (args.memberId != null) {
@@ -1881,7 +2010,22 @@ export const Actions = {
       const row = rows[0];
       if (!row) throw new Error("addEvent: insert returned no rows");
       ctx.invalidateQueries();
-      return { id: row.id };
+      // Mirror to the caller's Google calendar, best effort — a failed
+      // mirror never loses the hub event; the warning rides back in the
+      // response and is recorded on the connection for Settings.
+      let googleSyncError: string | null = null;
+      if (ctx.accountId != null) {
+        const mirrored = await googleCal.mirrorHubEvent(db, ctx.accountId, {
+          id: row.id,
+          title: args.title,
+          date: args.date,
+          time: args.time,
+          notes: args.notes,
+          googleEventId: null,
+        }, "create");
+        googleSyncError = mirrored?.error ?? null;
+      }
+      return { id: row.id, googleSyncError };
     },
   }),
 
@@ -1896,12 +2040,16 @@ export const Actions = {
       memberId: z.number().int().positive().nullable(),
       notes: z.string().trim().max(300).default(""),
     }),
-    response: okResponse,
-    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+    response: okWithGoogleSyncResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okWithGoogleSyncResponse>> {
       const db = ctx.db<typeof schema>();
       if (args.memberId != null) {
         await requireRowInHousehold(ctx, schema.familyMembers, args.memberId, "That family member");
       }
+      const existing = await db
+        .select()
+        .from(schema.events)
+        .where(and(eq(schema.events.householdId, hid(ctx)), eq(schema.events.id, args.id)));
       await db
         .update(schema.events)
         .set({
@@ -1914,20 +2062,50 @@ export const Actions = {
         })
         .where(and(eq(schema.events.householdId, hid(ctx)), eq(schema.events.id, args.id)));
       ctx.invalidateQueries();
-      return { ok: true };
+      let googleSyncError: string | null = null;
+      const old = existing[0];
+      if (ctx.accountId != null && old) {
+        const mirrored = await googleCal.mirrorHubEvent(db, ctx.accountId, {
+          id: old.id,
+          title: args.title,
+          date: args.date,
+          time: args.time,
+          notes: args.notes,
+          googleEventId: old.googleEventId ?? null,
+        }, "update");
+        googleSyncError = mirrored?.error ?? null;
+      }
+      return { ok: true, googleSyncError };
     },
   }),
 
   deleteEvent: defineAction({
     description: "Deletes a calendar event.",
     request: z.object({ id: z.number().int().positive() }),
-    response: okResponse,
-    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+    response: okWithGoogleSyncResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okWithGoogleSyncResponse>> {
       const db = ctx.db<typeof schema>();
+      const existing = await db
+        .select()
+        .from(schema.events)
+        .where(and(eq(schema.events.householdId, hid(ctx)), eq(schema.events.id, args.id)));
       await deleteRemindersFor(ctx, "event", String(args.id));
       await db.delete(schema.events).where(and(eq(schema.events.householdId, hid(ctx)), eq(schema.events.id, args.id)));
       ctx.invalidateQueries();
-      return { ok: true };
+      let googleSyncError: string | null = null;
+      const old = existing[0];
+      if (ctx.accountId != null && old?.googleEventId) {
+        const mirrored = await googleCal.mirrorHubEvent(db, ctx.accountId, {
+          id: old.id,
+          title: old.title,
+          date: old.date,
+          time: old.time,
+          notes: old.notes,
+          googleEventId: old.googleEventId,
+        }, "delete");
+        googleSyncError = mirrored?.error ?? null;
+      }
+      return { ok: true, googleSyncError };
     },
   }),
 
