@@ -7,6 +7,7 @@ import { Actions } from "./src/actions";
 import { resolveSession } from "./src/session";
 import { pushConfigured, runPushCheck } from "./src/push";
 import { fetchWeather } from "./src/weather";
+import { completeGoogleCalendarConnect } from "./src/googleCalendar";
 
 const client = createClient({
   url: process.env.TURSO_DATABASE_URL!.trim().replace(/^libsql:\/\//, "https://"),
@@ -114,6 +115,30 @@ Bun.serve({
         return Response.json({ result });
       } catch (err: any) {
         return Response.json({ error: err?.message || "Push check failed." }, { status: 500 });
+      }
+    }
+
+    // Google Calendar connect, second half: Google sends the browser
+    // back here with the authorization code + the state the server
+    // issued. The state row says which account the code belongs to
+    // (the app's session token lives in localStorage, so a plain
+    // redirect carries no auth of its own). On success the browser
+    // lands back in the app with ?gcal=connected; on any failure it
+    // lands with ?gcal=error and the app says so in Settings.
+    if (req.method === "GET" && url.pathname === "/google-calendar-callback") {
+      const base = new URL("/", req.url).toString();
+      const redirect = (gcal: string) => Response.redirect(`${base}?gcal=${gcal}`, 302);
+      const code = url.searchParams.get("code") ?? "";
+      const state = url.searchParams.get("state") ?? "";
+      if (url.searchParams.get("error") || !code || !state) {
+        return redirect("error");
+      }
+      try {
+        await completeGoogleCalendarConnect(db, code, state);
+        return redirect("connected");
+      } catch (err: any) {
+        console.error("google calendar connect failed:", err?.message || err);
+        return redirect("error");
       }
     }
 
