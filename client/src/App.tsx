@@ -119,6 +119,7 @@ parseRecurrenceDays,
 displayEventsOnDay,
 GOOGLE_EVENT_COLOR,
 HOME_HUB_SECTIONS,
+homeHubSectionTitle,
 menuTabsHiddenBySections,
 resolveHomeHubLayout,
 vehicleLabel,
@@ -1159,18 +1160,19 @@ function timeAgo(ms: number | null): string {
   return `${Math.round(hrs / 24)}d ago`;
 }
 
-/** Chicago News — top headlines from Google News RSS, hub-wide (the
-    same headlines for everyone). Tapping a headline opens the article. */
+/** Local news — top headlines for the hub's saved weather location, from
+    Google News RSS, hub-wide (the same headlines for everyone). Tapping
+    a headline opens the article. */
 function NewsCard({ data }: { data: HubData }) {
   const qc = useQueryClient();
   const news = data.news;
   const [expanded, setExpanded] = useState(false);
   const shown = expanded ? news.items : news.items.slice(0, 3);
   return (
-    <section aria-label="Chicago News" className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+    <section aria-label={`${news.city} News`} className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
       <div className="mb-3 flex items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 text-lg font-black">
-          <Newspaper size={19} className="text-[var(--accent)]" /> Chicago News
+          <Newspaper size={19} className="text-[var(--accent)]" /> {news.city} News
         </h2>
         <button
           type="button"
@@ -3938,6 +3940,7 @@ function SettingsTab({
           {homeLayout.order.map((id, idx) => {
             const meta = HOME_HUB_SECTIONS.find((s) => s.id === id);
             if (!meta) return null;
+            const title = homeHubSectionTitle(id, data.news.city);
             const isHidden = homeHiddenSet.has(id);
             const isFirst = idx === 0;
             const isLast = idx === homeLayout.order.length - 1;
@@ -3947,19 +3950,19 @@ function SettingsTab({
                   <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--surface)] text-sm font-black tnum" aria-hidden="true">{idx + 1}</span>
                   <div className="min-w-0 flex-1">
                     <p className="flex flex-wrap items-center gap-2 font-black">
-                      <span className="truncate">{meta.title}</span>
+                      <span className="truncate">{title}</span>
                       {isHidden ? <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-[11px] font-black text-red-400">Hidden from Home Hub</span> : <span className="rounded-full bg-teal-500/15 px-2 py-0.5 text-[11px] font-black text-teal-400">Showing</span>}
                     </p>
                     <p className="mt-0.5 text-sm font-semibold text-[var(--dim)]">{meta.description}</p>
                   </div>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-1.5">
-                  <button type="button" aria-label={`Move ${meta.title} up`} disabled={isFirst || !isCreator || setLayout.isPending} onClick={() => moveSection(id, -1)} className="flex items-center gap-1 rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-black disabled:opacity-40"><ArrowUp size={14} /> Move up</button>
-                  <button type="button" aria-label={`Move ${meta.title} down`} disabled={isLast || !isCreator || setLayout.isPending} onClick={() => moveSection(id, 1)} className="flex items-center gap-1 rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-black disabled:opacity-40"><ArrowDown size={14} /> Move down</button>
+                  <button type="button" aria-label={`Move ${title} up`} disabled={isFirst || !isCreator || setLayout.isPending} onClick={() => moveSection(id, -1)} className="flex items-center gap-1 rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-black disabled:opacity-40"><ArrowUp size={14} /> Move up</button>
+                  <button type="button" aria-label={`Move ${title} down`} disabled={isLast || !isCreator || setLayout.isPending} onClick={() => moveSection(id, 1)} className="flex items-center gap-1 rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-black disabled:opacity-40"><ArrowDown size={14} /> Move down</button>
                   {isHidden ? (
-                    <button type="button" aria-label={`Add ${meta.title} back to Home Hub`} disabled={!isCreator || setLayout.isPending} onClick={() => restoreSection(id)} className="flex items-center gap-1 rounded-full bg-[var(--accent)] px-3 py-2 text-sm font-black text-white disabled:opacity-50"><Eye size={14} /> Add back</button>
+                    <button type="button" aria-label={`Add ${title} back to Home Hub`} disabled={!isCreator || setLayout.isPending} onClick={() => restoreSection(id)} className="flex items-center gap-1 rounded-full bg-[var(--accent)] px-3 py-2 text-sm font-black text-white disabled:opacity-50"><Eye size={14} /> Add back</button>
                   ) : (
-                    <button type="button" aria-label={`Hide ${meta.title} from Home Hub`} disabled={!isCreator || setLayout.isPending} onClick={() => removeSection(id)} className="flex items-center gap-1 rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-bold text-[var(--dim)] disabled:opacity-50"><EyeOff size={14} /> Hide</button>
+                    <button type="button" aria-label={`Hide ${title} from Home Hub`} disabled={!isCreator || setLayout.isPending} onClick={() => removeSection(id)} className="flex items-center gap-1 rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-bold text-[var(--dim)] disabled:opacity-50"><EyeOff size={14} /> Hide</button>
                   )}
                 </div>
               </li>
