@@ -6,6 +6,14 @@ useQueryClient,
 type UseMutationResult,
 } from "@tanstack/react-query";
 import { FIELDS } from "./fields";
+import {
+applyTheme,
+readThemePreference,
+resolveTheme,
+saveThemePreference,
+systemPrefersDark,
+type ThemePreference,
+} from "./theme";
 
 import {
 AlertCircle,
@@ -3116,14 +3124,16 @@ function AutoTab({
 function SettingsTab({
   data,
   theme,
-  onToggleTheme,
+  themePref,
+  onThemePref,
   authUser,
   onSignOut,
   goTab,
 }: {
   data: HubData;
   theme: "dark" | "light";
-  onToggleTheme: () => void;
+  themePref: ThemePreference;
+  onThemePref: (pref: ThemePreference) => void;
   authUser: AuthUser;
   onSignOut: () => void;
   goTab: (t: Tab) => void;
@@ -3496,9 +3506,13 @@ function SettingsTab({
 
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
         <h2 className="mb-3 flex items-center gap-2 text-lg font-black"><Settings size={19} className="text-[var(--accent)]" /> Appearance &amp; Weather</h2>
-        <div className="flex items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-3">
-          <div><p className="font-black">Theme</p><p className="text-sm font-semibold text-[var(--dim)]">Currently {theme === "dark" ? "Dark — warm charcoal" : "Light — warm cream"}</p></div>
-          <button type="button" onClick={onToggleTheme} className="flex shrink-0 items-center gap-2 rounded-full bg-[var(--surface)] px-4 py-2 font-black">{theme === "dark" ? <Sun size={16} /> : <Moon size={16} />} {theme === "dark" ? "Light" : "Dark"}</button>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-3">
+          <div><p className="font-black">Theme</p><p className="text-sm font-semibold text-[var(--dim)]">{themePref === "system" ? `System — follows your phone (currently ${theme === "dark" ? "Dark" : "Light"})` : themePref === "dark" ? "Dark — deep navy" : "Light — light blue"}</p></div>
+          <div className="flex shrink-0 gap-1 rounded-full bg-[var(--surface)] p-1" role="group" aria-label="Theme">
+            {(["system", "dark", "light"] as const).map((p) => (
+              <button key={p} type="button" aria-pressed={themePref === p} onClick={() => onThemePref(p)} className={`rounded-full px-3 py-1.5 text-sm font-black ${themePref === p ? "bg-[var(--accent)] text-white" : ""}`}>{p === "system" ? "System" : p === "dark" ? "Dark" : "Light"}</button>
+            ))}
+          </div>
         </div>
         <div className="mt-2 flex items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-3">
           <div className="min-w-0"><p className="font-black">Weather location</p><p className="truncate text-sm font-semibold text-[var(--dim)]">{data.weatherLocation ?? "Not set — Home Hub will try to detect it"}</p></div>
@@ -5151,13 +5165,27 @@ const TABS: { id: Tab; label: string; icon: typeof Home }[] = [
 
 export function App() {
   const [tab, setTab] = useState<Tab>("home");
-  const [theme, setTheme] = useState<"dark" | "light">(() => {
-    try {
-      return localStorage.getItem("hearth-theme") === "light" ? "light" : "dark";
-    } catch {
-      return "dark";
-    }
-  });
+  // Theme: a per-device choice stored in localStorage ("system" is the
+  // default — follow the phone's light/dark setting). The resolved theme
+  // is applied to <html> (see theme.ts) so every screen, including the
+  // sign-in gate, gets it from the first paint, and it updates live when
+  // the device theme changes while the app is open.
+  const [themePref, setThemePrefState] = useState<ThemePreference>(() => readThemePreference());
+  const [systemDark, setSystemDark] = useState<boolean>(() => systemPrefersDark());
+  const theme = resolveTheme(themePref, systemDark);
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    if (typeof mq.addEventListener === "function") mq.addEventListener("change", onChange);
+    else mq.addListener(onChange);
+    return () => {
+      if (typeof mq.removeEventListener === "function") mq.removeEventListener("change", onChange);
+      else mq.removeListener(onChange);
+    };
+  }, []);
+  useEffect(() => {
+    applyTheme(theme);
+  }, [theme]);
   const [weekStart, setWeekStart] = useState(() => mondayOf(todayKey()));
   const [selectedDay, setSelectedDayState] = useState(todayKey());
   const [sheet, setSheet] = useState<Sheet>(null);
@@ -5505,16 +5533,15 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [menuOpen]);
 
+  const setThemePref = (pref: ThemePreference) => {
+    setThemePrefState(pref);
+    saveThemePreference(pref);
+  };
+
+  // The quick toggle (top bar, sign-in screen) flips the theme you're
+  // actually seeing right now and saves it as an explicit choice.
   const toggleTheme = () => {
-    setTheme((t) => {
-      const next = t === "dark" ? "light" : "dark";
-      try {
-        localStorage.setItem("hearth-theme", next);
-      } catch {
-        /* storage unavailable */
-      }
-      return next;
-    });
+    setThemePref(theme === "dark" ? "light" : "dark");
   };
 
   const quickAdd = (kind: "event" | "chore" | "meal" | "list" | "expense" | "member" | "vehicle" | "autoTask") => {
@@ -5542,7 +5569,6 @@ export function App() {
   if (!authUser) {
     return (
       <div
-        data-theme={theme === "light" ? "light" : undefined}
         className="min-h-screen bg-[var(--bg)] text-[var(--text)]"
       >
         <SignInGate onSignIn={signIn} theme={theme} onToggleTheme={toggleTheme} />
@@ -5552,7 +5578,6 @@ export function App() {
 
   return (
     <div
-      data-theme={theme === "light" ? "light" : undefined}
       className="min-h-screen bg-[var(--bg)] text-[var(--text)]"
     >
       <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg)] pt-safe">
@@ -5873,7 +5898,7 @@ export function App() {
             {tab === "family" && <FamilyTab data={data} setSheet={setSheet} authUser={authUser} />}
             {tab === "auto" && <AutoTab data={data} setSheet={setSheet} />}
             {tab === "settings" && (
-              <SettingsTab data={data} theme={theme} onToggleTheme={toggleTheme} authUser={authUser} onSignOut={signOut} goTab={setTab} />
+              <SettingsTab data={data} theme={theme} themePref={themePref} onThemePref={setThemePref} authUser={authUser} onSignOut={signOut} goTab={setTab} />
             )}
           </>
         )}
