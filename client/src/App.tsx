@@ -63,6 +63,7 @@ X,
 } from "lucide-react";
 import type { Actions } from "../../server/src/actions";
 import { api, type ApiResponse } from "./api";
+import { disablePush, enablePush, getPushSubscription, pushOptedOut, pushSupported } from "./push";
 import { SignInGate, type AuthUser } from "./SignIn";
 import {
 EXPENSE_CATEGORIES,
@@ -3144,6 +3145,68 @@ function SettingsTab({
   // (older hubs), fall back to owners, mirroring the server's fallback.
   const isCreator =
     data.creatorAccountId != null ? myAccount?.id === data.creatorAccountId : isOwner;
+  // Push notifications on this device: on means due reminders and
+  // past-due alerts reach this phone even when the hub is closed. This is
+  // per device, not per hub — turning it off here leaves other devices
+  // alone. On iPhone, push only works once Helpful Hub is added to the
+  // Home Screen.
+  const [pushState, setPushState] = useState<"unsupported" | "off" | "on" | "denied" | "busy">("off");
+  const [pushNote, setPushNote] = useState("");
+  useEffect(() => {
+    let cancelled = false;
+    if (!pushSupported()) {
+      setPushState("unsupported");
+      return;
+    }
+    if (typeof Notification !== "undefined" && Notification.permission === "denied") {
+      setPushState("denied");
+      return;
+    }
+    void getPushSubscription()
+      .then((sub) => {
+        if (!cancelled) setPushState(sub ? "on" : "off");
+      })
+      .catch(() => {
+        if (!cancelled) setPushState("off");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const togglePush = async () => {
+    if (pushState === "busy") return;
+    setPushNote("");
+    setPushState("busy");
+    try {
+      if (pushState === "on") {
+        await disablePush();
+        setPushState("off");
+        return;
+      }
+      // An explicit tap is the right moment to ask for permission if the
+      // browser hasn't asked yet — the auto prompt on sign-in only runs once.
+      if (typeof Notification !== "undefined" && Notification.permission === "default") {
+        const p = await Notification.requestPermission().catch(() => "denied" as NotificationPermission);
+        if (p !== "granted") {
+          setPushState("denied");
+          setPushNote("Notifications are blocked — allow them in your browser settings first.");
+          return;
+        }
+      }
+      const res = await enablePush();
+      if (res === "on") setPushState("on");
+      else if (res === "denied") {
+        setPushState("denied");
+        setPushNote("Notifications are blocked — allow them in your browser settings first.");
+      } else {
+        setPushState("off");
+        setPushNote("Push notifications aren't available on this browser — reminders still pop up while the hub is open.");
+      }
+    } catch {
+      setPushState("off");
+      setPushNote("Couldn't turn push notifications on — try again.");
+    }
+  };
   const [deleteArmed, setDeleteArmed] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [deleteError, setDeleteError] = useState("");
@@ -3444,7 +3507,11 @@ function SettingsTab({
             {data.weatherLocation ? <button type="button" onClick={() => clearWeather.mutate()} className="rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-black text-red-400">Clear</button> : null}
           </div>
         </div>
-        <p className="mt-3 text-sm font-semibold text-[var(--dim)]">Reminders ring from the Home Hub — up to 3 per event, chore, bill, or meal. Notifications are on automatically: when a reminder fires, a notification pops up while the hub is open, and anything past due — an unpaid bill, an unfinished chore, or overdue auto service — notifies once a day while it stays past due, even if no reminder was set on it (your browser may ask once to allow them). Past-due and due-reminder alerts also show in a Notifications banner at the top of the hub.</p>
+        <div className="mt-2 flex items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-3">
+          <div className="min-w-0"><p className="font-black">Push notifications</p><p className="text-sm font-semibold text-[var(--dim)]">{pushState === "unsupported" ? "Not available on this browser" : pushState === "denied" ? "Blocked — allow notifications in your browser settings" : pushState === "on" ? "On — reminders reach this phone even when the hub is closed" : "Off — reminders only pop up while the hub is open"}</p>{pushNote ? <p className="mt-1 text-sm font-semibold text-red-400">{pushNote}</p> : null}</div>
+          <button type="button" onClick={togglePush} disabled={pushState === "unsupported" || pushState === "busy"} className="shrink-0 rounded-full bg-[var(--surface)] px-4 py-2 font-black disabled:opacity-40">{pushState === "on" ? "On" : "Off"}</button>
+        </div>
+        <p className="mt-3 text-sm font-semibold text-[var(--dim)]">Reminders ring from the Home Hub — up to 3 per event, chore, bill, or meal. Notifications are on automatically: when a reminder fires, a notification pops up while the hub is open, and anything past due — an unpaid bill, an unfinished chore, or overdue auto service — notifies once a day while it stays past due, even if no reminder was set on it (your browser may ask once to allow them). With push notifications on, those same alerts also reach this phone when the hub is closed. Past-due and due-reminder alerts also show in a Notifications banner at the top of the hub. On iPhone, push only works once Helpful Hub is added to the Home Screen.</p>
       </section>
 
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
@@ -5342,6 +5409,18 @@ export function App() {
       cancelled = true;
     };
   }, [authUser]);
+  // Push: once notification permission is granted, subscribe this device
+  // for push too — same prompt, no second ask — so reminders arrive even
+  // when the hub is closed. Settings can turn it off per device, and
+  // that choice sticks (see pushOptedOut). Browsers without push just
+  // skip this silently and keep the in-app alerts.
+  useEffect(() => {
+    if (!authUser || notifPermission !== "granted") return;
+    if (!pushSupported() || pushOptedOut()) return;
+    void enablePush().catch(() => {
+      /* push unavailable on this browser — in-app alerts still work */
+    });
+  }, [authUser, notifPermission]);
   useEffect(() => {
     if (notifPermission !== "granted") return;
     for (const o of activeReminders) {
