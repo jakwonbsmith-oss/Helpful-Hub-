@@ -3113,10 +3113,13 @@ function SettingsTab({
 }) {
   const qc = useQueryClient();
   // The caller's role, fresh from the server's account list (falling back
-  // to the role saved at sign-in). Only owners can change the tip jar and
-  // contact email; everyone still sees the saved values.
+  // to the role saved at sign-in). Only owners can change per-hub settings;
+  // everyone still sees the saved values.
   const myAccount = (data.accounts ?? []).find((a) => a.email.toLowerCase() === authUser.email.toLowerCase());
   const isOwner = myAccount?.role === "owner" || authUser.role === "owner";
+  // The tip jar link and contact email are GLOBAL — set by the app owner
+  // (household 1) for every hub. Only an owner of household 1 can edit them.
+  const isAppOwner = isOwner && data.householdId === 1;
   const [householdDraft, setHouseholdDraft] = useState(data.householdName ?? "");
   const [householdError, setHouseholdError] = useState("");
   const [savedNote, setSavedNote] = useState("");
@@ -3250,28 +3253,28 @@ function SettingsTab({
             <p className="truncate text-sm font-semibold text-[var(--dim)]">{data.tipJarUrl}</p>
             {tipNote ? <p className="text-sm font-bold text-teal-400">{tipNote}</p> : null}
             {tipError ? <p className="text-sm font-bold text-red-400">{tipError}</p> : null}
-            {isOwner ? (
+            {isAppOwner ? (
               <div className="flex flex-wrap gap-2">
                 <button type="button" onClick={() => { setTipDraft(data.tipJarUrl ?? ""); setTipNote(""); setTipError(""); setTipEditing(true); }} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-black">Change link</button>
                 {!data.tipJarHidden ? <button type="button" disabled={setTipJarHidden.isPending} onClick={() => { setTipNote(""); setTipError(""); setTipJarHidden.mutate({ hidden: true }); }} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-black disabled:opacity-50">Remove from top</button> : null}
                 <button type="button" disabled={setTipJar.isPending} onClick={() => { setTipNote(""); setTipError(""); setTipJar.mutate({ url: "" }); }} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-black text-red-400 disabled:opacity-50">Remove tip jar</button>
               </div>
             ) : (
-              <p className="text-sm font-semibold text-[var(--dim)]">Only the hub owner can change this.</p>
+              <p className="text-sm font-semibold text-[var(--dim)]">Set by Helpful Hub — only the app owner can change this.</p>
             )}
           </div>
         ) : (
           <form onSubmit={submitTipJar} className="mt-3 flex flex-col gap-3">
             <div>
               <label htmlFor="tip-jar-url" className={labelCls}>Your tip page link</label>
-              <input {...FIELDS.setTipJarUrl.url} type="url" inputMode="url" id="tip-jar-url" value={tipDraft} onChange={(e) => setTipDraft(e.target.value)} placeholder="Paste your tip page link here" disabled={!isOwner} className={inputCls} />
+              <input {...FIELDS.setTipJarUrl.url} type="url" inputMode="url" id="tip-jar-url" value={tipDraft} onChange={(e) => setTipDraft(e.target.value)} placeholder="Paste your tip page link here" disabled={!isAppOwner} className={inputCls} />
               <p className="mt-1 text-sm font-semibold text-[var(--dim)]">Paste the link to your tip page and the Support Us button will open it.</p>
             </div>
             {tipError ? <p className="text-sm font-bold text-red-400">{tipError}</p> : null}
             {tipNote ? <p className="text-sm font-bold text-teal-400">{tipNote}</p> : null}
-            {!isOwner ? <p className="text-sm font-semibold text-[var(--dim)]">Only the hub owner can change this.</p> : null}
+            {!isAppOwner ? <p className="text-sm font-semibold text-[var(--dim)]">Set by Helpful Hub — only the app owner can change this.</p> : null}
             <div className="flex flex-wrap gap-2">
-              <button type="submit" disabled={setTipJar.isPending || !isOwner} className="rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-white disabled:opacity-60">Save Tip Link</button>
+              <button type="submit" disabled={setTipJar.isPending || !isAppOwner} className="rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-white disabled:opacity-60">Save Tip Link</button>
               {data.tipJarUrl ? <button type="button" onClick={() => setTipEditing(false)} className="rounded-xl bg-[var(--surface-2)] px-4 py-2.5 font-black">Cancel</button> : null}
             </div>
           </form>
@@ -3288,27 +3291,27 @@ function SettingsTab({
             </a>
             <p className="truncate text-sm font-semibold text-[var(--dim)]">{data.contactEmail}</p>
             {contactNote ? <p className="text-sm font-bold text-teal-400">{contactNote}</p> : null}
-            {isOwner ? (
+            {isAppOwner ? (
               <div className="flex flex-wrap gap-2">
                 <button type="button" onClick={() => { setContactDraft(data.contactEmail ?? ""); setContactNote(""); setContactError(""); setContactEditing(true); }} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-black">Change email</button>
                 <button type="button" disabled={setContact.isPending} onClick={() => { setContactNote(""); setContactError(""); setContact.mutate({ contactEmail: "" }); }} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-black text-red-400 disabled:opacity-50">Remove contact email</button>
               </div>
             ) : (
-              <p className="text-sm font-semibold text-[var(--dim)]">Only the hub owner can change this.</p>
+              <p className="text-sm font-semibold text-[var(--dim)]">Set by Helpful Hub — only the app owner can change this.</p>
             )}
           </div>
         ) : (
           <form onSubmit={submitContact} className="mt-3 flex flex-col gap-3">
             <div>
               <label htmlFor="contact-email" className={labelCls}>Contact email</label>
-              <input {...FIELDS.setContactEmail.contactEmail} type="email" inputMode="email" id="contact-email" value={contactDraft} onChange={(e) => setContactDraft(e.target.value)} placeholder="you@example.com" disabled={!isOwner} className={inputCls} />
+              <input {...FIELDS.setContactEmail.contactEmail} type="email" inputMode="email" id="contact-email" value={contactDraft} onChange={(e) => setContactDraft(e.target.value)} placeholder="you@example.com" disabled={!isAppOwner} className={inputCls} />
               <p className="mt-1 text-sm font-semibold text-[var(--dim)]">Add the email address where you want people to reach you.</p>
             </div>
             {contactError ? <p className="text-sm font-bold text-red-400">{contactError}</p> : null}
             {contactNote ? <p className="text-sm font-bold text-teal-400">{contactNote}</p> : null}
-            {!isOwner ? <p className="text-sm font-semibold text-[var(--dim)]">Only the hub owner can change this.</p> : null}
+            {!isAppOwner ? <p className="text-sm font-semibold text-[var(--dim)]">Set by Helpful Hub — only the app owner can change this.</p> : null}
             <div className="flex flex-wrap gap-2">
-              <button type="submit" disabled={setContact.isPending || !isOwner} className="rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-white disabled:opacity-60">Save Contact Email</button>
+              <button type="submit" disabled={setContact.isPending || !isAppOwner} className="rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-white disabled:opacity-60">Save Contact Email</button>
               {data.contactEmail ? <button type="button" onClick={() => setContactEditing(false)} className="rounded-xl bg-[var(--surface-2)] px-4 py-2.5 font-black">Cancel</button> : null}
             </div>
           </form>
