@@ -627,7 +627,7 @@ export const HOME_HUB_SECTIONS = [
   { id: "stocks", title: "My Stocks", description: "Your watched stocks and their price reminders" },
   { id: "hubNews", title: "Hub News", description: "The last 5 things changed in the hub, and who did them" },
   { id: "pastDue", title: "Past Due", description: "Overdue bills, chores, and auto service" },
-  { id: "auto", title: "Auto Maintenance", description: "Your vehicles and the next service due" },
+  { id: "auto", title: "Auto", description: "Your vehicles and the next service due" },
   { id: "week", title: "This Week", description: "Week-at-a-glance strip — tap a day to see it" },
   { id: "schedule", title: "Schedule", description: "Events, meals, bills, and auto service for the selected day" },
   { id: "meals", title: "Meal Plan", description: "Breakfast, lunch, and dinner for the selected day" },
