@@ -3271,7 +3271,7 @@ function SettingsTab({
       <div className="grid gap-4 sm:grid-cols-2">
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5" aria-label="Support Us">
         <h2 className="mb-2 flex items-center gap-2 text-lg font-black"><Heart size={19} className="text-[var(--accent)]" /> Support Us</h2>
-        <p className="text-sm font-semibold text-[var(--dim)]">Enjoying Helpful Hub? Leaving a tip is a kind way to say thanks and helps keep the app free.</p>
+        <p className="text-sm font-semibold text-[var(--dim)]">Enjoying OneRoof? Leaving a tip is a kind way to say thanks and helps keep the app free.</p>
         {data.tipJarHidden && isOwner ? (
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <button type="button" disabled={setTipJarHidden.isPending} onClick={() => { setTipNote(""); setTipError(""); setTipJarHidden.mutate({ hidden: false }); }} className="rounded-full bg-[var(--accent)] px-4 py-2 text-sm font-black text-white disabled:opacity-50">Support Us</button>
@@ -3357,7 +3357,7 @@ function SettingsTab({
           <div>
             <label htmlFor="household-name" className={labelCls}>Household name</label>
             <input {...FIELDS.setHouseholdName.name} id="household-name" value={householdDraft} onChange={(e) => setHouseholdDraft(e.target.value)} placeholder="e.g. The Smith Household" className={inputCls} />
-            <p className="mt-1 text-sm font-semibold text-[var(--dim)]">Currently: {data.householdName ?? "Helpful Hub (default)"} · {data.members.length} member{data.members.length === 1 ? "" : "s"} · {(data.vehicles ?? []).length} vehicle{(data.vehicles ?? []).length === 1 ? "" : "s"}</p>
+            <p className="mt-1 text-sm font-semibold text-[var(--dim)]">Currently: {data.householdName ?? "OneRoof (default)"} · {data.members.length} member{data.members.length === 1 ? "" : "s"} · {(data.vehicles ?? []).length} vehicle{(data.vehicles ?? []).length === 1 ? "" : "s"}</p>
           </div>
           {householdError ? <p className="text-sm font-bold text-red-400">{householdError}</p> : null}
           {savedNote ? <p className="text-sm font-bold text-teal-400">{savedNote}</p> : null}
@@ -3466,8 +3466,8 @@ function SettingsTab({
         </p>
         <p className="mt-2 text-sm font-semibold text-[var(--dim)]">
           {authUser.id != null
-            ? "Your login is saved on the Helpful Hub server, and everyone you've invited signs in with their own. Your hub data is shared and stays saved when anyone signs out — signing out never deletes bills, chores, meals, or auto records."
-            : "Your hub data is saved in Helpful Hub and stays there when you sign out — signing out never deletes bills, chores, meals, or auto records. See People & Invites above to move this login onto the server."}
+            ? "Your login is saved on the OneRoof server, and everyone you've invited signs in with their own. Your hub data is shared and stays saved when anyone signs out — signing out never deletes bills, chores, meals, or auto records."
+            : "Your hub data is saved in OneRoof and stays there when you sign out — signing out never deletes bills, chores, meals, or auto records. See People & Invites above to move this login onto the server."}
         </p>
         <button type="button" onClick={onSignOut} className="mt-3 flex items-center gap-2 rounded-xl border border-red-500/40 px-4 py-2.5 font-black text-red-400"><LogOut size={16} /> Sign out</button>
       </section>
@@ -3571,7 +3571,7 @@ function InviteManager({
     onError: (e) => setInviteError(e.message || "Couldn't remove that login. Try again."),
   });
   const inviteShareText = (code: string) =>
-    `You're invited to join our Helpful Hub! Open Helpful Hub, tap "Have an invite code? Join your hub" on the sign-in page, and enter this code: ${code}`;
+    `You're invited to join our OneRoof! Open OneRoof, tap "Have an invite code? Join your hub" on the sign-in page, and enter this code: ${code}`;
   const copyInvite = async (code: string) => {
     const text = inviteShareText(code);
     try {
@@ -3597,7 +3597,7 @@ function InviteManager({
     const text = inviteShareText(code);
     if (typeof navigator !== "undefined" && "share" in navigator) {
       try {
-        await navigator.share({ title: "Join our Helpful Hub", text });
+        await navigator.share({ title: "Join our OneRoof", text });
         return;
       } catch {
         /* share sheet dismissed — fall back to copy */
@@ -3702,7 +3702,7 @@ function InviteManager({
           </div>
         </div>
         <p className="text-sm font-semibold text-[var(--dim)]">
-          Helpful Hub doesn&apos;t send the invite for you — you&apos;ll get a code to share by
+          OneRoof doesn&apos;t send the invite for you — you&apos;ll get a code to share by
           text, message, or in person. Leave both blank to make a code anyone can use once.
         </p>
         {inviteError ? <p className="text-sm font-bold text-red-400">{inviteError}</p> : null}
@@ -3725,7 +3725,7 @@ function InviteManager({
             </button>
           </div>
           <p className="mt-2 text-sm font-semibold text-[var(--dim)]">
-            They open Helpful Hub, tap “Have an invite code? Join your hub” on the sign-in page,
+            They open OneRoof, tap “Have an invite code? Join your hub” on the sign-in page,
             enter the code, and create their own login.
           </p>
         </div>
@@ -5365,7 +5365,7 @@ export function App() {
           body: `${pastDueList
             .slice(0, 3)
             .map((i) => `${i.title} (${i.daysOverdue}d overdue)`)
-            .join(", ")} +${pastDueList.length - 3} more — open Helpful Hub to see them all.`,
+            .join(", ")} +${pastDueList.length - 3} more — open OneRoof to see them all.`,
         });
       } catch {
         /* notifications unavailable in this webview */
@@ -5510,7 +5510,7 @@ export function App() {
             }}
             className="hidden min-w-0 cursor-pointer truncate text-left text-lg font-black min-[480px]:inline"
           >
-            Helpful Hub
+            OneRoof
           </button>
           <div className="relative ml-auto flex shrink-0 gap-2">
             <button
@@ -5823,7 +5823,7 @@ export function App() {
                 </div>
                 <h2 id="rating-popup-title" className="mt-3 text-center text-xl font-black">Thanks for rating us!</h2>
                 <p className="mt-1 text-center font-semibold text-[var(--dim)]">
-                  You gave Helpful Hub {ratingStars} star{ratingStars === 1 ? "" : "s"} — thank you! Leaving the same rating on the app store really helps other families find us.
+                  You gave OneRoof {ratingStars} star{ratingStars === 1 ? "" : "s"} — thank you! Leaving the same rating on the app store really helps other families find us.
                 </p>
                 <button type="button" onClick={() => setRatingPrompt("hidden")} className="mt-4 w-full rounded-xl bg-[var(--accent)] px-4 py-3 font-black text-white">
                   Done
@@ -5832,13 +5832,13 @@ export function App() {
             ) : (
               <>
                 <div className="flex items-start justify-between gap-2">
-                  <h2 id="rating-popup-title" className="text-xl font-black">Enjoying Helpful Hub?</h2>
+                  <h2 id="rating-popup-title" className="text-xl font-black">Enjoying OneRoof?</h2>
                   <button type="button" aria-label="Close rating pop-up" onClick={closeRatingLater} className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-[var(--surface-2)]">
                     <X size={18} />
                   </button>
                 </div>
                 <p className="mt-1 font-semibold text-[var(--dim)]">
-                  Would you rate us on the app store? A quick rating helps other families find Helpful Hub and helps keep it free.
+                  Would you rate us on the app store? A quick rating helps other families find OneRoof and helps keep it free.
                 </p>
                 <div className="mt-4 flex justify-center gap-1.5" role="radiogroup" aria-label="Choose your star rating">
                   {[1, 2, 3, 4, 5].map((n) => (
@@ -5876,7 +5876,7 @@ export function App() {
       {welcomePrompt ? (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-labelledby="welcome-popup-title">
           <div className="w-full max-w-sm rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-xl">
-            <h2 id="welcome-popup-title" className="text-xl font-black">Welcome to Helpful Hub</h2>
+            <h2 id="welcome-popup-title" className="text-xl font-black">Welcome to OneRoof</h2>
             <p className="mt-1 font-black text-[var(--accent)]">Your life in one place</p>
             <p className="mt-2 font-semibold text-[var(--dim)]">
               Here&apos;s the quick tour — it only takes a minute:
