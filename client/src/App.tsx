@@ -115,8 +115,10 @@ todayKey,
 weekKeys,
 AUTO_SERVICE_SUGGESTIONS,
 CHORE_RECURRENCE_OPTIONS,
+EVENT_REPEAT_OPTIONS,
 WEEKDAY_LABELS,
 choreRecurrenceLabel,
+eventRepeatLabel,
 parseRecurrenceDays,
 displayEventsOnDay,
 HOME_HUB_SECTIONS,
@@ -131,6 +133,7 @@ type Bill,
 type BillOccurrence,
 type Chore,
 type Expense,
+type EventRepeatPattern,
 type GoogleCalendarEvent,
 type HubData,
 type HubEvent,
@@ -4800,8 +4803,24 @@ function EventSheet({
   });
   const [time, setTime] = useState(initial?.time ?? "18:00");
   const [allDay, setAllDay] = useState(initial?.allDay ?? false);
+  // Repeat rule: stored once on the event's date; the calendar expands
+  // it into an occurrence on every matching day. Editing or deleting
+  // always applies to the whole series.
+  const initialPattern = (initial?.repeatPattern ?? "none") as EventRepeatPattern;
+  const [repeatPattern, setRepeatPattern] = useState<EventRepeatPattern>(
+    EVENT_REPEAT_OPTIONS.some((o) => o.value === initialPattern) ? initialPattern : "none",
+  );
+  const [repeatUntil, setRepeatUntil] = useState(initial?.repeatUntil ?? "");
   // Nobody checked means the whole household.
   const [attendeeIds, setAttendeeIds] = useState<number[]>(initial?.attendeeIds ?? []);
+  const [attendeePickerOpen, setAttendeePickerOpen] = useState(false);
+  const attendeeSummary =
+    attendeeIds.length === 0
+      ? "Whole household"
+      : data.members
+          .filter((m) => attendeeIds.includes(m.id))
+          .map((m) => m.name)
+          .join(", ") || "Whole household";
   const [notes, setNotes] = useState(initial?.notes ?? "");
   const [stagedReminders, setStagedReminders] = useState<number[]>([]);
   const [error, setError] = useState("");
@@ -4828,6 +4847,10 @@ function EventSheet({
       setError("Pick a time, or mark the event all day.");
       return;
     }
+    if (repeatPattern !== "none" && repeatUntil && repeatUntil < date) {
+      setError("The repeat end date can't be before the event date.");
+      return;
+    }
     const payload = {
       title: title.trim(),
       date,
@@ -4835,6 +4858,8 @@ function EventSheet({
       allDay,
       attendeeIds,
       notes: notes.trim(),
+      repeatPattern,
+      repeatUntil: repeatPattern === "none" ? null : repeatUntil || null,
     };
     if (initial) {
       try {
@@ -4887,6 +4912,7 @@ function EventSheet({
   }
 
   return (
+    <>
     <SheetShell title={initial ? "Edit Event" : "Add Event"} onClose={onClose}>
       <form onSubmit={submit} className="flex flex-col gap-3">
         <div>
@@ -4915,31 +4941,44 @@ function EventSheet({
           </div>
         </div>
         <div>
-          <span className={labelCls}>Who is attending?</span>
-          <div className="flex flex-col gap-1.5">
-            <label className="flex cursor-pointer items-center gap-2 font-bold">
-              <input type="checkbox" checked={attendeeIds.length === 0} onChange={() => setAttendeeIds([])} />
-              Whole household
-            </label>
-            {data.members.map((m) => (
-              <label key={m.id} className="flex cursor-pointer items-center gap-2 font-bold">
-                <input
-                  type="checkbox"
-                  checked={attendeeIds.includes(m.id)}
-                  onChange={() =>
-                    setAttendeeIds((prev) =>
-                      prev.includes(m.id) ? prev.filter((id) => id !== m.id) : [...prev, m.id],
-                    )
-                  }
-                />
-                <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: m.color }} />
-                {m.name}
-              </label>
+          <label htmlFor="ev-repeat" className={labelCls}>Repeats</label>
+          <select
+            id="ev-repeat"
+            value={repeatPattern}
+            onChange={(e) => setRepeatPattern(e.target.value as EventRepeatPattern)}
+            className={inputCls}
+          >
+            {EVENT_REPEAT_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>{o.label}</option>
             ))}
-          </div>
-          <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
-            The event takes each person's color — check two people and it shows both. Nobody checked means the whole household.
-          </p>
+          </select>
+          {repeatPattern !== "none" ? (
+            <div className="mt-2">
+              <label htmlFor="ev-repeat-until" className={labelCls}>Until (optional — leave blank to repeat forever)</label>
+              <input
+                id="ev-repeat-until"
+                type="date"
+                min={date}
+                value={repeatUntil}
+                onChange={(e) => setRepeatUntil(e.target.value)}
+                className={inputCls}
+              />
+              <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
+                {eventRepeatLabel({ repeatPattern })} — changes apply to all dates, and deleting it deletes the whole series.
+              </p>
+            </div>
+          ) : null}
+        </div>
+        <div>
+          <span className={labelCls}>Who is attending?</span>
+          <button
+            type="button"
+            onClick={() => setAttendeePickerOpen(true)}
+            className="flex w-full items-center justify-between gap-2 rounded-xl bg-[var(--surface-2)] px-3 py-2.5 text-left font-bold"
+          >
+            <span className="min-w-0 truncate">{attendeeSummary}</span>
+            <ChevronRight size={18} className="shrink-0 text-[var(--dim)]" />
+          </button>
         </div>
         <div>
           <label htmlFor="ev-notes" className={labelCls}>Notes (optional)</label>
@@ -4985,6 +5024,39 @@ function EventSheet({
         ) : null}
       </form>
     </SheetShell>
+    {attendeePickerOpen ? (
+      <SheetShell title="Who is attending?" onClose={() => setAttendeePickerOpen(false)}>
+        <div className="flex flex-col gap-1.5">
+          <label className="flex cursor-pointer items-center gap-2 font-bold">
+            <input type="checkbox" checked={attendeeIds.length === 0} onChange={() => setAttendeeIds([])} />
+            Whole household
+          </label>
+          {data.members.map((m) => (
+            <label key={m.id} className="flex cursor-pointer items-center gap-2 font-bold">
+              <input
+                type="checkbox"
+                checked={attendeeIds.includes(m.id)}
+                onChange={() =>
+                  setAttendeeIds((prev) =>
+                    prev.includes(m.id) ? prev.filter((id) => id !== m.id) : [...prev, m.id],
+                  )
+                }
+              />
+              <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: m.color }} />
+              {m.name}
+            </label>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => setAttendeePickerOpen(false)}
+          className="mt-4 w-full rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-white"
+        >
+          Done
+        </button>
+      </SheetShell>
+    ) : null}
+    </>
   );
 }
 
