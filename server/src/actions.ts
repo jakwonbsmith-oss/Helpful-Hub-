@@ -136,11 +136,15 @@ const eventOut = z.object({
   memberId: z.number().nullable(),
   notes: z.string(),
 });
-/** One imported Google Calendar event, for the calling account only.
-    time is null for all-day events; endDate is Google's exclusive end
-    date, so a multi-day all-day event covers date .. endDate - 1. */
+/** One imported Google Calendar event. Imported events are shared with
+    the whole household — every member sees them, labeled with the name
+    of the account that connected the calendar (ownerName). time is null
+    for all-day events; endDate is Google's exclusive end date, so a
+    multi-day all-day event covers date .. endDate - 1. */
 const googleEventOut = z.object({
   googleId: z.string(),
+  accountId: z.number(),
+  ownerName: z.string(),
   title: z.string(),
   date: z.string(),
   time: z.string().nullable(),
@@ -778,15 +782,23 @@ export const Actions = {
           db.select().from(schema.accounts).where(eq(schema.accounts.householdId, hid(ctx))).orderBy(asc(schema.accounts.id)),
           db.select().from(schema.invites).where(eq(schema.invites.householdId, hid(ctx))).orderBy(asc(schema.invites.id)),
           db.select().from(schema.households).where(eq(schema.households.id, hid(ctx))),
-          // Google Calendar: only the CALLING account's connection and
-          // imported events — another member's phone calendar never
-          // leaks into this hub. Null accountId (public callers) gets
+          // Google Calendar: the CONNECTION stays per-account (only the
+          // account that connected it sees its own connection controls
+          // in Settings), but imported events are shared with the whole
+          // household — every member sees every connected calendar's
+          // events, labeled with the owner's name. Join through accounts
+          // to scope by household. Null accountId (public callers) gets
           // nothing; getHub requires a session anyway.
           ctx.accountId != null
             ? db.select().from(schema.googleCalendarConnections).where(eq(schema.googleCalendarConnections.accountId, ctx.accountId))
             : Promise.resolve([]),
           ctx.accountId != null
-            ? db.select().from(schema.googleCalendarEvents).where(eq(schema.googleCalendarEvents.accountId, ctx.accountId)).orderBy(asc(schema.googleCalendarEvents.date), asc(schema.googleCalendarEvents.time))
+            ? db
+                .select({ event: schema.googleCalendarEvents, ownerName: schema.accounts.name })
+                .from(schema.googleCalendarEvents)
+                .innerJoin(schema.accounts, eq(schema.accounts.id, schema.googleCalendarEvents.accountId))
+                .where(eq(schema.accounts.householdId, hid(ctx)))
+                .orderBy(asc(schema.googleCalendarEvents.date), asc(schema.googleCalendarEvents.time))
             : Promise.resolve([]),
         ]);
       const budgetRow = budget[0];
@@ -910,8 +922,10 @@ export const Actions = {
           acceptedByName: i.acceptedByName ?? null,
           createdAtMs: i.createdAt.getTime(),
         })),
-        googleEvents: googleEventRows.map((g) => ({
+        googleEvents: googleEventRows.map(({ event: g, ownerName }) => ({
           googleId: g.googleEventId,
+          accountId: g.accountId,
+          ownerName,
           title: g.title,
           date: g.date,
           time: g.time ?? null,
