@@ -4,9 +4,17 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import "./theme.css";
 import { spaceView } from "./spaceTarget";
+import { applyTheme, readThemePreference, resolveTheme, systemPrefersDark } from "./theme";
 import { Widget } from "./Widget";
 
 const queryClient = new QueryClient();
+
+// Apply the theme before the first paint so the sign-in screen never
+// flashes the wrong theme. Skipped in the widget view — there the host
+// paints the surface and sets data-theme itself.
+if (spaceView !== "widget") {
+  applyTheme(resolveTheme(readThemePreference(), systemPrefersDark()));
+}
 
 const rootEl = document.querySelector<HTMLElement>("[data-generated-space-root]");
 if (!rootEl) {
