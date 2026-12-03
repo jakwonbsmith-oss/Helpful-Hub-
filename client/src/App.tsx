@@ -103,6 +103,7 @@ WEEKDAY_LABELS,
 choreRecurrenceLabel,
 parseRecurrenceDays,
 HOME_HUB_SECTIONS,
+menuTabsHiddenBySections,
 resolveHomeHubLayout,
 vehicleLabel,
 vehicleShortLabel,
@@ -1789,8 +1790,8 @@ function HomeTab({
       {homeVisibleCount === 0 ? (
         <section style={{ order: 99 }} className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 text-center">
           <LayoutGrid size={28} className="mx-auto text-[var(--accent)]" aria-hidden="true" />
-          <h2 className="mt-2 text-lg font-black">All Home Hub cards are removed</h2>
-          <p className="mt-1 font-semibold text-[var(--dim)]">You removed every card from the Home Hub in Settings. Your bills, chores, meals, and everything else are still saved in their tabs.</p>
+          <h2 className="mt-2 text-lg font-black">All Home Hub cards are hidden</h2>
+          <p className="mt-1 font-semibold text-[var(--dim)]">You hid every card from the Home Hub in Settings. Your bills, chores, meals, and everything else are still saved in their tabs.</p>
           <button type="button" onClick={() => goTab("settings")} className="mx-auto mt-4 rounded-full bg-[var(--accent)] px-5 py-2.5 font-black text-white">Customize in Settings</button>
         </section>
       ) : null}
@@ -3233,6 +3234,9 @@ function SettingsTab({
     onError: (e) => setLayoutError(e.message || "Couldn't reset. Try again."),
   });
   const saveLayout = (order: HomeHubSectionId[], hidden: HomeHubSectionId[]) => {
+    // The server enforces creator-only too — this just keeps the buttons
+    // from even trying for anyone else.
+    if (!isCreator) return;
     setLayoutNote("");
     setLayout.mutate({ order, hidden });
   };
@@ -3381,8 +3385,11 @@ function SettingsTab({
           <h2 className="flex items-center gap-2 text-lg font-black"><LayoutGrid size={19} className="text-[var(--accent)]" /> Customize Home Hub</h2>
           <button type="button" onClick={() => goTab("home")} className="shrink-0 rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-sm font-black">Preview Hub</button>
         </div>
-        <p className="mb-3 text-sm font-semibold text-[var(--dim)]">Move cards up or down to change the order on your Home Hub, or remove a card you don&apos;t want there. Removing only hides the card — your bills, chores, meals, and other data stay saved in their own tabs, and you can add the card back here anytime.</p>
-        <p className="mb-3 text-sm font-black text-[var(--dim)]">{homeLayout.order.length - homeLayout.hidden.length} of {homeLayout.order.length} cards showing on Home Hub{homeLayout.hidden.length > 0 ? ` · ${homeLayout.hidden.length} removed` : ""}</p>
+        <p className="mb-3 text-sm font-semibold text-[var(--dim)]">Move cards up or down to change the order on your Home Hub, or hide a card you don&apos;t want there. Hiding a card also removes its entry from the menu — Meals, Chores, Auto Maintenance, and Lists &amp; Budget have menu entries. Hiding only hides the card — your bills, chores, meals, and other data stay saved in their own tabs, and you can add the card back here anytime. Only the hub creator can change the Home Hub layout.</p>
+        {!isCreator ? (
+          <p className="mb-3 text-sm font-semibold text-[var(--dim)]">Only the hub creator can change the Home Hub layout.</p>
+        ) : null}
+        <p className="mb-3 text-sm font-black text-[var(--dim)]">{homeLayout.order.length - homeLayout.hidden.length} of {homeLayout.order.length} cards showing on Home Hub{homeLayout.hidden.length > 0 ? ` · ${homeLayout.hidden.length} hidden` : ""}</p>
         <ul className="flex flex-col gap-2">
           {homeLayout.order.map((id, idx) => {
             const meta = HOME_HUB_SECTIONS.find((s) => s.id === id);
@@ -3397,22 +3404,19 @@ function SettingsTab({
                   <div className="min-w-0 flex-1">
                     <p className="flex flex-wrap items-center gap-2 font-black">
                       <span className="truncate">{meta.title}</span>
-                      {isHidden ? <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-[11px] font-black text-red-400">Removed from Home Hub</span> : <span className="rounded-full bg-teal-500/15 px-2 py-0.5 text-[11px] font-black text-teal-400">Showing</span>}
+                      {isHidden ? <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-[11px] font-black text-red-400">Hidden from Home Hub</span> : <span className="rounded-full bg-teal-500/15 px-2 py-0.5 text-[11px] font-black text-teal-400">Showing</span>}
                     </p>
                     <p className="mt-0.5 text-sm font-semibold text-[var(--dim)]">{meta.description}</p>
                   </div>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-1.5">
-                  <button type="button" aria-label={`Move ${meta.title} up`} disabled={isFirst || setLayout.isPending} onClick={() => moveSection(id, -1)} className="flex items-center gap-1 rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-black disabled:opacity-40"><ArrowUp size={14} /> Move up</button>
-                  <button type="button" aria-label={`Move ${meta.title} down`} disabled={isLast || setLayout.isPending} onClick={() => moveSection(id, 1)} className="flex items-center gap-1 rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-black disabled:opacity-40"><ArrowDown size={14} /> Move down</button>
+                  <button type="button" aria-label={`Move ${meta.title} up`} disabled={isFirst || !isCreator || setLayout.isPending} onClick={() => moveSection(id, -1)} className="flex items-center gap-1 rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-black disabled:opacity-40"><ArrowUp size={14} /> Move up</button>
+                  <button type="button" aria-label={`Move ${meta.title} down`} disabled={isLast || !isCreator || setLayout.isPending} onClick={() => moveSection(id, 1)} className="flex items-center gap-1 rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-black disabled:opacity-40"><ArrowDown size={14} /> Move down</button>
                   {isHidden ? (
-                    <button type="button" aria-label={`Add ${meta.title} back to Home Hub`} disabled={setLayout.isPending} onClick={() => restoreSection(id)} className="flex items-center gap-1 rounded-full bg-[var(--accent)] px-3 py-2 text-sm font-black text-white disabled:opacity-50"><Eye size={14} /> Add back</button>
+                    <button type="button" aria-label={`Add ${meta.title} back to Home Hub`} disabled={!isCreator || setLayout.isPending} onClick={() => restoreSection(id)} className="flex items-center gap-1 rounded-full bg-[var(--accent)] px-3 py-2 text-sm font-black text-white disabled:opacity-50"><Eye size={14} /> Add back</button>
                   ) : (
-                    <button type="button" aria-label={`Remove ${meta.title} from Home Hub`} disabled={setLayout.isPending} onClick={() => removeSection(id)} className="flex items-center gap-1 rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-black text-red-400 disabled:opacity-50"><Trash2 size={14} /> Remove</button>
+                    <button type="button" aria-label={`Hide ${meta.title} from Home Hub`} disabled={!isCreator || setLayout.isPending} onClick={() => removeSection(id)} className="flex items-center gap-1 rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-bold text-[var(--dim)] disabled:opacity-50"><EyeOff size={14} /> Hide</button>
                   )}
-                  {!isHidden ? (
-                    <button type="button" aria-label={`Hide ${meta.title} from Home Hub`} disabled={setLayout.isPending} onClick={() => removeSection(id)} className="flex items-center gap-1 rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-bold text-[var(--dim)] disabled:opacity-50"><EyeOff size={14} /> Hide</button>
-                  ) : null}
                 </div>
               </li>
             );
@@ -3421,8 +3425,8 @@ function SettingsTab({
         {layoutError ? <p className="mt-3 text-sm font-bold text-red-400">{layoutError}</p> : null}
         {layoutNote ? <p className="mt-3 text-sm font-bold text-teal-400">{layoutNote}</p> : null}
         <div className="mt-3 flex flex-wrap gap-2">
-          {homeLayout.hidden.length > 0 ? <button type="button" onClick={showAllSections} disabled={setLayout.isPending} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-black disabled:opacity-50">Show all cards</button> : null}
-          <button type="button" onClick={() => resetLayout.mutate()} disabled={resetLayout.isPending || setLayout.isPending} className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-black disabled:opacity-50"><RotateCcw size={14} /> Reset to default order</button>
+          {homeLayout.hidden.length > 0 ? <button type="button" onClick={showAllSections} disabled={!isCreator || setLayout.isPending} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-black disabled:opacity-50">Show all cards</button> : null}
+          <button type="button" onClick={() => resetLayout.mutate()} disabled={!isCreator || resetLayout.isPending || setLayout.isPending} className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-black disabled:opacity-50"><RotateCcw size={14} /> Reset to default order</button>
           <button type="button" onClick={() => goTab("home")} className="rounded-full bg-[var(--accent)] px-4 py-2 text-sm font-black text-white">Done — View Home Hub</button>
         </div>
       </section>
@@ -5228,6 +5232,20 @@ export function App() {
   // to the role saved at sign-in). Only owners can hide the Support Us bar.
   const myAccount = (data?.accounts ?? []).find((a) => a.email.toLowerCase() === (authUser?.email ?? "").toLowerCase());
   const isOwner = myAccount?.role === "owner" || authUser?.role === "owner";
+  // Menu entries hidden by hidden Home Hub cards: hiding a card hides
+  // its menu entry too (Meals, Chores, Auto Maintenance, Lists & Budget).
+  // Home Hub and Settings are never hidden. While the hub is loading
+  // nothing is hidden yet.
+  const hiddenMenuTabs = useMemo(() => {
+    if (!data) return new Set<string>();
+    return menuTabsHiddenBySections(resolveHomeHubLayout(data.homeHubOrder, data.homeHubHidden).hidden);
+  }, [data]);
+  // If the tab being viewed gets hidden — hidden here, or by another
+  // device — go back to the Home Hub instead of showing a tab with no
+  // menu entry.
+  useEffect(() => {
+    if (hiddenMenuTabs.has(tab)) setTab("home");
+  }, [hiddenMenuTabs, tab]);
   // A 401 means the session is gone (signed out elsewhere, expired, or
   // from before sessions existed) — drop back to the sign-in gate
   // instead of showing a dead hub.
@@ -5620,7 +5638,7 @@ export function App() {
                 <p className="px-3 pt-2 pb-1 text-xs font-black tracking-wide text-[var(--dim)] uppercase">
                   Go to
                 </p>
-                {TABS.map(({ id, label, icon: Icon }) => {
+                {TABS.filter(({ id }) => !hiddenMenuTabs.has(id)).map(({ id, label, icon: Icon }) => {
                   const active = tab === id;
                   return (
                     <button
