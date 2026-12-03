@@ -979,11 +979,11 @@ export const Actions = {
       // once sending is set up.
       await sendMail({
         to: email,
-        subject: "Your Helpful Hub verification code",
+        subject: "Your OneRoof verification code",
         text: [
           `Hi,`,
           ``,
-          `Your Helpful Hub verification code is: ${code}`,
+          `Your OneRoof verification code is: ${code}`,
           ``,
           `Enter it on the sign-in page within 15 minutes to verify your email address and finish creating your account. If you don't see it, check your spam folder. If you didn't ask for this, just ignore this email — no account has been created.`,
         ].join("\n"),
@@ -1089,11 +1089,11 @@ export const Actions = {
       // once sending is set up.
       await sendMail({
         to: email,
-        subject: "Your Helpful Hub password reset code",
+        subject: "Your OneRoof password reset code",
         text: [
           `Hi ${account.name},`,
           ``,
-          `Your Helpful Hub password reset code is: ${code}`,
+          `Your OneRoof password reset code is: ${code}`,
           ``,
           `Enter it on the sign-in page within 15 minutes to choose a new password. If you didn't ask for this, just ignore this email — your password hasn't changed.`,
         ].join("\n"),
