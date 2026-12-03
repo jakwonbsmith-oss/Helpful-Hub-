@@ -5003,12 +5003,13 @@ export function App() {
   const [sheet, setSheet] = useState<Sheet>(null);
   const [quickOpen, setQuickOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  // Sign-in gate: accounts now live on the server (registerAccount /
+  // Sign-in gate: accounts live on the server (registerAccount /
   // loginAccount / joinWithInvite), so multiple people can each log in
-  // with their own email and password on any device. The session is
-  // cached on this device so a reload stays signed in. The hub itself —
-  // and everything in it — is one shared household hub via getHub, so
-  // every login opens the same saved hub.
+  // with their own email and password on any device. The session token
+  // is cached on this device with the signed-in user so a reload stays
+  // signed in. Each account belongs to one household, and getHub only
+  // ever returns that household's hub — creating an account starts a
+  // new household, joining with an invite code joins the inviter's.
   const [authUser, setAuthUser] = useState<AuthUser | null>(() => {
     try {
       const raw = localStorage.getItem("hearth-auth-user");
@@ -5020,6 +5021,7 @@ export function App() {
             name: parsed.name,
             email: parsed.email,
             role: parsed.role === "owner" || parsed.role === "member" ? parsed.role : undefined,
+            sessionToken: typeof parsed.sessionToken === "string" ? parsed.sessionToken : undefined,
           }
         : null;
     } catch {
@@ -5079,6 +5081,11 @@ export function App() {
     setRatingPrompt("thanks");
   };
   const signOut = () => {
+    // Tell the server this session is done, so its token stops working.
+    // The token is still in storage at this point, so the call carries it.
+    void api.logoutAccount({}).catch(() => {
+      /* already signed out server-side, or offline — local sign-out still stands */
+    });
     try {
       localStorage.removeItem("hearth-auth-user");
     } catch {
@@ -5098,6 +5105,14 @@ export function App() {
     enabled: !!authUser,
   });
   const data: HubData | undefined = hub.data as ApiResponse<typeof api, "getHub"> | undefined;
+  // A 401 means the session is gone (signed out elsewhere, expired, or
+  // from before sessions existed) — drop back to the sign-in gate
+  // instead of showing a dead hub.
+  useEffect(() => {
+    if (hub.isError && hub.error instanceof Error && /sign in again/i.test(hub.error.message)) {
+      signOut();
+    }
+  }, [hub.isError, hub.error]);
   const qcTop = useQueryClient();
   const hideSupportBar = useMutation({
     mutationFn: async () => await api.setTipJarHidden({ hidden: true }),
