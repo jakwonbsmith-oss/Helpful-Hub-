@@ -613,6 +613,8 @@ export function displayEventsOnDay(data: HubData, day: string): DisplayEvent[] {
 
 export const HOME_HUB_SECTIONS = [
   { id: "weather", title: "Weather", description: "Today's weather for your location" },
+  { id: "news", title: "Chicago News", description: "Top Chicago headlines" },
+  { id: "stocks", title: "My Stock", description: "Your chosen stock and its price reminders" },
   { id: "pastDue", title: "Past Due", description: "Overdue bills, chores, and auto service" },
   { id: "auto", title: "Auto Maintenance", description: "Your vehicles and the next service due" },
   { id: "week", title: "This Week", description: "Week-at-a-glance strip — tap a day to see it" },
@@ -640,6 +642,8 @@ export function isHomeHubSectionId(v: string): v is HomeHubSectionId {
     never hidden, and neither are Calendar and Family, which have no card. */
 export const HOME_HUB_SECTION_MENU_TABS: Record<HomeHubSectionId, readonly string[]> = {
   weather: [],
+  news: [],
+  stocks: [],
   pastDue: [],
   auto: ["auto"],
   week: [],
