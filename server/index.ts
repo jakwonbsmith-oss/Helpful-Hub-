@@ -193,4 +193,4 @@ Bun.serve({
   },
 });
 
-console.log(`OneRoof running on http://localhost:${port}`);
+console.log(`Helpful Hub running on http://localhost:${port}`);
