@@ -2605,6 +2605,12 @@ export const Actions = {
       const row = rows[0];
       if (!row) throw new Error("addChore: insert returned no rows");
       ctx.invalidateQueries();
+      await notifyHouseholdOfAdd(ctx, {
+        kind: "chore",
+        itemId: row.id,
+        title: args.title,
+        dueDate: args.dueDate,
+      });
       await recordHubActivity(ctx, { verb: "added", itemType: "chore", itemTitle: args.title });
       return { id: row.id };
     },
