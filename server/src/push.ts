@@ -106,6 +106,71 @@ function timeToMinutes(time: string): number {
   return hh * 60 + mm;
 }
 
+/** Whole days between two YYYY-MM-DD keys (UTC math, so DST can't shift it). */
+function dayDiff(a: string, b: string): number {
+  const [ay = 1970, am = 1, ad = 1] = a.split("-").map(Number);
+  const [by = 1970, bm = 1, bd = 1] = b.split("-").map(Number);
+  return Math.round((Date.UTC(by, bm - 1, bd) - Date.UTC(ay, am - 1, ad)) / 86_400_000);
+}
+
+/** Shift a YYYY-MM-DD key by n days. */
+function shiftDayKey(key: string, n: number): string {
+  const [y = 1970, m = 1, d = 1] = key.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + n));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+}
+
+/** Does this event rule have an occurrence on `day`? Mirrors
+    client/src/hub.ts eventOccursOnDay. */
+function eventOccursOnDay(
+  ev: { date: string; repeatPattern?: string | null; repeatUntil?: string | null },
+  day: string,
+): boolean {
+  if (day < ev.date) return false;
+  if (ev.repeatUntil && day > ev.repeatUntil) return false;
+  const dow = (key: string) => {
+    const [y = 1970, m = 1, d = 1] = key.split("-").map(Number);
+    return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  };
+  const dom = (key: string) => Number(key.split("-")[2]);
+  switch (ev.repeatPattern ?? "none") {
+    case "daily":
+      return true;
+    case "weekly":
+      return dow(day) === dow(ev.date);
+    case "biweekly": {
+      if (dow(day) !== dow(ev.date)) return false;
+      return Math.floor(dayDiff(ev.date, day) / 7) % 2 === 0;
+    }
+    case "monthly":
+      return dom(day) === dom(ev.date);
+    default:
+      return day === ev.date;
+  }
+}
+
+/** Every occurrence date of a rule inside [fromKey, toKey]. Mirrors
+    client/src/hub.ts eventOccurrenceDates; the caller keeps the range
+    short and the loop is capped so a wide range can't spin. */
+function eventOccurrenceDates(
+  ev: { date: string; repeatPattern?: string | null; repeatUntil?: string | null },
+  fromKey: string,
+  toKey: string,
+): string[] {
+  const out: string[] = [];
+  if ((ev.repeatPattern ?? "none") === "none") {
+    if (ev.date >= fromKey && ev.date <= toKey) out.push(ev.date);
+    return out;
+  }
+  const end = ev.repeatUntil && ev.repeatUntil < toKey ? ev.repeatUntil : toKey;
+  let d = ev.date > fromKey ? ev.date : fromKey;
+  for (let i = 0; i < 370 && d <= end; i++) {
+    if (eventOccursOnDay(ev, d)) out.push(d);
+    d = shiftDayKey(d, 1);
+  }
+  return out;
+}
+
 function monthOf(key: string): string {
   return key.slice(0, 7);
 }
@@ -272,29 +337,47 @@ export function collectDuePushItems(rows: HubRows, now: Date = new Date()): DueP
   for (const r of rows.reminders) {
     let title = "";
     let kindLabel = "";
-    let dueKey = "";
-    let dueMinutes = 0;
-    let occurrenceKey = "";
     let allDayItem = false;
+    // One firing per (reminder, occurrence): the checks below run once
+    // per candidate occurrence, so a recurring event's reminder fires
+    // for every occurrence instead of only the stored start date.
+    const consider = (dueKey: string, dueMinutes: number, occurrenceKey: string) => {
+      const dueNum = momentNum(dueKey, dueMinutes);
+      const fireNum = dueNum - r.offsetMinutes;
+      if (dismissed.has(`${r.id}:${occurrenceKey}`)) return;
+      if (fireNum > nowNum) return;
+      // Same 48-hour window as the in-app alerts: a reminder whose due
+      // moment is more than 48 hours past doesn't push (except bills,
+      // whose unpaid occurrence stays due until paid).
+      if (r.itemType !== "bill" && dueNum < nowNum - 48 * 60) return;
+      const key = `reminder-${r.id}-${occurrenceKey}`;
+      out.push({
+        key,
+        title: `Reminder: ${title}`,
+        body: `${kindLabel} due ${allDayItem ? `${formatDueDay(dueKey)} · All day` : formatDue(dueKey, dueMinutes, todayKey)} — ${offsetLabel(r.offsetMinutes)}`,
+        tag: key,
+      });
+    };
     if (r.itemType === "event") {
       const ev = rows.events.find((e) => String(e.id) === r.itemKey);
       if (!ev) continue;
       title = ev.title;
       kindLabel = "Event";
-      dueKey = ev.date;
       // All-day events have no time — their reminder fires at 09:00,
       // the same fixed morning time chores already use.
       allDayItem = ev.allDay === 1 || !ev.time;
-      dueMinutes = allDayItem ? timeToMinutes("09:00") : timeToMinutes(ev.time);
-      occurrenceKey = ev.date;
+      const dueMinutes = allDayItem ? timeToMinutes("09:00") : timeToMinutes(ev.time);
+      // Window covers the 48-hour lookback plus the longest offset
+      // (1 week before); anything outside it can't fire right now.
+      for (const occDate of eventOccurrenceDates(ev, shiftDayKey(todayKey, -3), shiftDayKey(todayKey, 8))) {
+        consider(occDate, dueMinutes, occDate);
+      }
     } else if (r.itemType === "chore") {
       const ch = rows.chores.find((c) => String(c.id) === r.itemKey);
       if (!ch || ch.done) continue;
       title = ch.title;
       kindLabel = "Chore";
-      dueKey = ch.dueDate;
-      dueMinutes = timeToMinutes("09:00");
-      occurrenceKey = ch.dueDate;
+      consider(ch.dueDate, timeToMinutes("09:00"), ch.dueDate);
     } else if (r.itemType === "meal") {
       const [date = "", slot = ""] = String(r.itemKey).split(":");
       const meal = rows.meals.find((m) => m.date === date && m.slot === slot);
@@ -302,9 +385,7 @@ export function collectDuePushItems(rows: HubRows, now: Date = new Date()): DueP
       const meta = MEAL_SLOT_TIMES[meal.slot] ?? { label: meal.slot, time: "12:00" };
       title = `${meta.label}: ${meal.dish}`;
       kindLabel = "Meal";
-      dueKey = meal.date;
-      dueMinutes = timeToMinutes(meta.time);
-      occurrenceKey = r.itemKey;
+      consider(meal.date, timeToMinutes(meta.time), r.itemKey);
     } else if (r.itemType === "bill") {
       const bill = rows.bills.find((b) => String(b.id) === r.itemKey);
       if (!bill || bill.dueDay == null) continue;
@@ -314,27 +395,10 @@ export function collectDuePushItems(rows: HubRows, now: Date = new Date()): DueP
       if (!occ) continue;
       title = `Bill due: ${bill.name}`;
       kindLabel = "Bill";
-      dueKey = occ.dueKey;
-      dueMinutes = timeToMinutes("09:00");
-      occurrenceKey = occ.monthKey;
+      consider(occ.dueKey, timeToMinutes("09:00"), occ.monthKey);
     } else {
       continue;
     }
-    const dueNum = momentNum(dueKey, dueMinutes);
-    const fireNum = dueNum - r.offsetMinutes;
-    if (dismissed.has(`${r.id}:${occurrenceKey}`)) continue;
-    if (fireNum > nowNum) continue;
-    // Same 48-hour window as the in-app alerts: a reminder whose due
-    // moment is more than 48 hours past doesn't push (except bills,
-    // whose unpaid occurrence stays due until paid).
-    if (r.itemType !== "bill" && dueNum < nowNum - 48 * 60) continue;
-    const key = `reminder-${r.id}-${occurrenceKey}`;
-    out.push({
-      key,
-      title: `Reminder: ${title}`,
-      body: `${kindLabel} due ${allDayItem ? `${formatDueDay(dueKey)} · All day` : formatDue(dueKey, dueMinutes, todayKey)} — ${offsetLabel(r.offsetMinutes)}`,
-      tag: key,
-    });
   }
 
   // Past due: unpaid bills, unfinished chores, open auto service past
