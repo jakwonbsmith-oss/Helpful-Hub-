@@ -1,6 +1,7 @@
 import * as webpush from "web-push";
 import { eq, lt } from "drizzle-orm";
 import * as schema from "./schema";
+import { alertCrossed, fetchQuote, priceToCents } from "./stocks";
 
 /* ------------------------- Web push notifications ------------------------- */
 /* Due reminders reach people even when the hub isn't open. The browser
@@ -404,6 +405,99 @@ async function loadHouseholdRows(db: any, householdId: number): Promise<HubRows>
   return { reminders, reminderDismissals, events, chores, meals, bills, billPayments, vehicles, autoTasks };
 }
 
+/* ------------------------- Stock price alerts ------------------------- */
+/* Price reminders ride the same 5-minute sweep, but unlike due items
+   they are per-account: only the devices of the account that set the
+   reminder get the push, never the whole household. An alert fires
+   once — the fired flag on its row is the record, so a later sweep
+   never repeats it. When the price can't be loaded, or the account
+   has no subscribed devices, the alert simply stays unfired and the
+   next sweep retries it. */
+
+async function checkStockPriceAlerts(
+  db: any,
+  send: SendFn,
+  result: PushCheckResult,
+): Promise<void> {
+  const alerts = await db
+    .select({
+      alert: schema.stockAlerts,
+      accountId: schema.accounts.id,
+    })
+    .from(schema.stockAlerts)
+    .innerJoin(schema.accounts, eq(schema.accounts.id, schema.stockAlerts.accountId))
+    .where(eq(schema.stockAlerts.fired, 0));
+  if (alerts.length === 0) return;
+  // One quote fetch per distinct symbol, shared across alerts.
+  const symbols = [...new Set(alerts.map((a: any) => String(a.alert.symbol)))];
+  const prices = new Map<string, number | null>();
+  for (const symbol of symbols) {
+    try {
+      const q = await fetchQuote(symbol);
+      prices.set(symbol, q.price != null ? priceToCents(q.price) : null);
+    } catch {
+      prices.set(symbol, null);
+    }
+  }
+  const subs = await db
+    .select({
+      id: schema.pushSubscriptions.id,
+      accountId: schema.pushSubscriptions.accountId,
+      endpoint: schema.pushSubscriptions.endpoint,
+      p256dh: schema.pushSubscriptions.p256dh,
+      auth: schema.pushSubscriptions.auth,
+    })
+    .from(schema.pushSubscriptions);
+  const subsByAccount = new Map<number, typeof subs>();
+  for (const sub of subs) {
+    const list = subsByAccount.get(sub.accountId) ?? [];
+    list.push(sub);
+    subsByAccount.set(sub.accountId, list);
+  }
+  for (const row of alerts) {
+    const currentCents = prices.get(String(row.alert.symbol));
+    if (currentCents == null) continue;
+    if (!alertCrossed(row.alert.direction, currentCents, row.alert.targetPriceCents)) continue;
+    const mySubs = subsByAccount.get(row.accountId) ?? [];
+    if (mySubs.length === 0) continue;
+    const priceDollars = (currentCents / 100).toLocaleString("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    const targetDollars = (row.alert.targetPriceCents / 100).toLocaleString("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    const verb = row.alert.direction === "above" ? "hit" : "fell to";
+    let delivered = 0;
+    for (const sub of mySubs) {
+      try {
+        await send(sub, {
+          title: `${row.alert.symbol} ${verb} $${targetDollars}`,
+          body: `${row.alert.symbol} is now $${priceDollars} — your price reminder fired.`,
+          tag: `stock-alert-${row.alert.id}`,
+        });
+        delivered++;
+      } catch (err: any) {
+        if (isGoneError(err)) {
+          await db.delete(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.id, sub.id));
+          result.pruned++;
+        }
+        // Transient failure: keep the subscription; the alert stays
+        // unfired, so the next sweep retries it.
+      }
+    }
+    if (delivered > 0) {
+      result.due++;
+      result.sent++;
+      await db
+        .update(schema.stockAlerts)
+        .set({ fired: 1, firedAt: new Date() })
+        .where(eq(schema.stockAlerts.id, row.alert.id));
+    }
+  }
+}
+
 /** One sweep over every household: find newly-due items, push each once
     to every subscribed account in the household, and record the delivery
     so the next sweep skips it. A delivery is only recorded when at least
@@ -467,6 +561,14 @@ export async function runPushCheck(
         await db.insert(schema.pushDeliveries).values({ householdId, itemKey: item.key }).onConflictDoNothing();
       }
     }
+  }
+  // Stock price reminders ride the same sweep, but only ever push to
+  // the account that set them — never the whole household. A failure
+  // here must not break the rest of the sweep.
+  try {
+    await checkStockPriceAlerts(db, send, result);
+  } catch (err) {
+    console.error("stock alert check failed:", err);
   }
   // Forget old delivery records so the table stays small (a reminder key
   // never recurs, and past-due keys carry the date, so 30 days is plenty).
