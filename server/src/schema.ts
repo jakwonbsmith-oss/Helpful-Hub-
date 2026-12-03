@@ -11,6 +11,10 @@ import { integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core"
 export const households = sqliteTable("households", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name"),
+  /** Account id of the person who created this hub — only they may delete
+      it (see deleteHousehold). Null only for hubs created before this
+      column existed; migration 0012 backfills those. */
+  createdByAccountId: integer("created_by_account_id"),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
