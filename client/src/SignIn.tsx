@@ -681,6 +681,13 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
 
                         <div ref={googleBtnRef} className="mt-4 flex min-h-[44px] w-full justify-center" />
 
+            <button
+              type="button"
+              onClick={() => setView("join")}
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border)] px-4 py-3 font-black"
+            >
+              <Ticket size={18} className="text-[var(--accent)]" /> Have an invite code? Join your hub
+            </button>
 
             <div className="my-4 flex items-center gap-3 text-sm font-bold text-[var(--dim)]" aria-hidden="true">
               <span className="h-px flex-1 bg-[var(--border)]" />
@@ -784,14 +791,6 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
                 {busy ? (creating ? "Creating account…" : "Signing in…") : creating ? "Create account" : "Sign in"}
               </button>
             </form>
-
-            <button
-              type="button"
-              onClick={() => setView("join")}
-              className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border)] px-4 py-3 font-black"
-            >
-              <Ticket size={18} className="text-[var(--accent)]" /> Have an invite code? Join your hub
-            </button>
 
             <p className="mt-5 text-center text-sm font-semibold text-[var(--dim)]">
               Each person signs in with their own account, kept on the Helpful Hub server — and the
