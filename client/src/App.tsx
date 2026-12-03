@@ -52,6 +52,7 @@ Star,
 Sun,
 Ticket,
 Trash2,
+TriangleAlert,
 UserPlus,
 Users,
 UtensilsCrossed,
@@ -3134,6 +3135,18 @@ function SettingsTab({
   // The tip jar link and contact email are GLOBAL — set by the app owner
   // (household 1) for every hub. Only an owner of household 1 can edit them.
   const isAppOwner = isOwner && data.householdId === 1;
+  // Delete hub danger zone (bottom of Settings, visible to everyone):
+  // two-step confirm — arm it, then type the hub's name to enable the
+  // final delete. The name falls back to DELETE when the hub was never named.
+  const [deleteArmed, setDeleteArmed] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [deleteError, setDeleteError] = useState("");
+  const deleteConfirmRequired = data.householdName?.trim() ? data.householdName.trim() : "DELETE";
+  const deleteHousehold = useMutation({
+    mutationFn: async () => await api.deleteHousehold({}),
+    onSuccess: () => { onSignOut(); },
+    onError: (e) => setDeleteError(e.message || "Couldn't delete this hub. Try again."),
+  });
   const [householdDraft, setHouseholdDraft] = useState(data.householdName ?? "");
   const [householdError, setHouseholdError] = useState("");
   const [savedNote, setSavedNote] = useState("");
@@ -3452,6 +3465,39 @@ function SettingsTab({
             : "Your hub data is saved in Helpful Hub and stays there when you sign out — signing out never deletes bills, chores, meals, or auto records. See People & Invites above to move this login onto the server."}
         </p>
         <button type="button" onClick={onSignOut} className="mt-3 flex items-center gap-2 rounded-xl border border-red-500/40 px-4 py-2.5 font-black text-red-400"><LogOut size={16} /> Sign out</button>
+      </section>
+
+      <section className="rounded-3xl border border-red-500/60 bg-red-500/10 p-4 sm:p-5" aria-label="Delete hub">
+        <h2 className="mb-2 flex items-center gap-2 text-lg font-black text-red-400"><TriangleAlert size={19} /> Delete hub</h2>
+        {!deleteArmed ? (
+          <>
+            <p className="text-sm font-semibold text-[var(--dim)]">Permanently delete this entire hub — everything in it, for everyone in it. This can&apos;t be undone.</p>
+            <button type="button" onClick={() => { setDeleteArmed(true); setDeleteError(""); setDeleteConfirmText(""); }} className="mt-3 rounded-xl bg-red-600 px-4 py-2.5 font-black text-white">Delete hub…</button>
+          </>
+        ) : (
+          <>
+            <p className="text-sm font-bold text-red-400">Warning — this permanently deletes the whole hub, and it can&apos;t be undone:</p>
+            <ul className="mt-2 list-disc space-y-1 pl-5 text-sm font-semibold text-[var(--dim)]">
+              <li>All bills, chores, meals, lists, events, reminders, expenses, and budgets</li>
+              <li>All vehicles and auto services</li>
+              <li>All family members&apos; access to this hub</li>
+              <li>All logins for this hub, including yours — everyone will be signed out</li>
+              <li>All invites for this hub</li>
+            </ul>
+            {data.householdId === 1 ? (
+              <p className="mt-2 text-sm font-bold text-red-400">This is the main hub, so deleting it also removes the tip jar link and contact email from every hub.</p>
+            ) : null}
+            <div className="mt-3">
+              <label htmlFor="delete-hub-confirm" className={labelCls}>Type <span className="font-black text-red-400">{deleteConfirmRequired}</span> to confirm</label>
+              <input id="delete-hub-confirm" value={deleteConfirmText} onChange={(e) => setDeleteConfirmText(e.target.value)} placeholder={deleteConfirmRequired} autoComplete="off" className={inputCls} />
+            </div>
+            {deleteError ? <p className="mt-2 text-sm font-bold text-red-400">{deleteError}</p> : null}
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" onClick={() => { setDeleteArmed(false); setDeleteError(""); setDeleteConfirmText(""); }} className="rounded-xl bg-[var(--surface-2)] px-4 py-2.5 font-black">Cancel — keep my hub</button>
+              <button type="button" disabled={deleteConfirmText.trim() !== deleteConfirmRequired || deleteHousehold.isPending} onClick={() => deleteHousehold.mutate()} className="rounded-xl bg-red-600 px-4 py-2.5 font-black text-white disabled:opacity-50">Yes, delete everything</button>
+            </div>
+          </>
+        )}
       </section>
     </div>
   );
