@@ -8,9 +8,10 @@ import { randomHex } from "./session";
  *
  *   Google -> hub: the connected account's primary-calendar events are
  *   imported into google_calendar_events and shown read-only alongside
- *   hub events in the Calendar tab and Home Hub. Imported events belong
- *   to the account that connected them — other household members never
- *   see them.
+ *   hub events in the Calendar tab and Home Hub. Imported events are
+ *   shared with the whole household — every member sees them, labeled
+ *   with the name of the account that connected the calendar. The
+ *   connection itself (tokens, last sync) stays per-account.
  *   Hub -> Google: creating, editing, or deleting a hub event mirrors
  *   that change to the connected account's primary calendar (the hub
  *   event row keeps the Google event id). A mirror failure never loses
