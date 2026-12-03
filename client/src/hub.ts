@@ -548,9 +548,11 @@ export function vehicleShortLabel(v: Vehicle): string {
 
 /* --------------------------- Home Hub layout --------------------------- */
 /* The Home Hub is a stack of cards. Settings lets the household reorder
-   them and remove (hide) the ones they don't want — the underlying data
+   them and hide the ones they don't want — the underlying data
    is never deleted, the card just stops showing on the Home Hub and can
-   be added back in Settings. The layout is saved on the server in the
+   be added back in Settings. Hiding a card also removes its entry
+   from the hamburger menu where the card has one (see
+   HOME_HUB_SECTION_MENU_TABS). The layout is saved on the server in the
    settings table under `home_hub_layout`. */
 
 export const HOME_HUB_SECTIONS = [
@@ -574,6 +576,32 @@ export const DEFAULT_HOME_HUB_ORDER: HomeHubSectionId[] = HOME_HUB_SECTIONS.map(
 
 export function isHomeHubSectionId(v: string): v is HomeHubSectionId {
   return HOME_HUB_SECTIONS.some((s) => s.id === v);
+}
+
+/** Menu tabs controlled by each Home Hub section: hiding the card hides
+    these menu entries too. Sections with an empty list have no menu
+    entry — hiding them only hides the card. Home Hub and Settings are
+    never hidden, and neither are Calendar and Family, which have no card. */
+export const HOME_HUB_SECTION_MENU_TABS: Record<HomeHubSectionId, readonly string[]> = {
+  weather: [],
+  pastDue: [],
+  auto: ["auto"],
+  week: [],
+  schedule: [],
+  meals: ["meals"],
+  chores: ["chores"],
+  bills: [],
+  weekAhead: [],
+  listsBudget: ["lists", "budget"],
+};
+
+/** The menu tab ids hidden when these Home Hub cards are hidden. */
+export function menuTabsHiddenBySections(hidden: readonly HomeHubSectionId[]): Set<string> {
+  const out = new Set<string>();
+  for (const id of hidden) {
+    for (const tab of HOME_HUB_SECTION_MENU_TABS[id] ?? []) out.add(tab);
+  }
+  return out;
 }
 
 /** Sanitise a saved order/hidden pair: known ids only, no duplicates,
