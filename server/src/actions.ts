@@ -113,6 +113,50 @@ async function notifyHouseholdOfAdd(ctx: Ctx, item: HubAddItem): Promise<void> {
   }
 }
 
+/** Records one line of Hub News — who changed what in the hub. Strictly
+    best effort, like the add-push above: a logging failure can never
+    fail the mutation it describes, so this never throws. Only the last
+    50 entries per household are kept; older ones are pruned on write. */
+type HubActivityEntry = {
+  verb: "added" | "edited" | "deleted" | "checked off";
+  itemType: "event" | "bill" | "chore" | "meal" | "list" | "auto service";
+  itemTitle: string;
+};
+async function recordHubActivity(ctx: Ctx, entry: HubActivityEntry): Promise<void> {
+  try {
+    if (ctx.accountId == null) return;
+    const db = ctx.db<typeof schema>();
+    const actorRows = await db
+      .select()
+      .from(schema.accounts)
+      .where(eq(schema.accounts.id, ctx.accountId));
+    const actor = actorRows[0];
+    if (!actor || actor.householdId !== hid(ctx)) return;
+    const actorName = String(actor.name ?? "").trim();
+    if (!actorName) return;
+    await db.insert(schema.hubActivity).values({
+      householdId: hid(ctx),
+      accountId: ctx.accountId,
+      actorName,
+      verb: entry.verb,
+      itemType: entry.itemType,
+      itemTitle: entry.itemTitle.trim().slice(0, 120),
+    });
+    const rows = await db
+      .select({ id: schema.hubActivity.id })
+      .from(schema.hubActivity)
+      .where(eq(schema.hubActivity.householdId, hid(ctx)))
+      .orderBy(desc(schema.hubActivity.createdAt), desc(schema.hubActivity.id));
+    if (rows.length > 50) {
+      for (const stale of rows.slice(50)) {
+        await db.delete(schema.hubActivity).where(eq(schema.hubActivity.id, stale.id));
+      }
+    }
+  } catch (err) {
+    console.error("hub activity log failed:", err);
+  }
+}
+
 type ActionsModule = Record<string, any>;
 const defineAction = <T>(def: T): T => def;
 
@@ -200,6 +244,17 @@ const newsItemOut = z.object({
     location, Chicago when none is saved); error is a plain message when
     the feed couldn't be read, and items is empty then; headlines are
     never invented. */
+/** One Hub News line: who changed what, and when. The actor name is
+    snapshotted at write time, so the card reads right even if the
+    account is later renamed or removed. */
+const hubActivityOut = z.object({
+  id: z.number(),
+  actorName: z.string(),
+  verb: z.enum(["added", "edited", "deleted", "checked off"]),
+  itemType: z.enum(["event", "bill", "chore", "meal", "list", "auto service"]),
+  itemTitle: z.string(),
+  createdAtMs: z.number(),
+});
 const newsOut = z.object({
   items: z.array(newsItemOut),
   error: z.string().nullable(),
@@ -446,6 +501,7 @@ const HOME_HUB_SECTION_IDS = [
   "weather",
   "news",
   "stocks",
+  "hubNews",
   "pastDue",
   "auto",
   "week",
@@ -739,6 +795,8 @@ const hubResponse = z.object({
   news: newsOut,
   /** The calling account's own stock pick, quote, and price reminders. */
   stock: stockOut,
+  /** Hub News — the last 5 things changed in the hub, and who did them. */
+  hubNews: z.array(hubActivityOut),
 });
 
 const weatherDayOut = z.object({
@@ -838,7 +896,7 @@ export const Actions = {
     response: hubResponse,
     async handler(ctx): Promise<z.infer<typeof hubResponse>> {
       const db = ctx.db<typeof schema>();
-      const [members, events, meals, chores, lists, items, expenses, budget, caps, bills, payments, weatherLoc, reminderRows, dismissalRows, vehicleRows, autoTaskRows, householdNameRows, homeLayoutRows, tipJarRows, contactRows, tipJarHiddenRows, accountRows, inviteRows, householdRows, googleConnectionRows, googleEventRows, stockPickRows, stockAlertRows] =
+      const [members, events, meals, chores, lists, items, expenses, budget, caps, bills, payments, weatherLoc, reminderRows, dismissalRows, vehicleRows, autoTaskRows, householdNameRows, homeLayoutRows, tipJarRows, contactRows, tipJarHiddenRows, accountRows, inviteRows, householdRows, googleConnectionRows, googleEventRows, stockPickRows, stockAlertRows, hubActivityRows] =
         await Promise.all([
           db.select().from(schema.familyMembers).where(eq(schema.familyMembers.householdId, hid(ctx))).orderBy(asc(schema.familyMembers.id)),
           db.select().from(schema.events).where(eq(schema.events.householdId, hid(ctx))).orderBy(asc(schema.events.date), asc(schema.events.time)),
@@ -901,6 +959,13 @@ export const Actions = {
                 .where(eq(schema.stockAlerts.accountId, ctx.accountId))
                 .orderBy(asc(schema.stockAlerts.createdAt))
             : Promise.resolve([]),
+          // Hub News: the household's last 5 changes, newest first.
+          db
+            .select()
+            .from(schema.hubActivity)
+            .where(eq(schema.hubActivity.householdId, hid(ctx)))
+            .orderBy(desc(schema.hubActivity.createdAt), desc(schema.hubActivity.id))
+            .limit(5),
         ]);
       const budgetRow = budget[0];
       const parsed = budgetRow ? Number.parseInt(budgetRow.value, 10) : NaN;
@@ -1080,6 +1145,14 @@ export const Actions = {
           };
         })(),
         news: { items: newsResult.items, error: newsResult.error, city: newsResult.city },
+        hubNews: hubActivityRows.map((a) => ({
+          id: a.id,
+          actorName: a.actorName,
+          verb: a.verb,
+          itemType: a.itemType,
+          itemTitle: a.itemTitle,
+          createdAtMs: a.createdAt.getTime(),
+        })),
         stock: {
           watched: stockWatched,
           alerts: stockAlertRows.map((a) => ({
@@ -2352,6 +2425,7 @@ export const Actions = {
         date: args.date,
         time: args.time,
       });
+      await recordHubActivity(ctx, { verb: "added", itemType: "event", itemTitle: args.title });
       return { id: row.id, googleSyncError };
     },
   }),
@@ -2402,6 +2476,7 @@ export const Actions = {
         }, "update");
         googleSyncError = mirrored?.error ?? null;
       }
+      await recordHubActivity(ctx, { verb: "edited", itemType: "event", itemTitle: args.title });
       return { ok: true, googleSyncError };
     },
   }),
@@ -2432,6 +2507,9 @@ export const Actions = {
         }, "delete");
         googleSyncError = mirrored?.error ?? null;
       }
+      if (old) {
+        await recordHubActivity(ctx, { verb: "deleted", itemType: "event", itemTitle: old.title });
+      }
       return { ok: true, googleSyncError };
     },
   }),
@@ -2460,6 +2538,11 @@ export const Actions = {
         await db.insert(schema.mealPlans).values({ householdId: hid(ctx), date: args.date, slot: args.slot, dish: args.dish });
       }
       ctx.invalidateQueries();
+      await recordHubActivity(ctx, {
+        verb: match ? "edited" : "added",
+        itemType: "meal",
+        itemTitle: args.dish,
+      });
       return { ok: true };
     },
   }),
@@ -2480,6 +2563,9 @@ export const Actions = {
         await db.delete(schema.mealPlans).where(and(eq(schema.mealPlans.householdId, hid(ctx)), eq(schema.mealPlans.id, match.id)));
       }
       ctx.invalidateQueries();
+      if (match) {
+        await recordHubActivity(ctx, { verb: "deleted", itemType: "meal", itemTitle: match.dish });
+      }
       return { ok: true };
     },
   }),
@@ -2519,6 +2605,7 @@ export const Actions = {
       const row = rows[0];
       if (!row) throw new Error("addChore: insert returned no rows");
       ctx.invalidateQueries();
+      await recordHubActivity(ctx, { verb: "added", itemType: "chore", itemTitle: args.title });
       return { id: row.id };
     },
   }),
@@ -2555,6 +2642,7 @@ export const Actions = {
         })
         .where(and(eq(schema.chores.householdId, hid(ctx)), eq(schema.chores.id, args.id)));
       ctx.invalidateQueries();
+      await recordHubActivity(ctx, { verb: "edited", itemType: "chore", itemTitle: args.title });
       return { ok: true };
     },
   }),
@@ -2626,6 +2714,9 @@ export const Actions = {
           }
         }
       }
+      if (args.done && chore && chore.done !== 1) {
+        await recordHubActivity(ctx, { verb: "checked off", itemType: "chore", itemTitle: chore.title });
+      }
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -2637,9 +2728,13 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
+      const existing = await db.select().from(schema.chores).where(and(eq(schema.chores.householdId, hid(ctx)), eq(schema.chores.id, args.id)));
       await deleteRemindersFor(ctx, "chore", String(args.id));
       await db.delete(schema.chores).where(and(eq(schema.chores.householdId, hid(ctx)), eq(schema.chores.id, args.id)));
       ctx.invalidateQueries();
+      if (existing[0]) {
+        await recordHubActivity(ctx, { verb: "deleted", itemType: "chore", itemTitle: existing[0].title });
+      }
       return { ok: true };
     },
   }),
@@ -2657,6 +2752,7 @@ export const Actions = {
       const row = rows[0];
       if (!row) throw new Error("addList: insert returned no rows");
       ctx.invalidateQueries();
+      await recordHubActivity(ctx, { verb: "added", itemType: "list", itemTitle: args.name });
       return { id: row.id };
     },
   }),
@@ -2667,9 +2763,13 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
+      const existing = await db.select().from(schema.lists).where(and(eq(schema.lists.householdId, hid(ctx)), eq(schema.lists.id, args.id)));
       await db.delete(schema.listItems).where(and(eq(schema.listItems.householdId, hid(ctx)), eq(schema.listItems.listId, args.id)));
       await db.delete(schema.lists).where(and(eq(schema.lists.householdId, hid(ctx)), eq(schema.lists.id, args.id)));
       ctx.invalidateQueries();
+      if (existing[0]) {
+        await recordHubActivity(ctx, { verb: "deleted", itemType: "list", itemTitle: existing[0].name });
+      }
       return { ok: true };
     },
   }),
@@ -2691,6 +2791,7 @@ export const Actions = {
       const row = rows[0];
       if (!row) throw new Error("addListItem: insert returned no rows");
       ctx.invalidateQueries();
+      await recordHubActivity(ctx, { verb: "added", itemType: "list", itemTitle: args.text });
       return { id: row.id };
     },
   }),
@@ -2716,8 +2817,12 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
+      const existing = await db.select().from(schema.listItems).where(and(eq(schema.listItems.householdId, hid(ctx)), eq(schema.listItems.id, args.id)));
       await db.delete(schema.listItems).where(and(eq(schema.listItems.householdId, hid(ctx)), eq(schema.listItems.id, args.id)));
       ctx.invalidateQueries();
+      if (existing[0]) {
+        await recordHubActivity(ctx, { verb: "deleted", itemType: "list", itemTitle: existing[0].text });
+      }
       return { ok: true };
     },
   }),
@@ -2885,6 +2990,7 @@ export const Actions = {
         dueDay: args.dueDay,
         startMonth: args.startMonth,
       });
+      await recordHubActivity(ctx, { verb: "added", itemType: "bill", itemTitle: args.name });
       return { id: row.id };
     },
   }),
@@ -2939,6 +3045,7 @@ export const Actions = {
         })
         .where(and(eq(schema.bills.householdId, hid(ctx)), eq(schema.bills.id, args.id)));
       ctx.invalidateQueries();
+      await recordHubActivity(ctx, { verb: "edited", itemType: "bill", itemTitle: args.name });
       return { ok: true };
     },
   }),
@@ -2949,10 +3056,14 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
+      const existing = await db.select().from(schema.bills).where(and(eq(schema.bills.householdId, hid(ctx)), eq(schema.bills.id, args.id)));
       await deleteRemindersFor(ctx, "bill", String(args.id));
       await db.delete(schema.billPayments).where(and(eq(schema.billPayments.householdId, hid(ctx)), eq(schema.billPayments.billId, args.id)));
       await db.delete(schema.bills).where(and(eq(schema.bills.householdId, hid(ctx)), eq(schema.bills.id, args.id)));
       ctx.invalidateQueries();
+      if (existing[0]) {
+        await recordHubActivity(ctx, { verb: "deleted", itemType: "bill", itemTitle: existing[0].name });
+      }
       return { ok: true };
     },
   }),
@@ -3147,8 +3258,8 @@ export const Actions = {
     description:
       "Saves the Home Hub card layout from Settings: the order cards appear in and which cards are hidden from the Home Hub. Hiding a card only hides it — its data stays in its own tab and the card can be added back. Only the hub creator can change the layout.",
     request: z.object({
-      order: z.array(homeHubSectionId).min(1).max(12),
-      hidden: z.array(homeHubSectionId).max(12).default([]),
+      order: z.array(homeHubSectionId).min(1).max(13),
+      hidden: z.array(homeHubSectionId).max(13).default([]),
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
@@ -3291,6 +3402,7 @@ export const Actions = {
         vehicleName: vehicleRows[0]?.name ?? null,
         dueDate: args.dueDate,
       });
+      await recordHubActivity(ctx, { verb: "added", itemType: "auto service", itemTitle: args.title });
       return { id: row.id };
     },
   }),
@@ -3314,6 +3426,7 @@ export const Actions = {
         vehicleId: args.vehicleId, title: args.title, dueDate: args.dueDate, dueMileage: args.dueMileage, costCents: args.costCents, notes: args.notes,
       }).where(and(eq(schema.autoTasks.householdId, hid(ctx)), eq(schema.autoTasks.id, args.id)));
       ctx.invalidateQueries();
+      await recordHubActivity(ctx, { verb: "edited", itemType: "auto service", itemTitle: args.title });
       return { ok: true };
     },
   }),
@@ -3324,11 +3437,15 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
+      const existing = await db.select().from(schema.autoTasks).where(and(eq(schema.autoTasks.householdId, hid(ctx)), eq(schema.autoTasks.id, args.id)));
       await db.update(schema.autoTasks).set({
         done: args.done ? 1 : 0,
         completedDate: args.done ? (args.completedDate ?? todayKeyServer()) : null,
       }).where(and(eq(schema.autoTasks.householdId, hid(ctx)), eq(schema.autoTasks.id, args.id)));
       ctx.invalidateQueries();
+      if (args.done && existing[0] && existing[0].done !== 1) {
+        await recordHubActivity(ctx, { verb: "checked off", itemType: "auto service", itemTitle: existing[0].title });
+      }
       return { ok: true };
     },
   }),
@@ -3339,8 +3456,12 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
+      const existing = await db.select().from(schema.autoTasks).where(and(eq(schema.autoTasks.householdId, hid(ctx)), eq(schema.autoTasks.id, args.id)));
       await db.delete(schema.autoTasks).where(and(eq(schema.autoTasks.householdId, hid(ctx)), eq(schema.autoTasks.id, args.id)));
       ctx.invalidateQueries();
+      if (existing[0]) {
+        await recordHubActivity(ctx, { verb: "deleted", itemType: "auto service", itemTitle: existing[0].title });
+      }
       return { ok: true };
     },
   }),
