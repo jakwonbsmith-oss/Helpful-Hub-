@@ -42,4 +42,12 @@ export const FIELDS = {
     email: { maxLength: 200, required: true },
     password: { minLength: 8, maxLength: 200, required: true },
   },
+  requestPasswordReset: {
+    email: { maxLength: 200, required: true },
+  },
+  resetPassword: {
+    email: { maxLength: 200, required: true },
+    code: { maxLength: 6, required: true },
+    newPassword: { minLength: 8, maxLength: 200, required: true },
+  },
 } as const;
