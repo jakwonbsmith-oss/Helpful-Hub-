@@ -1,6 +1,6 @@
 export const FIELDS = {
   setWeatherLocation: { location: { maxLength: 120, required: true } },
-  setStockSymbol: { symbol: { maxLength: 12, required: true } },
+  addStockSymbol: { symbol: { maxLength: 12, required: true } },
   addStockAlert: { targetPrice: { min: 0.01, required: true } },
   addListItem: { text: { maxLength: 120, required: true } },
   addList: { name: { maxLength: 60, required: true } },
