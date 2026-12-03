@@ -118,7 +118,6 @@ WEEKDAY_LABELS,
 choreRecurrenceLabel,
 parseRecurrenceDays,
 displayEventsOnDay,
-GOOGLE_EVENT_COLOR,
 HOME_HUB_SECTIONS,
 homeHubSectionTitle,
 menuTabsHiddenBySections,
@@ -173,6 +172,24 @@ function useHubMutation<TArgs>(
 
 function memberName(members: Member[], id: number | null): Member | undefined {
   return id == null ? undefined : members.find((m) => m.id === id);
+}
+
+/** Names of the people checked on an event, in member order. Empty for
+    whole-household events. */
+function attendeeNames(members: Member[], event: HubEvent): string[] {
+  return members.filter((m) => event.attendeeIds.includes(m.id)).map((m) => m.name);
+}
+
+/** One dot per color in a row's color list — an event shows one dot per
+    attendee, or the single household color when nobody is checked. */
+function EventDots({ colors, sizeClass }: { colors: string[]; sizeClass: string }) {
+  return (
+    <span className="flex shrink-0 items-center gap-0.5">
+      {colors.map((c, i) => (
+        <span key={i} className={`${sizeClass} rounded-full`} style={{ backgroundColor: c }} />
+      ))}
+    </span>
+  );
 }
 
 /** "50%" for whole numbers, "33.3%" otherwise — for per-person bill shares. */
@@ -653,13 +670,12 @@ function WeekStrip({
                 {Number(d.slice(8, 10))}
               </span>
               <span className="flex h-2 items-center gap-0.5">
-                {dayEvents.slice(0, 3).map((e) => (
-                  <span
-                    key={e.key}
-                    className="h-1.5 w-1.5 rounded-full"
-                    style={{ backgroundColor: e.color }}
-                  />
-                ))}
+                {dayEvents
+                  .flatMap((e) => e.colors.map((c, i) => ({ key: `${e.key}-${i}`, color: c })))
+                  .slice(0, 3)
+                  .map((d) => (
+                    <span key={d.key} className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: d.color }} />
+                  ))}
                 {dayBills.length > 0 ? (
                   <span
                     className="h-1.5 w-1.5 rounded-full"
@@ -1902,14 +1918,14 @@ function HomeTab({
         .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
     : [];
   type Row =
-    | { kind: "event"; time: string; event: HubEvent }
-    | { kind: "googleEvent"; time: string; googleEvent: GoogleCalendarEvent }
+    | { kind: "event"; time: string; colors: string[]; event: HubEvent }
+    | { kind: "googleEvent"; time: string; colors: string[]; googleEvent: GoogleCalendarEvent }
     | { kind: "meal"; time: string; slot: MealSlot; dish: string };
   const rows: Row[] = [
     ...dayEvents.map((d): Row =>
       d.source === "hub"
-        ? { kind: "event", time: d.time, event: d.event }
-        : { kind: "googleEvent", time: d.time ?? "", googleEvent: d.googleEvent },
+        ? { kind: "event", time: d.time ?? "", colors: d.colors, event: d.event }
+        : { kind: "googleEvent", time: d.time ?? "", colors: d.colors, googleEvent: d.googleEvent },
     ),
     ...dayMeals.map((m): Row => {
       const meta = MEAL_SLOTS.find((s) => s.slot === m.slot);
@@ -2060,27 +2076,21 @@ function HomeTab({
                     onClick={() => setSheet({ kind: "event", event: r.event })}
                     className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
                   >
-                    <span
-                      className="h-2.5 w-2.5 shrink-0 rounded-full"
-                      style={{ backgroundColor: r.event.color }}
-                    />
+                    <EventDots colors={r.colors} sizeClass="h-2.5 w-2.5" />
                     <span className="min-w-0 flex-1 truncate font-bold">{r.event.title}</span>
-                    {memberName(data.members, r.event.memberId) ? (
+                    {attendeeNames(data.members, r.event).length > 0 ? (
                       <span className="shrink-0 text-sm font-bold text-[var(--dim)]">
-                        {memberName(data.members, r.event.memberId)?.name}
+                        {attendeeNames(data.members, r.event).join(", ")}
                       </span>
                     ) : null}
                     <span className="shrink-0 font-bold text-[var(--dim)] tnum">
-                      {formatTime(r.event.time)}
+                      {r.event.allDay ? "All day" : formatTime(r.event.time ?? "")}
                     </span>
                   </button>
                 </li>
               ) : r.kind === "googleEvent" ? (
                 <li key={`g${r.googleEvent.accountId}-${r.googleEvent.googleId}`} className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
-                  <span
-                    className="h-2.5 w-2.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: GOOGLE_EVENT_COLOR }}
-                  />
+                  <EventDots colors={r.colors} sizeClass="h-2.5 w-2.5" />
                   <span className="min-w-0 flex-1 truncate font-bold">{r.googleEvent.title}</span>
                   <span className="shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-black text-[var(--dim)]">{r.googleEvent.ownerName} (Google)</span>
                   <span className="shrink-0 font-bold text-[var(--dim)] tnum">
@@ -2448,13 +2458,16 @@ function CalendarTab({
                   {Number(d.slice(8, 10))}
                 </span>
                 <span className="flex h-1.5 gap-0.5">
-                  {evs.slice(0, 3).map((e) => (
-                    <span
-                      key={e.key}
-                      className="h-1.5 w-1.5 rounded-full"
-                      style={{ backgroundColor: selected ? "#ffffff" : e.color }}
-                    />
-                  ))}
+                  {evs
+                    .flatMap((e) => e.colors.map((c, i) => ({ key: `${e.key}-${i}`, color: c })))
+                    .slice(0, 3)
+                    .map((d) => (
+                      <span
+                        key={d.key}
+                        className="h-1.5 w-1.5 rounded-full"
+                        style={{ backgroundColor: selected ? "#ffffff" : d.color }}
+                      />
+                    ))}
                   {cellBills.length > 0 ? (
                     <span
                       className="h-1.5 w-1.5 rounded-full"
@@ -2575,14 +2588,14 @@ function CalendarTab({
                     onClick={() => setSheet({ kind: "event", event: e.event })}
                     className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
                   >
-                    <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: e.event.color }} />
+                    <EventDots colors={e.colors} sizeClass="h-2.5 w-2.5" />
                     <span className="min-w-0 flex-1 truncate font-bold">{e.event.title}</span>
-                    <span className="shrink-0 font-bold text-[var(--dim)] tnum">{formatTime(e.event.time)}</span>
+                    <span className="shrink-0 font-bold text-[var(--dim)] tnum">{e.event.allDay ? "All day" : formatTime(e.event.time ?? "")}</span>
                   </button>
                 </li>
               ) : (
                 <li key={e.key} className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
-                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: GOOGLE_EVENT_COLOR }} />
+                  <EventDots colors={e.colors} sizeClass="h-2.5 w-2.5" />
                   <span className="min-w-0 flex-1 truncate font-bold">{e.googleEvent.title}</span>
                   <span className="shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-black text-[var(--dim)]">{e.googleEvent.ownerName} (Google)</span>
                   <span className="shrink-0 font-bold text-[var(--dim)] tnum">
@@ -3782,11 +3795,17 @@ function SettingsTab({
     onError: (e) => setDeleteError(e.message || "Couldn't delete this hub. Try again."),
   });
   const [householdDraft, setHouseholdDraft] = useState(data.householdName ?? "");
+  const [householdColorDraft, setHouseholdColorDraft] = useState(data.householdColor);
   const [householdError, setHouseholdError] = useState("");
   const [savedNote, setSavedNote] = useState("");
   const setHousehold = useMutation({
     mutationFn: async (args: { name: string }) => await api.setHouseholdName(args),
     onSuccess: () => { setSavedNote("Household name saved."); void qc.invalidateQueries({ queryKey: ["hub"] }); },
+    onError: (e) => setHouseholdError(e.message || "Couldn't save. Try again."),
+  });
+  const setHouseholdColor = useMutation({
+    mutationFn: async (args: { color: string }) => await api.setHouseholdColor(args),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ["hub"] }); },
     onError: (e) => setHouseholdError(e.message || "Couldn't save. Try again."),
   });
   const clearWeather = useMutation({
@@ -3891,6 +3910,9 @@ function SettingsTab({
     if (!householdDraft.trim()) { setHouseholdError("Give your household a name first, or leave the current one."); return; }
     setHouseholdError(""); setSavedNote("");
     setHousehold.mutate({ name: householdDraft.trim() });
+    if (householdColorDraft !== data.householdColor) {
+      setHouseholdColor.mutate({ color: householdColorDraft });
+    }
   };
 
   return (
@@ -3991,9 +4013,11 @@ function SettingsTab({
             <input {...FIELDS.setHouseholdName.name} id="household-name" value={householdDraft} onChange={(e) => setHouseholdDraft(e.target.value)} placeholder="e.g. The Smith Household" className={inputCls} />
             <p className="mt-1 text-sm font-semibold text-[var(--dim)]">Currently: {data.householdName ?? "Helpful Hub (default)"} · {data.members.length} member{data.members.length === 1 ? "" : "s"} · {(data.vehicles ?? []).length} vehicle{(data.vehicles ?? []).length === 1 ? "" : "s"}</p>
           </div>
+          <ColorSwatches value={householdColorDraft} onChange={setHouseholdColorDraft} label="Household color" />
+          <p className="mt-1 text-sm font-semibold text-[var(--dim)]">Whole-household events show in this color. Events for one person use that person's color instead.</p>
           {householdError ? <p className="text-sm font-bold text-red-400">{householdError}</p> : null}
           {savedNote ? <p className="text-sm font-bold text-teal-400">{savedNote}</p> : null}
-          <button type="submit" disabled={setHousehold.isPending} className="rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-white disabled:opacity-60">Save Household Name</button>
+          <button type="submit" disabled={setHousehold.isPending} className="rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-white disabled:opacity-60">Save Household</button>
         </form>
         <div className="mt-4 grid grid-cols-2 gap-2">
           <button type="button" onClick={() => goTab("family")} className="rounded-2xl bg-[var(--surface-2)] px-3 py-3 text-left"><span className="block font-black">Family</span><span className="block text-sm font-semibold text-[var(--dim)]">{data.members.length} people · Manage members</span></button>
@@ -4504,6 +4528,11 @@ function FamilyTab({
           />
         </div>
         <ColorSwatches value={color} onChange={setColor} label="Color" />
+        {data.members.some((m) => m.color === color) ? (
+          <p className="text-sm font-semibold text-amber-400">
+            {data.members.find((m) => m.color === color)?.name} already uses this color — their events will look the same.
+          </p>
+        ) : null}
         {error ? <p className="text-sm font-bold text-red-400">{error}</p> : null}
         <button type="submit" className="flex items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-white">
           <Plus size={18} strokeWidth={3} /> Add Member
@@ -4515,7 +4544,7 @@ function FamilyTab({
       ) : (
         <ul className="flex flex-col gap-2">
           {data.members.map((m) => {
-            const upcoming = data.events.filter((e) => e.memberId === m.id && e.date >= today).length;
+            const upcoming = data.events.filter((e) => e.attendeeIds.includes(m.id) && e.date >= today).length;
             const openChores = data.chores.filter((c) => !c.done && c.assigneeMemberId === m.id).length;
             return (
               <li
@@ -4675,8 +4704,9 @@ function EventSheet({
     return !initial && d < todayKey() ? todayKey() : d;
   });
   const [time, setTime] = useState(initial?.time ?? "18:00");
-  const [color, setColor] = useState(initial?.color ?? PALETTE[0]?.value ?? "#F97316");
-  const [memberId, setMemberId] = useState<string>(initial?.memberId ? String(initial.memberId) : "");
+  const [allDay, setAllDay] = useState(initial?.allDay ?? false);
+  // Nobody checked means the whole household.
+  const [attendeeIds, setAttendeeIds] = useState<number[]>(initial?.attendeeIds ?? []);
   const [notes, setNotes] = useState(initial?.notes ?? "");
   const [stagedReminders, setStagedReminders] = useState<number[]>([]);
   const [error, setError] = useState("");
@@ -4699,12 +4729,16 @@ function EventSheet({
       setError("Pick today or a future date — past dates can't be used.");
       return;
     }
+    if (!allDay && !time) {
+      setError("Pick a time, or mark the event all day.");
+      return;
+    }
     const payload = {
       title: title.trim(),
       date,
-      time,
-      color,
-      memberId: memberId ? Number(memberId) : null,
+      time: allDay ? null : time,
+      allDay,
+      attendeeIds,
       notes: notes.trim(),
     };
     if (initial) {
@@ -4778,19 +4812,40 @@ function EventSheet({
           </div>
           <div>
             <label htmlFor="ev-time" className={labelCls}>Time</label>
-            <input id="ev-time" type="time" value={time} onChange={(e) => setTime(e.target.value)} className={inputCls} />
+            <input id="ev-time" type="time" value={time} disabled={allDay} onChange={(e) => setTime(e.target.value)} className={inputCls} />
+            <label className="mt-1.5 flex cursor-pointer items-center gap-2 text-sm font-bold">
+              <input type="checkbox" checked={allDay} onChange={(e) => setAllDay(e.target.checked)} />
+              All day
+            </label>
           </div>
         </div>
         <div>
-          <label htmlFor="ev-member" className={labelCls}>Who is it for?</label>
-          <select id="ev-member" value={memberId} onChange={(e) => setMemberId(e.target.value)} className={inputCls}>
-            <option value="">Whole household</option>
+          <span className={labelCls}>Who is attending?</span>
+          <div className="flex flex-col gap-1.5">
+            <label className="flex cursor-pointer items-center gap-2 font-bold">
+              <input type="checkbox" checked={attendeeIds.length === 0} onChange={() => setAttendeeIds([])} />
+              Whole household
+            </label>
             {data.members.map((m) => (
-              <option key={m.id} value={m.id}>{m.name}</option>
+              <label key={m.id} className="flex cursor-pointer items-center gap-2 font-bold">
+                <input
+                  type="checkbox"
+                  checked={attendeeIds.includes(m.id)}
+                  onChange={() =>
+                    setAttendeeIds((prev) =>
+                      prev.includes(m.id) ? prev.filter((id) => id !== m.id) : [...prev, m.id],
+                    )
+                  }
+                />
+                <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: m.color }} />
+                {m.name}
+              </label>
             ))}
-          </select>
+          </div>
+          <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
+            The event takes each person's color — check two people and it shows both. Nobody checked means the whole household.
+          </p>
         </div>
-        <ColorSwatches value={color} onChange={setColor} label="Color" />
         <div>
           <label htmlFor="ev-notes" className={labelCls}>Notes (optional)</label>
           <input
@@ -5133,9 +5188,11 @@ function MealSheet({
 
 function MemberSheet({
   initial,
+  members,
   onClose,
 }: {
   initial: Member;
+  members: Member[];
   onClose: () => void;
 }) {
   const [name, setName] = useState(initial.name);
@@ -5169,6 +5226,11 @@ function MemberSheet({
           />
         </div>
         <ColorSwatches value={color} onChange={setColor} label="Color" />
+        {members.some((m) => m.id !== initial.id && m.color === color) ? (
+          <p className="text-sm font-semibold text-amber-400">
+            {members.find((m) => m.id !== initial.id && m.color === color)?.name} already uses this color — their events will look the same.
+          </p>
+        ) : null}
         {error ? <p className="text-sm font-bold text-red-400">{error}</p> : null}
         <button type="submit" className="rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-white">
           Save Changes
@@ -6621,7 +6683,7 @@ export function App() {
         ) : sheet.kind === "meal" ? (
           <MealSheet data={data} date={sheet.date} slot={sheet.slot} onClose={() => setSheet(null)} />
         ) : sheet.kind === "member" && sheet.member ? (
-          <MemberSheet initial={sheet.member} onClose={() => setSheet(null)} />
+          <MemberSheet initial={sheet.member} members={data.members} onClose={() => setSheet(null)} />
         ) : sheet.kind === "bill" ? (
           <BillSheet data={data} initial={sheet.bill} onClose={() => setSheet(null)} />
         ) : sheet.kind === "expense" ? (
