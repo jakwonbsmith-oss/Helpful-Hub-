@@ -1,5 +1,5 @@
 import * as webpush from "web-push";
-import { eq, lt } from "drizzle-orm";
+import { and, eq, lt, ne } from "drizzle-orm";
 import * as schema from "./schema";
 import { alertCrossed, fetchQuote, priceToCents } from "./stocks";
 
@@ -55,7 +55,7 @@ export type PushSubscriptionRow = {
   auth: string;
 };
 
-type SendFn = (sub: PushSubscriptionRow, payload: PushPayload) => Promise<void>;
+export type SendFn = (sub: PushSubscriptionRow, payload: PushPayload) => Promise<void>;
 
 async function realSend(sub: PushSubscriptionRow, payload: PushPayload): Promise<void> {
   ensureVapid();
@@ -125,8 +125,11 @@ function formatDue(dateKey: string, minutes: number, todayKey: string): string {
   const clock = `${h}:${String(mm).padStart(2, "0")} ${suffix}`;
   if (dateKey === todayKey) return `Today ${clock}`;
   const [y = 1970, m = 1, d = 1] = dateKey.split("-").map(Number);
+  // The date key is already a Chicago wall-clock date, so format the
+  // UTC-midnight instant in UTC — formatting it in Chicago time would
+  // shift it back to the previous evening and label the wrong day.
   const label = new Intl.DateTimeFormat("en-US", {
-    timeZone: HOUSEHOLD_TIME_ZONE,
+    timeZone: "UTC",
     weekday: "short",
     month: "short",
     day: "numeric",
@@ -141,11 +144,12 @@ function addDaysKey(key: string, n: number): string {
   return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
 }
 
-/** "Mon, Dec 1" for a past due date. */
+/** "Mon, Dec 1" for a past due date. The key is already a Chicago
+    wall-clock date, so format in UTC (see formatDue). */
 function formatDueDay(dateKey: string): string {
   const [y = 1970, m = 1, d = 1] = dateKey.split("-").map(Number);
   return new Intl.DateTimeFormat("en-US", {
-    timeZone: HOUSEHOLD_TIME_ZONE,
+    timeZone: "UTC",
     weekday: "short",
     month: "short",
     day: "numeric",
@@ -495,6 +499,114 @@ async function checkStockPriceAlerts(
         .set({ fired: 1, firedAt: new Date() })
         .where(eq(schema.stockAlerts.id, row.alert.id));
     }
+  }
+}
+
+/* ------------------------- "Someone added something" ------------------------- */
+/* When anyone adds a calendar event, a bill, or an auto maintenance
+   service, every OTHER person in the hub gets a push about it — the
+   actor already knows, so they never get one about their own add.
+   This sends immediately from the create action (not via the 5-minute
+   sweep — an "added" notice that arrives 5 minutes late feels broken),
+   and it is strictly best-effort: it never throws, so a push failure
+   can never lose the item that was just added. Dead subscriptions are
+   pruned the same way the sweep prunes them. The per-device opt-out
+   needs no extra handling here: opting out unsubscribes the device and
+   deletes its server row, so it simply isn't a recipient anymore. */
+
+export type HubAddItem =
+  | { kind: "event"; itemId: number; title: string; date: string; time: string }
+  | { kind: "bill"; itemId: number; title: string; amountCents: number; dueDay: number | null; startMonth: string | null }
+  | { kind: "auto"; itemId: number; title: string; vehicleName: string | null; dueDate: string };
+
+export async function notifyHubAdd(
+  db: any,
+  householdId: number,
+  actorAccountId: number | null,
+  item: HubAddItem,
+  opts?: { send?: SendFn; now?: Date },
+): Promise<{ sent: number; pruned: number }> {
+  const out = { sent: 0, pruned: 0 };
+  try {
+    if (!opts?.send && !pushConfigured()) return out;
+    if (actorAccountId == null) return out;
+    const actorRows = await db
+      .select()
+      .from(schema.accounts)
+      .where(eq(schema.accounts.id, actorAccountId));
+    const actor = actorRows[0];
+    if (!actor || actor.householdId !== householdId) return out;
+    const actorName = String(actor.name ?? "").trim();
+    if (!actorName) return out;
+
+    const now = opts?.now ?? new Date();
+    const todayKey = chicagoParts(now).dateKey;
+    let title = "";
+    let body = "";
+    let tag = "";
+    if (item.kind === "event") {
+      title = `${actorName} added an event`;
+      body = `${item.title} · ${formatDue(item.date, timeToMinutes(item.time), todayKey)}`;
+      tag = `hub-add-event-${item.itemId}`;
+    } else if (item.kind === "bill") {
+      const amount = (item.amountCents / 100).toLocaleString("en-US", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+      title = `${actorName} added a bill`;
+      body = `${item.title} — $${amount}`;
+      const nextDue = nextBillDueKey(
+        { dueDay: item.dueDay, startMonth: item.startMonth, createdAt: now },
+        todayKey,
+      );
+      if (nextDue) body += ` · due ${formatDueDay(nextDue)}`;
+      tag = `hub-add-bill-${item.itemId}`;
+    } else {
+      title = `${actorName} scheduled auto service`;
+      body = item.vehicleName ? `${item.title} — ${item.vehicleName}` : item.title;
+      body += ` · due ${formatDueDay(item.dueDate)}`;
+      tag = `hub-add-auto-${item.itemId}`;
+    }
+
+    const subs = await db
+      .select({
+        id: schema.pushSubscriptions.id,
+        endpoint: schema.pushSubscriptions.endpoint,
+        p256dh: schema.pushSubscriptions.p256dh,
+        auth: schema.pushSubscriptions.auth,
+      })
+      .from(schema.pushSubscriptions)
+      .innerJoin(schema.accounts, eq(schema.accounts.id, schema.pushSubscriptions.accountId))
+      .where(
+        and(
+          eq(schema.accounts.householdId, householdId),
+          ne(schema.accounts.id, actorAccountId),
+        ),
+      );
+    if (subs.length === 0) return out;
+    const send = opts?.send ?? realSend;
+    const payload: PushPayload = { title, body, tag };
+    await Promise.all(
+      subs.map(async (sub: any) => {
+        try {
+          await send(sub, payload);
+          out.sent++;
+        } catch (err: any) {
+          if (isGoneError(err)) {
+            await db
+              .delete(schema.pushSubscriptions)
+              .where(eq(schema.pushSubscriptions.id, sub.id));
+            out.pruned++;
+          }
+          // Transient failure: keep the subscription; the add itself
+          // already succeeded, so there is nothing to retry.
+        }
+      }),
+    );
+    return out;
+  } catch (err) {
+    console.error("hub-add push failed:", err);
+    return out;
   }
 }
 
