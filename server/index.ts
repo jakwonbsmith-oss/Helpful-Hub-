@@ -4,6 +4,7 @@ import { readdirSync, readFileSync, existsSync } from "fs";
 import path from "path";
 import * as schema from "./src/schema";
 import { Actions } from "./src/actions";
+import { resolveSession } from "./src/session";
 
 const client = createClient({
   url: process.env.TURSO_DATABASE_URL!.trim().replace(/^libsql:\/\//, "https://"),
@@ -116,11 +117,18 @@ async function fetchWeather(
   };
 }
 
-const ctx = {
-  db: () => db,
-  invalidateQueries: () => {},
-  tool: { weather: fetchWeather },
-};
+/* Actions that don't need a signed-in caller: creating an account
+   (which starts a new household), signing in, Google sign-in,
+   checking an invite code, and joining with one. Every other action
+   requires a valid session token, and is scoped to that session's
+   household — the server never serves one household's data to another. */
+const PUBLIC_ACTIONS = new Set([
+  "registerAccount",
+  "loginAccount",
+  "googleAccount",
+  "checkInvite",
+  "joinWithInvite",
+]);
 
 const port = Number(process.env.PORT || 3000);
 const distDir = path.resolve(process.cwd(), "dist");
@@ -137,6 +145,29 @@ Bun.serve({
         if (!actionDef) {
           return Response.json({ error: `Unknown action: ${body.action}` }, { status: 404 });
         }
+        // Who is calling? The client sends its session token as
+        // `Authorization: Bearer <token>`; resolve it to the account and
+        // that account's household. Public actions (sign-up / sign-in /
+        // invite check / join) run without one.
+        const authHeader = req.headers.get("authorization") ?? "";
+        const sessionToken = authHeader.startsWith("Bearer ")
+          ? authHeader.slice("Bearer ".length).trim()
+          : null;
+        const session = sessionToken ? await resolveSession(db, sessionToken) : null;
+        if (!PUBLIC_ACTIONS.has(body.action ?? "") && !session) {
+          return Response.json(
+            { error: "Please sign in again — your session expired or wasn't recognised." },
+            { status: 401 },
+          );
+        }
+        const ctx = {
+          db: () => db,
+          invalidateQueries: () => {},
+          tool: { weather: fetchWeather },
+          householdId: session ? session.householdId : null,
+          accountId: session ? session.account.id : null,
+          sessionToken,
+        };
         const parsedArgs = actionDef.request.parse(body.args ?? {});
         const result = await actionDef.handler(ctx, parsedArgs);
         return Response.json({ result });
