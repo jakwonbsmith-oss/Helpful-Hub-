@@ -57,9 +57,10 @@ async function requireAppOwner(ctx: Ctx): Promise<void> {
 type ActionsModule = Record<string, any>;
 const defineAction = <T>(def: T): T => def;
 
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, isNull } from "drizzle-orm";
 import * as schema from "./schema";
-import { createSession, deleteSession, randomHex } from "./session";
+import { createSession, deleteSession, randomHex, sha256Hex } from "./session";
+import { sendMail } from "./mailer";
 
 const dateStr = z
   .string()
@@ -417,6 +418,17 @@ function newInviteCode(): string {
   crypto.getRandomValues(arr);
   const body = [...arr].map((b) => INVITE_ALPHABET[b % INVITE_ALPHABET.length] ?? "A").join("");
   return `HUB-${body}`;
+}
+
+/** Password-reset codes: valid for 15 minutes, single-use, dead after
+    5 wrong attempts. */
+const RESET_CODE_TTL_MS = 15 * 60 * 1000;
+const RESET_CODE_MAX_ATTEMPTS = 5;
+function newResetCode(): string {
+  // A 6-digit code (100000–999999), from a cryptographic random source.
+  const arr = new Uint32Array(1);
+  crypto.getRandomValues(arr);
+  return String(100000 + (arr[0]! % 900000));
 }
 function normaliseInviteCode(v: string): string {
   return v.trim().toUpperCase().replace(/[\s_]+/g, "-");
@@ -887,6 +899,125 @@ export const Actions = {
     response: okResponse,
     async handler(ctx: Ctx): Promise<z.infer<typeof okResponse>> {
       await deleteSession(ctx.db(), ctx.sessionToken);
+      return { ok: true };
+    },
+  }),
+
+  requestPasswordReset: defineAction({
+    description:
+      "Emails a 6-digit password-reset code to the account for that email, from the app owner's Gmail. Always returns ok — it never says whether an email has an account. The code expires in 15 minutes and is single-use.",
+    request: z.object({ email: z.string().trim().email().max(200) }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const email = normaliseEmail(args.email);
+      const rows = await db
+        .select()
+        .from(schema.accounts)
+        .where(eq(schema.accounts.email, email));
+      const account = rows[0];
+      // No account for this email: still return ok so nobody can probe
+      // which emails have accounts.
+      if (!account) return { ok: true };
+      // A fresh code replaces any earlier unused one for this account.
+      await db
+        .update(schema.passwordResetCodes)
+        .set({ used: 1 })
+        .where(
+          and(
+            eq(schema.passwordResetCodes.accountId, account.id),
+            eq(schema.passwordResetCodes.used, 0),
+          ),
+        );
+      const code = newResetCode();
+      const codeHash = await sha256Hex(code);
+      await db.insert(schema.passwordResetCodes).values({
+        accountId: account.id,
+        email,
+        codeHash,
+        expiresAt: new Date(Date.now() + RESET_CODE_TTL_MS),
+      });
+      // If email sending isn't configured this throws a clear error — the
+      // code row stays, but nothing was sent, so a fresh code is needed
+      // once sending is set up.
+      await sendMail({
+        to: email,
+        subject: "Your Helpful Hub password reset code",
+        text: [
+          `Hi ${account.name},`,
+          ``,
+          `Your Helpful Hub password reset code is: ${code}`,
+          ``,
+          `Enter it on the sign-in page within 15 minutes to choose a new password. If you didn't ask for this, just ignore this email — your password hasn't changed.`,
+        ].join("\n"),
+      });
+      return { ok: true };
+    },
+  }),
+
+  resetPassword: defineAction({
+    description:
+      "Resets an account's password with a 6-digit code emailed by requestPasswordReset. The code expires after 15 minutes, is single-use, and dies after 5 wrong attempts. On success every existing sign-in for the account stops working, so old sessions can't keep using the old password.",
+    request: z.object({
+      email: z.string().trim().email().max(200),
+      code: z.string().trim().min(6).max(6),
+      newPassword: z.string().min(8).max(200),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const email = normaliseEmail(args.email);
+      const code = args.code.trim();
+      const rows = await db
+        .select()
+        .from(schema.passwordResetCodes)
+        .where(
+          and(
+            eq(schema.passwordResetCodes.email, email),
+            eq(schema.passwordResetCodes.used, 0),
+          ),
+        )
+        .orderBy(desc(schema.passwordResetCodes.id))
+        .limit(1);
+      const record = rows[0];
+      if (!record) {
+        throw new Error("That code isn't valid — check it and try again, or ask for a new code.");
+      }
+      if (record.expiresAt.getTime() < Date.now()) {
+        throw new Error("That code has expired — ask for a new one.");
+      }
+      if (record.attempts >= RESET_CODE_MAX_ATTEMPTS) {
+        throw new Error("Too many wrong tries for that code — ask for a new one.");
+      }
+      const codeHash = await sha256Hex(code);
+      if (codeHash !== record.codeHash) {
+        await db
+          .update(schema.passwordResetCodes)
+          .set({ attempts: record.attempts + 1 })
+          .where(eq(schema.passwordResetCodes.id, record.id));
+        throw new Error("That code doesn't match — check it and try again.");
+      }
+      const accounts = await db
+        .select()
+        .from(schema.accounts)
+        .where(eq(schema.accounts.id, record.accountId));
+      const account = accounts[0];
+      if (!account) {
+        throw new Error("That account no longer exists — create a new one instead.");
+      }
+      const salt = randomHex(16);
+      const passwordHash = await hashPassword(args.newPassword, salt);
+      await db.transaction(async (tx) => {
+        await tx
+          .update(schema.accounts)
+          .set({ passwordHash, passwordSalt: salt })
+          .where(eq(schema.accounts.id, account.id));
+        await tx
+          .update(schema.passwordResetCodes)
+          .set({ used: 1 })
+          .where(eq(schema.passwordResetCodes.id, record.id));
+        await tx.delete(schema.sessions).where(eq(schema.sessions.accountId, account.id));
+      });
       return { ok: true };
     },
   }),
