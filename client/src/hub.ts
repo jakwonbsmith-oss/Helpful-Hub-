@@ -79,6 +79,13 @@ export function todayKey(): string {
   return toKey(new Date());
 }
 
+/** Home Hub day: today until 9:00 PM, then tomorrow. The Home Hub schedule
+    always opens on this day — never on a day tapped in the calendar. */
+export function homeDayKey(): string {
+  const now = new Date();
+  return now.getHours() >= 21 ? addDays(todayKey(), 1) : todayKey();
+}
+
 export function addDays(key: string, n: number): string {
   const d = dateFromKey(key);
   d.setDate(d.getDate() + n);
