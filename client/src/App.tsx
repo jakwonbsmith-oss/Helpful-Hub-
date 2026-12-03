@@ -20,6 +20,7 @@ AlertCircle,
 ArrowDown,
 ArrowRight,
 ArrowUp,
+Activity,
 Bell,
 BellRing,
 CalendarDays,
@@ -1223,6 +1224,37 @@ function NewsCard({ data }: { data: HubData }) {
   );
 }
 
+/** Hub News — the last 5 things changed in the hub, and who did each
+    one. Hub-wide: everyone in the hub sees the same list. */
+function HubNewsCard({ data }: { data: HubData }) {
+  const news = data.hubNews;
+  return (
+    <section aria-label="Hub News" className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+      <div className="mb-3 flex items-center gap-2">
+        <h2 className="flex items-center gap-2 text-lg font-black">
+          <Activity size={19} className="text-[var(--accent)]" /> Hub News
+        </h2>
+      </div>
+      {news.length === 0 ? (
+        <p className="text-[var(--dim)]">Nothing changed yet — new activity will show up here.</p>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {news.map((item) => (
+            <li key={item.id} className="rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
+              <span className="block font-bold">
+                {item.actorName} {item.verb} {item.itemTitle}
+              </span>
+              <span className="mt-0.5 block text-sm font-semibold text-[var(--dim)]">
+                {timeAgo(item.createdAtMs) ? `${timeAgo(item.createdAtMs)}` : ""}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 /** My Stocks — the calling account's watched tickers (up to 5), each
     with its price, plus price reminders. Each person picks their own
     stocks; the price is delayed ~15 minutes and never invented. Up to
@@ -1941,6 +1973,10 @@ function HomeTab({
 
       <div style={{ order: homeOrder("stocks") }} className={homeHidden.has("stocks") ? "hidden" : ""}>
         <StockCard data={data} />
+      </div>
+
+      <div style={{ order: homeOrder("hubNews") }} className={homeHidden.has("hubNews") ? "hidden" : ""}>
+        <HubNewsCard data={data} />
       </div>
 
       <div style={{ order: homeOrder("pastDue") }} className={homeHidden.has("pastDue") ? "hidden" : ""}>
