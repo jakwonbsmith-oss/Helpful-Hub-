@@ -100,6 +100,8 @@ import { createSession, deleteSession, randomHex, sha256Hex } from "./session";
 import { sendMail } from "./mailer";
 import { pushConfigured } from "./push";
 import * as googleCal from "./googleCalendar";
+import { fetchChicagoNews } from "./news";
+import { fetchQuote, normalizeSymbol, priceToCents } from "./stocks";
 
 const dateStr = z
   .string()
@@ -161,6 +163,51 @@ const googleCalendarStatusOut = z.object({
   googleEmail: z.string().nullable(),
   lastSyncedAt: z.number().nullable(),
   lastError: z.string().nullable(),
+});
+/** One Chicago headline: title, the outlet it came from, the article
+    link, and the published time as epoch ms (null when unknown). */
+const newsItemOut = z.object({
+  title: z.string(),
+  source: z.string(),
+  link: z.string(),
+  publishedAtMs: z.number().nullable(),
+});
+/** The news card data — hub-wide, the same headlines for everyone.
+    error is a plain message when the feed couldn't be read, and items
+    is empty then; headlines are never invented. */
+const newsOut = z.object({
+  items: z.array(newsItemOut),
+  error: z.string().nullable(),
+});
+/** A live (delayed ~15 min) quote for the calling account's picked
+    ticker, or nulls + an error when it couldn't be loaded. Prices are
+    never invented. */
+const stockQuoteOut = z.object({
+  symbol: z.string(),
+  name: z.string().nullable(),
+  price: z.number().nullable(),
+  previousClose: z.number().nullable(),
+  change: z.number().nullable(),
+  changePercent: z.number().nullable(),
+  currency: z.string().nullable(),
+});
+/** One stock price reminder: "tell me when SYMBOL hits $X". fired is
+    set by the push sweep the first time the price crosses the target,
+    so it only ever notifies once. */
+const stockAlertOut = z.object({
+  id: z.number(),
+  symbol: z.string(),
+  targetPrice: z.number(),
+  direction: z.enum(["above", "below"]),
+  fired: z.boolean(),
+});
+/** The calling account's stock card: their picked ticker (null when
+    they haven't chosen one), its quote, and their price reminders. */
+const stockOut = z.object({
+  symbol: z.string().nullable(),
+  quote: stockQuoteOut.nullable(),
+  quoteError: z.string().nullable(),
+  alerts: z.array(stockAlertOut),
 });
 const mealOut = z.object({
   id: z.number(),
@@ -365,6 +412,8 @@ const autoTaskOut = z.object({
 
 const HOME_HUB_SECTION_IDS = [
   "weather",
+  "news",
+  "stocks",
   "pastDue",
   "auto",
   "week",
@@ -654,6 +703,10 @@ const hubResponse = z.object({
       never anyone else's. Empty when they never connected. */
   googleEvents: z.array(googleEventOut),
   googleCalendar: googleCalendarStatusOut,
+  /** Chicago headlines — hub-wide, the same for everyone. */
+  news: newsOut,
+  /** The calling account's own stock pick, quote, and price reminders. */
+  stock: stockOut,
 });
 
 const weatherDayOut = z.object({
@@ -753,7 +806,7 @@ export const Actions = {
     response: hubResponse,
     async handler(ctx): Promise<z.infer<typeof hubResponse>> {
       const db = ctx.db<typeof schema>();
-      const [members, events, meals, chores, lists, items, expenses, budget, caps, bills, payments, weatherLoc, reminderRows, dismissalRows, vehicleRows, autoTaskRows, householdNameRows, homeLayoutRows, tipJarRows, contactRows, tipJarHiddenRows, accountRows, inviteRows, householdRows, googleConnectionRows, googleEventRows] =
+      const [members, events, meals, chores, lists, items, expenses, budget, caps, bills, payments, weatherLoc, reminderRows, dismissalRows, vehicleRows, autoTaskRows, householdNameRows, homeLayoutRows, tipJarRows, contactRows, tipJarHiddenRows, accountRows, inviteRows, householdRows, googleConnectionRows, googleEventRows, stockPickRows, stockAlertRows] =
         await Promise.all([
           db.select().from(schema.familyMembers).where(eq(schema.familyMembers.householdId, hid(ctx))).orderBy(asc(schema.familyMembers.id)),
           db.select().from(schema.events).where(eq(schema.events.householdId, hid(ctx))).orderBy(asc(schema.events.date), asc(schema.events.time)),
@@ -800,6 +853,18 @@ export const Actions = {
                 .where(eq(schema.accounts.householdId, hid(ctx)))
                 .orderBy(asc(schema.googleCalendarEvents.date), asc(schema.googleCalendarEvents.time))
             : Promise.resolve([]),
+          // The caller's own stock pick + price reminders (per account,
+          // never shared — each person watches their own ticker).
+          ctx.accountId != null
+            ? db.select().from(schema.stockPicks).where(eq(schema.stockPicks.accountId, ctx.accountId))
+            : Promise.resolve([]),
+          ctx.accountId != null
+            ? db
+                .select()
+                .from(schema.stockAlerts)
+                .where(eq(schema.stockAlerts.accountId, ctx.accountId))
+                .orderBy(asc(schema.stockAlerts.createdAt))
+            : Promise.resolve([]),
         ]);
       const budgetRow = budget[0];
       const parsed = budgetRow ? Number.parseInt(budgetRow.value, 10) : NaN;
@@ -809,6 +874,30 @@ export const Actions = {
       const tipJarHidden = tipJarHiddenRows[0]?.value?.trim() === "1";
       const contactEmail = contactRows[0]?.value?.trim() ? contactRows[0].value.trim() : null;
       const homeLayout = parseHomeHubLayout(homeLayoutRows[0]?.value);
+      // News (hub-wide) and the caller's stock quote are best-effort: a
+      // failed fetch never fails the whole hub load — the cards show an
+      // honest error instead.
+      const newsResult = await fetchChicagoNews();
+      const stockPick = stockPickRows[0];
+      let stockQuote: z.infer<typeof stockQuoteOut> | null = null;
+      let stockQuoteError: string | null = null;
+      if (stockPick) {
+        try {
+          const q = await fetchQuote(stockPick.symbol);
+          stockQuote = {
+            symbol: q.symbol,
+            name: q.name,
+            price: q.price,
+            previousClose: q.previousClose,
+            change: q.change,
+            changePercent: q.changePercent,
+            currency: q.currency,
+          };
+        } catch (e: any) {
+          stockQuoteError =
+            e?.message || "The stock price couldn't be loaded right now. Try again in a bit.";
+        }
+      }
       return {
         homeHubOrder: homeLayout.order as string[],
         homeHubHidden: homeLayout.hidden as string[],
@@ -946,6 +1035,19 @@ export const Actions = {
             lastError: conn.lastError ?? null,
           };
         })(),
+        news: { items: newsResult.items, error: newsResult.error },
+        stock: {
+          symbol: stockPick?.symbol ?? null,
+          quote: stockQuote,
+          quoteError: stockQuoteError,
+          alerts: stockAlertRows.map((a) => ({
+            id: a.id,
+            symbol: a.symbol,
+            targetPrice: a.targetPriceCents / 100,
+            direction: a.direction === "above" ? ("above" as const) : ("below" as const),
+            fired: a.fired === 1,
+          })),
+        },
       };
     },
   }),
@@ -1945,6 +2047,152 @@ export const Actions = {
     },
   }),
 
+  /* ------------------------- Stocks ------------------------- */
+  /* One picked ticker per account (each person watches their own
+     stock), plus up to 3 price reminders per account — the same cap as
+     every other reminder in the hub. Alerts fire once through the push
+     sweep (see server/src/push.ts) and are then marked fired. */
+
+  setStockSymbol: defineAction({
+    description:
+      "Sets the calling account's watched stock ticker (e.g. AAPL). The ticker is verified against the live quote source first, so a mistyped or unknown ticker is rejected with an honest error instead of saving a stock that can never show a price. Switching tickers drops that account's not-yet-fired price reminders for the old ticker, since they were for a stock the account no longer watches.",
+    request: z.object({ symbol: z.string().trim().min(1).max(12) }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      if (ctx.accountId == null) {
+        throw new Error("Please sign in again — your session expired or wasn't recognised.");
+      }
+      const symbol = normalizeSymbol(args.symbol);
+      if (!symbol) {
+        throw new Error("That doesn't look like a stock ticker — use letters, like AAPL.");
+      }
+      // Verify the ticker exists before saving it.
+      await fetchQuote(symbol);
+      const db = ctx.db<typeof schema>();
+      const existing = await db
+        .select()
+        .from(schema.stockPicks)
+        .where(eq(schema.stockPicks.accountId, ctx.accountId));
+      if (existing[0]) {
+        await db
+          .update(schema.stockPicks)
+          .set({ symbol, updatedAt: new Date() })
+          .where(eq(schema.stockPicks.accountId, ctx.accountId));
+      } else {
+        await db.insert(schema.stockPicks).values({ accountId: ctx.accountId, symbol, updatedAt: new Date() });
+      }
+      // Reminders for the old ticker no longer apply — drop the ones
+      // that haven't fired yet.
+      await db
+        .delete(schema.stockAlerts)
+        .where(
+          and(
+            eq(schema.stockAlerts.accountId, ctx.accountId),
+            eq(schema.stockAlerts.fired, 0),
+          ),
+        );
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  clearStockSymbol: defineAction({
+    description:
+      "Removes the calling account's watched stock ticker (and its not-yet-fired price reminders), so the stock card goes back to asking which stock to watch.",
+    request: z.object({}),
+    response: okResponse,
+    async handler(ctx): Promise<z.infer<typeof okResponse>> {
+      if (ctx.accountId == null) {
+        throw new Error("Please sign in again — your session expired or wasn't recognised.");
+      }
+      const db = ctx.db<typeof schema>();
+      await db.delete(schema.stockPicks).where(eq(schema.stockPicks.accountId, ctx.accountId));
+      await db
+        .delete(schema.stockAlerts)
+        .where(
+          and(
+            eq(schema.stockAlerts.accountId, ctx.accountId),
+            eq(schema.stockAlerts.fired, 0),
+          ),
+        );
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  addStockAlert: defineAction({
+    description:
+      "Adds a price reminder for the calling account's watched stock: push a notification once when the price reaches the target (at or above it, or at or below it). Max 3 unfired price reminders per account — the same cap as every other reminder in the hub.",
+    request: z.object({
+      targetPrice: z.number().positive().max(1_000_000),
+      direction: z.enum(["above", "below"]),
+    }),
+    response: idResponse,
+    async handler(ctx, args): Promise<z.infer<typeof idResponse>> {
+      if (ctx.accountId == null) {
+        throw new Error("Please sign in again — your session expired or wasn't recognised.");
+      }
+      const db = ctx.db<typeof schema>();
+      const pickRows = await db
+        .select()
+        .from(schema.stockPicks)
+        .where(eq(schema.stockPicks.accountId, ctx.accountId));
+      const pick = pickRows[0];
+      if (!pick) {
+        throw new Error("Choose a stock to watch first, then add a price reminder for it.");
+      }
+      const unfired = await db
+        .select({ id: schema.stockAlerts.id })
+        .from(schema.stockAlerts)
+        .where(
+          and(
+            eq(schema.stockAlerts.accountId, ctx.accountId),
+            eq(schema.stockAlerts.fired, 0),
+          ),
+        );
+      if (unfired.length >= 3) {
+        throw new Error("You already have 3 price reminders — remove one to add another.");
+      }
+      const rows = await db
+        .insert(schema.stockAlerts)
+        .values({
+          accountId: ctx.accountId,
+          symbol: pick.symbol,
+          targetPriceCents: priceToCents(args.targetPrice),
+          direction: args.direction,
+          fired: 0,
+          createdAt: new Date(),
+        })
+        .returning({ id: schema.stockAlerts.id });
+      const row = rows[0];
+      if (!row) throw new Error("That price reminder couldn't be saved. Try again.");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  removeStockAlert: defineAction({
+    description: "Removes one of the calling account's stock price reminders.",
+    request: z.object({ id: z.number().int() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      if (ctx.accountId == null) {
+        throw new Error("Please sign in again — your session expired or wasn't recognised.");
+      }
+      const db = ctx.db<typeof schema>();
+      await db
+        .delete(schema.stockAlerts)
+        .where(
+          and(
+            eq(schema.stockAlerts.accountId, ctx.accountId),
+            eq(schema.stockAlerts.id, args.id),
+          ),
+        );
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
   addMember: defineAction({
     description: "Adds a family member with a display name and color.",
     request: z.object({ name: z.string().trim().min(1).max(40), color: colorStr }),
@@ -2826,8 +3074,8 @@ export const Actions = {
     description:
       "Saves the Home Hub card layout from Settings: the order cards appear in and which cards are hidden from the Home Hub. Hiding a card only hides it — its data stays in its own tab and the card can be added back. Only the hub creator can change the layout.",
     request: z.object({
-      order: z.array(homeHubSectionId).min(1).max(10),
-      hidden: z.array(homeHubSectionId).max(10).default([]),
+      order: z.array(homeHubSectionId).min(1).max(12),
+      hidden: z.array(homeHubSectionId).max(12).default([]),
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
