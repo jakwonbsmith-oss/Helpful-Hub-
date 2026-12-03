@@ -549,9 +549,10 @@ export function vehicleShortLabel(v: Vehicle): string {
 }
 
 /* ------------------------- Google Calendar events ------------------------ */
-/* Imported Google Calendar events belong to the account that connected
-   them and are shown read-only alongside hub events. The dot/badge
-   color for them is Google blue. */
+/* Imported Google Calendar events are shared with the whole household
+   and shown read-only alongside hub events, labeled with the name of
+   the account that connected the calendar. The dot/badge color for
+   them is Google blue. */
 export const GOOGLE_EVENT_COLOR = "#4285F4";
 
 /** Does this imported Google event fall on this day? Timed events
@@ -587,7 +588,7 @@ export function displayEventsOnDay(data: HubData, day: string): DisplayEvent[] {
     .filter((g) => googleEventCoversDay(g, day))
     .map((googleEvent) => ({
       source: "google" as const,
-      key: `google-${googleEvent.googleId}`,
+      key: `google-${googleEvent.accountId}-${googleEvent.googleId}`,
       title: googleEvent.title,
       date: googleEvent.date,
       time: googleEvent.time,
