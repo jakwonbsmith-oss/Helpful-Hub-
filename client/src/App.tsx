@@ -1612,13 +1612,13 @@ function HomeTab({
                   </button>
                 </li>
               ) : r.kind === "googleEvent" ? (
-                <li key={`g${r.googleEvent.googleId}`} className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
+                <li key={`g${r.googleEvent.accountId}-${r.googleEvent.googleId}`} className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
                   <span
                     className="h-2.5 w-2.5 shrink-0 rounded-full"
                     style={{ backgroundColor: GOOGLE_EVENT_COLOR }}
                   />
                   <span className="min-w-0 flex-1 truncate font-bold">{r.googleEvent.title}</span>
-                  <span className="shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-black text-[var(--dim)]">Google</span>
+                  <span className="shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-black text-[var(--dim)]">{r.googleEvent.ownerName} (Google)</span>
                   <span className="shrink-0 font-bold text-[var(--dim)] tnum">
                     {r.googleEvent.allDay ? "All day" : formatTime(r.googleEvent.time ?? "")}
                   </span>
@@ -1755,7 +1755,7 @@ function HomeTab({
                     {evs.length === 0 && !dinner && due === 0 && dayBillsDue.length === 0 && dayAutoDue.length === 0
                       ? "Nothing planned"
                       : [
-                          ...evs.map((e) => (e.source === "google" ? `${e.title} (Google)` : e.title)),
+                          ...evs.map((e) => (e.source === "google" ? `${e.title} (${e.googleEvent.ownerName} · Google)` : e.title)),
                           ...(dinner ? [`Dinner: ${dinner.dish}`] : []),
                           ...dayBillsDue.map((b) => `Bill due: ${b.name}`),
                           ...dayAutoDue.map((t) => `Auto due: ${t.title}`),
@@ -2120,7 +2120,7 @@ function CalendarTab({
                 <li key={e.key} className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
                   <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: GOOGLE_EVENT_COLOR }} />
                   <span className="min-w-0 flex-1 truncate font-bold">{e.googleEvent.title}</span>
-                  <span className="shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-black text-[var(--dim)]">Google</span>
+                  <span className="shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-black text-[var(--dim)]">{e.googleEvent.ownerName} (Google)</span>
                   <span className="shrink-0 font-bold text-[var(--dim)] tnum">
                     {e.googleEvent.allDay ? "All day" : formatTime(e.googleEvent.time ?? "")}
                   </span>
@@ -3249,8 +3249,9 @@ function SettingsTab({
     }
   };
   // Google Calendar sync: the caller's own phone calendar. Imported
-  // events are visible only to them — never to the rest of the hub —
-  // and hub events they add are copied to their Google Calendar.
+  // events are shared with the whole hub — everyone sees them, labeled
+  // with the caller's name — and hub events they add are copied to
+  // their Google Calendar. The connection itself stays per-account.
   const gcal = data.googleCalendar ?? { connected: false, googleEmail: null, lastSyncedAt: null, lastError: null };
   const [gcalBusy, setGcalBusy] = useState(false);
   const [gcalNote, setGcalNote] = useState("");
@@ -3645,7 +3646,7 @@ function SettingsTab({
             )}
           </div>
         </div>
-        <p className="mt-3 text-sm font-semibold text-[var(--dim)]">Your phone events show on the hub calendar and Home Hub with a Google badge, and only you can see them — they are never shared with the rest of the hub. Events you add in the hub are copied to your Google Calendar. Imported events can&apos;t be edited or deleted from the hub; change them in Google Calendar instead, then Refresh here. If you edit a hub event on Google, the hub won&apos;t pick that edit up — the next time you edit it in the hub, the hub&apos;s copy overwrites Google&apos;s.</p>
+        <p className="mt-3 text-sm font-semibold text-[var(--dim)]">Your phone events show on the hub calendar and Home Hub for everyone in the hub, labeled with your name — and when someone else in the hub connects their calendar, you see theirs the same way. Events you add in the hub are copied to your Google Calendar. Imported events can&apos;t be edited or deleted from the hub; change them in Google Calendar instead, then Refresh here. If you edit a hub event on Google, the hub won&apos;t pick that edit up — the next time you edit it in the hub, the hub&apos;s copy overwrites Google&apos;s.</p>
       </section>
 
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
@@ -5547,7 +5548,7 @@ export function App() {
       /* the notice still shows — the URL just keeps the param */
     }
     if (gcal === "connected") {
-      setGcalNotice({ kind: "ok", text: "Google Calendar connected — your phone events now show on the hub calendar." });
+      setGcalNotice({ kind: "ok", text: "Google Calendar connected — your phone events now show on the hub calendar for everyone in the hub." });
       void qc.invalidateQueries({ queryKey: ["hub"] });
     } else {
       setGcalNotice({ kind: "error", text: "Google Calendar couldn't connect — try again from Settings." });
