@@ -45,6 +45,13 @@ export const FIELDS = {
   requestPasswordReset: {
     email: { maxLength: 200, required: true },
   },
+  requestEmailVerification: {
+    email: { maxLength: 200, required: true },
+  },
+  verifyEmailCode: {
+    email: { maxLength: 200, required: true },
+    code: { maxLength: 6, required: true },
+  },
   resetPassword: {
     email: { maxLength: 200, required: true },
     code: { maxLength: 6, required: true },
