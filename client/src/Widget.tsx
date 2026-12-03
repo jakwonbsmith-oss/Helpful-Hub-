@@ -117,7 +117,7 @@ export function Widget() {
           <p className="text-sm font-bold text-[var(--dim)]">Loading today…</p>
         ) : hub.isError || !data ? (
           <p className="text-sm font-bold text-[var(--dim)]">
-            Open OneRoof to see today.
+            Open Helpful Hub to see today.
           </p>
         ) : compact ? (
           <>
