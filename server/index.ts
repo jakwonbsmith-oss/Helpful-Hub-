@@ -119,11 +119,12 @@ async function fetchWeather(
 
 /* Actions that don't need a signed-in caller: creating an account
    (which starts a new household), signing in, Google sign-in,
-   checking an invite code, joining with one, and the two password-reset
-   steps (asking for a code, and using one to set a new password). Every
-   other action requires a valid session token, and is scoped to that
-   session's household — the server never serves one household's data to
-   another. */
+   checking an invite code, joining with one, the two password-reset
+   steps (asking for a code, and using one to set a new password), and
+   the two email-verification steps (asking for a code, and checking
+   one so an account can be created). Every other action requires a
+   valid session token, and is scoped to that session's household —
+   the server never serves one household's data to another. */
 const PUBLIC_ACTIONS = new Set([
   "registerAccount",
   "loginAccount",
@@ -132,6 +133,8 @@ const PUBLIC_ACTIONS = new Set([
   "joinWithInvite",
   "requestPasswordReset",
   "resetPassword",
+  "requestEmailVerification",
+  "verifyEmailCode",
 ]);
 
 const port = Number(process.env.PORT || 3000);
