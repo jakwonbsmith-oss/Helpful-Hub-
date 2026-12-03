@@ -191,7 +191,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
       await api.requestPasswordReset({ email: resetEmail.trim() });
       setResetBusy(false);
       setResetStep("code");
-      setResetNote(`Code sent — check ${resetEmail.trim()} for your 6-digit code. It expires in 15 minutes.`);
+      setResetNote(`Code sent — check ${resetEmail.trim()} for your 6-digit code. It expires in 15 minutes. If you don't see it, check your spam folder.`);
       setResendCooldown(60);
     } catch (err) {
       setResetBusy(false);
