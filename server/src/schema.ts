@@ -11,6 +11,10 @@ import { integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core"
 export const households = sqliteTable("households", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name"),
+  /** The household's own color — whole-household events show in this
+      color. Defaults to the first palette color no member of the hub
+      already uses (see migration 0020); editable in Settings. */
+  color: text("color").notNull().default("#38BDF8"),
   /** Account id of the person who created this hub — only they may delete
       it (see deleteHousehold). Null only for hubs created before this
       column existed; migration 0012 backfills those. */
@@ -85,8 +89,18 @@ export const events = sqliteTable("events", {
   householdId: integer("household_id").notNull(),
   title: text("title").notNull(),
   date: text("date").notNull(), // YYYY-MM-DD, household local wall-clock
-  time: text("time").notNull(), // HH:MM
+  time: text("time"), // HH:MM, null for all-day events
+  /** 1 when the event is all day — it has no time, and its reminder
+      fires at 09:00 (the same fixed morning time chores use). */
+  allDay: integer("all_day").notNull().default(0),
+  /** Legacy per-event color, kept for one release — nothing reads it
+      anymore. The color now comes from the attendees (see
+      eventAttendees): each person in their own color, or the household
+      color when nobody is checked. The server keeps this column filled
+      with the derived value so an older bundle still sees the right
+      color. */
   color: text("color").notNull(),
+  /** Legacy single attendee, kept for one release — see eventAttendees. */
   memberId: integer("member_id"),
   notes: text("notes").notNull().default(""),
   /** Google Calendar event id of this hub event's mirrored copy on the
@@ -96,6 +110,19 @@ export const events = sqliteTable("events", {
     .notNull()
     .$defaultFn(() => new Date()),
 });
+
+/** Who is attending an event: one row per checked person. No rows means
+    the whole household. The event's color comes from these people — each
+    in their own color, in member order — or the household color when
+    nobody is checked. */
+export const eventAttendees = sqliteTable(
+  "event_attendees",
+  {
+    eventId: integer("event_id").notNull(),
+    memberId: integer("member_id").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.eventId, t.memberId] })],
+);
 
 export const mealPlans = sqliteTable("meal_plans", {
   id: integer("id").primaryKey({ autoIncrement: true }),
