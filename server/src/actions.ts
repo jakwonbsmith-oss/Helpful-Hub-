@@ -121,6 +121,10 @@ type HubActivityEntry = {
   verb: "added" | "edited" | "deleted" | "checked off";
   itemType: "event" | "bill" | "chore" | "meal" | "list" | "auto service";
   itemTitle: string;
+  /** What the entry is about, so tapping it can open the item. itemDate
+      is set for date-based items (events, meals); null otherwise. */
+  itemId?: number;
+  itemDate?: string | null;
 };
 async function recordHubActivity(ctx: Ctx, entry: HubActivityEntry): Promise<void> {
   try {
@@ -141,6 +145,8 @@ async function recordHubActivity(ctx: Ctx, entry: HubActivityEntry): Promise<voi
       verb: entry.verb,
       itemType: entry.itemType,
       itemTitle: entry.itemTitle.trim().slice(0, 120),
+      itemId: entry.itemId ?? null,
+      itemDate: entry.itemDate ?? null,
     });
     const rows = await db
       .select({ id: schema.hubActivity.id })
@@ -257,6 +263,8 @@ const hubActivityOut = z.object({
   verb: z.enum(["added", "edited", "deleted", "checked off"]),
   itemType: z.enum(["event", "bill", "chore", "meal", "list", "auto service"]),
   itemTitle: z.string(),
+  itemId: z.number().nullable(),
+  itemDate: z.string().nullable(),
   createdAtMs: z.number(),
 });
 const newsOut = z.object({
@@ -1210,6 +1218,8 @@ export const Actions = {
           verb: a.verb,
           itemType: a.itemType,
           itemTitle: a.itemTitle,
+          itemId: a.itemId,
+          itemDate: a.itemDate,
           createdAtMs: a.createdAt.getTime(),
         })),
         stock: {
@@ -2502,7 +2512,7 @@ export const Actions = {
         time,
         allDay: args.allDay,
       });
-      await recordHubActivity(ctx, { verb: "added", itemType: "event", itemTitle: args.title });
+      await recordHubActivity(ctx, { verb: "added", itemType: "event", itemTitle: args.title, itemId: row.id, itemDate: args.date });
       return { id: row.id, googleSyncError };
     },
   }),
@@ -2558,7 +2568,7 @@ export const Actions = {
         }, "update");
         googleSyncError = mirrored?.error ?? null;
       }
-      await recordHubActivity(ctx, { verb: "edited", itemType: "event", itemTitle: args.title });
+      await recordHubActivity(ctx, { verb: "edited", itemType: "event", itemTitle: args.title, itemId: args.id, itemDate: args.date });
       return { ok: true, googleSyncError };
     },
   }),
@@ -2592,7 +2602,7 @@ export const Actions = {
         googleSyncError = mirrored?.error ?? null;
       }
       if (old) {
-        await recordHubActivity(ctx, { verb: "deleted", itemType: "event", itemTitle: old.title });
+        await recordHubActivity(ctx, { verb: "deleted", itemType: "event", itemTitle: old.title, itemId: old.id, itemDate: old.date });
       }
       return { ok: true, googleSyncError };
     },
@@ -2613,19 +2623,26 @@ export const Actions = {
         .from(schema.mealPlans)
         .where(and(eq(schema.mealPlans.householdId, hid(ctx)), eq(schema.mealPlans.date, args.date)));
       const match = existing.find((m) => m.slot === args.slot);
+      let newMealId: number | null = null;
       if (match) {
         await db
           .update(schema.mealPlans)
           .set({ dish: args.dish })
           .where(and(eq(schema.mealPlans.householdId, hid(ctx)), eq(schema.mealPlans.id, match.id)));
       } else {
-        await db.insert(schema.mealPlans).values({ householdId: hid(ctx), date: args.date, slot: args.slot, dish: args.dish });
+        const inserted = await db
+          .insert(schema.mealPlans)
+          .values({ householdId: hid(ctx), date: args.date, slot: args.slot, dish: args.dish })
+          .returning({ id: schema.mealPlans.id });
+        newMealId = inserted[0]?.id ?? null;
       }
       ctx.invalidateQueries();
       await recordHubActivity(ctx, {
         verb: match ? "edited" : "added",
         itemType: "meal",
         itemTitle: args.dish,
+        itemId: match ? match.id : newMealId ?? undefined,
+        itemDate: args.date,
       });
       return { ok: true };
     },
@@ -2648,7 +2665,7 @@ export const Actions = {
       }
       ctx.invalidateQueries();
       if (match) {
-        await recordHubActivity(ctx, { verb: "deleted", itemType: "meal", itemTitle: match.dish });
+        await recordHubActivity(ctx, { verb: "deleted", itemType: "meal", itemTitle: match.dish, itemId: match.id, itemDate: args.date });
       }
       return { ok: true };
     },
@@ -2695,7 +2712,7 @@ export const Actions = {
         title: args.title,
         dueDate: args.dueDate,
       });
-      await recordHubActivity(ctx, { verb: "added", itemType: "chore", itemTitle: args.title });
+      await recordHubActivity(ctx, { verb: "added", itemType: "chore", itemTitle: args.title, itemId: row.id });
       return { id: row.id };
     },
   }),
@@ -2732,7 +2749,7 @@ export const Actions = {
         })
         .where(and(eq(schema.chores.householdId, hid(ctx)), eq(schema.chores.id, args.id)));
       ctx.invalidateQueries();
-      await recordHubActivity(ctx, { verb: "edited", itemType: "chore", itemTitle: args.title });
+      await recordHubActivity(ctx, { verb: "edited", itemType: "chore", itemTitle: args.title, itemId: args.id });
       return { ok: true };
     },
   }),
@@ -2805,7 +2822,7 @@ export const Actions = {
         }
       }
       if (args.done && chore && chore.done !== 1) {
-        await recordHubActivity(ctx, { verb: "checked off", itemType: "chore", itemTitle: chore.title });
+        await recordHubActivity(ctx, { verb: "checked off", itemType: "chore", itemTitle: chore.title, itemId: chore.id });
       }
       ctx.invalidateQueries();
       return { ok: true };
@@ -2823,7 +2840,7 @@ export const Actions = {
       await db.delete(schema.chores).where(and(eq(schema.chores.householdId, hid(ctx)), eq(schema.chores.id, args.id)));
       ctx.invalidateQueries();
       if (existing[0]) {
-        await recordHubActivity(ctx, { verb: "deleted", itemType: "chore", itemTitle: existing[0].title });
+        await recordHubActivity(ctx, { verb: "deleted", itemType: "chore", itemTitle: existing[0].title, itemId: existing[0].id });
       }
       return { ok: true };
     },
@@ -2842,7 +2859,7 @@ export const Actions = {
       const row = rows[0];
       if (!row) throw new Error("addList: insert returned no rows");
       ctx.invalidateQueries();
-      await recordHubActivity(ctx, { verb: "added", itemType: "list", itemTitle: args.name });
+      await recordHubActivity(ctx, { verb: "added", itemType: "list", itemTitle: args.name, itemId: row.id });
       return { id: row.id };
     },
   }),
@@ -2858,7 +2875,7 @@ export const Actions = {
       await db.delete(schema.lists).where(and(eq(schema.lists.householdId, hid(ctx)), eq(schema.lists.id, args.id)));
       ctx.invalidateQueries();
       if (existing[0]) {
-        await recordHubActivity(ctx, { verb: "deleted", itemType: "list", itemTitle: existing[0].name });
+        await recordHubActivity(ctx, { verb: "deleted", itemType: "list", itemTitle: existing[0].name, itemId: existing[0].id });
       }
       return { ok: true };
     },
@@ -2881,7 +2898,7 @@ export const Actions = {
       const row = rows[0];
       if (!row) throw new Error("addListItem: insert returned no rows");
       ctx.invalidateQueries();
-      await recordHubActivity(ctx, { verb: "added", itemType: "list", itemTitle: args.text });
+      await recordHubActivity(ctx, { verb: "added", itemType: "list", itemTitle: args.text, itemId: args.listId });
       return { id: row.id };
     },
   }),
@@ -2911,7 +2928,7 @@ export const Actions = {
       await db.delete(schema.listItems).where(and(eq(schema.listItems.householdId, hid(ctx)), eq(schema.listItems.id, args.id)));
       ctx.invalidateQueries();
       if (existing[0]) {
-        await recordHubActivity(ctx, { verb: "deleted", itemType: "list", itemTitle: existing[0].text });
+        await recordHubActivity(ctx, { verb: "deleted", itemType: "list", itemTitle: existing[0].text, itemId: existing[0].listId });
       }
       return { ok: true };
     },
@@ -3080,7 +3097,7 @@ export const Actions = {
         dueDay: args.dueDay,
         startMonth: args.startMonth,
       });
-      await recordHubActivity(ctx, { verb: "added", itemType: "bill", itemTitle: args.name });
+      await recordHubActivity(ctx, { verb: "added", itemType: "bill", itemTitle: args.name, itemId: row.id });
       return { id: row.id };
     },
   }),
@@ -3135,7 +3152,7 @@ export const Actions = {
         })
         .where(and(eq(schema.bills.householdId, hid(ctx)), eq(schema.bills.id, args.id)));
       ctx.invalidateQueries();
-      await recordHubActivity(ctx, { verb: "edited", itemType: "bill", itemTitle: args.name });
+      await recordHubActivity(ctx, { verb: "edited", itemType: "bill", itemTitle: args.name, itemId: args.id });
       return { ok: true };
     },
   }),
@@ -3152,7 +3169,7 @@ export const Actions = {
       await db.delete(schema.bills).where(and(eq(schema.bills.householdId, hid(ctx)), eq(schema.bills.id, args.id)));
       ctx.invalidateQueries();
       if (existing[0]) {
-        await recordHubActivity(ctx, { verb: "deleted", itemType: "bill", itemTitle: existing[0].name });
+        await recordHubActivity(ctx, { verb: "deleted", itemType: "bill", itemTitle: existing[0].name, itemId: existing[0].id });
       }
       return { ok: true };
     },
@@ -3507,7 +3524,7 @@ export const Actions = {
         vehicleName: vehicleRows[0]?.name ?? null,
         dueDate: args.dueDate,
       });
-      await recordHubActivity(ctx, { verb: "added", itemType: "auto service", itemTitle: args.title });
+      await recordHubActivity(ctx, { verb: "added", itemType: "auto service", itemTitle: args.title, itemId: row.id });
       return { id: row.id };
     },
   }),
@@ -3531,7 +3548,7 @@ export const Actions = {
         vehicleId: args.vehicleId, title: args.title, dueDate: args.dueDate, dueMileage: args.dueMileage, costCents: args.costCents, notes: args.notes,
       }).where(and(eq(schema.autoTasks.householdId, hid(ctx)), eq(schema.autoTasks.id, args.id)));
       ctx.invalidateQueries();
-      await recordHubActivity(ctx, { verb: "edited", itemType: "auto service", itemTitle: args.title });
+      await recordHubActivity(ctx, { verb: "edited", itemType: "auto service", itemTitle: args.title, itemId: args.id });
       return { ok: true };
     },
   }),
@@ -3549,7 +3566,7 @@ export const Actions = {
       }).where(and(eq(schema.autoTasks.householdId, hid(ctx)), eq(schema.autoTasks.id, args.id)));
       ctx.invalidateQueries();
       if (args.done && existing[0] && existing[0].done !== 1) {
-        await recordHubActivity(ctx, { verb: "checked off", itemType: "auto service", itemTitle: existing[0].title });
+        await recordHubActivity(ctx, { verb: "checked off", itemType: "auto service", itemTitle: existing[0].title, itemId: existing[0].id });
       }
       return { ok: true };
     },
@@ -3565,7 +3582,7 @@ export const Actions = {
       await db.delete(schema.autoTasks).where(and(eq(schema.autoTasks.householdId, hid(ctx)), eq(schema.autoTasks.id, args.id)));
       ctx.invalidateQueries();
       if (existing[0]) {
-        await recordHubActivity(ctx, { verb: "deleted", itemType: "auto service", itemTitle: existing[0].title });
+        await recordHubActivity(ctx, { verb: "deleted", itemType: "auto service", itemTitle: existing[0].title, itemId: existing[0].id });
       }
       return { ok: true };
     },
