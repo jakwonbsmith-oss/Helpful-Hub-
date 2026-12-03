@@ -196,13 +196,17 @@ const memberOut = z.object({
   name: z.string(),
   color: z.string(),
 });
+/** One hub event. The color is never stored per event anymore — it is
+    derived from the attendees (each person in their own color, or the
+    household color when nobody is checked), so the client derives it in
+    displayEventsOnDay. time is null for all-day events. */
 const eventOut = z.object({
   id: z.number(),
   title: z.string(),
   date: z.string(),
-  time: z.string(),
-  color: z.string(),
-  memberId: z.number().nullable(),
+  time: z.string().nullable(),
+  allDay: z.boolean(),
+  attendeeIds: z.array(z.number()),
   notes: z.string(),
 });
 /** One imported Google Calendar event. Imported events are shared with
@@ -779,6 +783,9 @@ const hubResponse = z.object({
   autoTasks: z.array(autoTaskOut),
   householdName: z.string().nullable(),
   householdId: z.number(),
+  /** The household's own color — whole-household events show in this
+      color (see displayEventsOnDay on the client). */
+  householdColor: z.string(),
   /** Account id of the person who created this hub (null when unknown —
       only the creator may delete the hub; see deleteHousehold). */
   creatorAccountId: z.number().nullable(),
@@ -844,6 +851,47 @@ async function requireRowInHousehold(
   if (!rows[0]) throw new Error(`${label} doesn't exist in this household.`);
 }
 
+/** Validates an event's attendee list (every id must be a member of this
+    household) and returns the legacy columns the events table still
+    carries for one release: color = first attendee's color in member
+    order, else the household color; memberId = first attendee or null.
+    Nothing reads those columns anymore — they only stay truthful in
+    case an older bundle or a rollback looks at them. */
+async function eventAttendeeLegacy(
+  ctx: Ctx,
+  attendeeIds: number[],
+): Promise<{ color: string; memberId: number | null }> {
+  const db = ctx.db<typeof schema>();
+  const householdRows = await db
+    .select()
+    .from(schema.households)
+    .where(eq(schema.households.id, hid(ctx)));
+  const householdColor = householdRows[0]?.color ?? "#38BDF8";
+  if (attendeeIds.length === 0) return { color: householdColor, memberId: null };
+  const members = await db
+    .select()
+    .from(schema.familyMembers)
+    .where(eq(schema.familyMembers.householdId, hid(ctx)))
+    .orderBy(asc(schema.familyMembers.id));
+  const byId = new Map(members.map((m) => [m.id, m]));
+  for (const id of attendeeIds) {
+    if (!byId.has(id)) throw new Error("That family member doesn't exist in this household.");
+  }
+  const first = members.find((m) => attendeeIds.includes(m.id));
+  return { color: first?.color ?? householdColor, memberId: first?.id ?? null };
+}
+
+/** Replaces an event's attendee rows with the checked list (empty =
+    whole household, so no rows). Called after the event itself is saved. */
+async function saveEventAttendees(ctx: Ctx, eventId: number, attendeeIds: number[]): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  await db.delete(schema.eventAttendees).where(eq(schema.eventAttendees.eventId, eventId));
+  const unique = [...new Set(attendeeIds)];
+  for (const memberId of unique) {
+    await db.insert(schema.eventAttendees).values({ eventId, memberId });
+  }
+}
+
 async function deleteRemindersFor(ctx: Ctx, itemType: string, itemKey: string) {
   const db = ctx.db<typeof schema>();
   const h = hid(ctx);
@@ -896,7 +944,7 @@ export const Actions = {
     response: hubResponse,
     async handler(ctx): Promise<z.infer<typeof hubResponse>> {
       const db = ctx.db<typeof schema>();
-      const [members, events, meals, chores, lists, items, expenses, budget, caps, bills, payments, weatherLoc, reminderRows, dismissalRows, vehicleRows, autoTaskRows, householdNameRows, homeLayoutRows, tipJarRows, contactRows, tipJarHiddenRows, accountRows, inviteRows, householdRows, googleConnectionRows, googleEventRows, stockPickRows, stockAlertRows, hubActivityRows] =
+      const [members, events, meals, chores, lists, items, expenses, budget, caps, bills, payments, weatherLoc, reminderRows, dismissalRows, vehicleRows, autoTaskRows, householdNameRows, homeLayoutRows, tipJarRows, contactRows, tipJarHiddenRows, accountRows, inviteRows, householdRows, googleConnectionRows, googleEventRows, stockPickRows, stockAlertRows, hubActivityRows, attendeeRows] =
         await Promise.all([
           db.select().from(schema.familyMembers).where(eq(schema.familyMembers.householdId, hid(ctx))).orderBy(asc(schema.familyMembers.id)),
           db.select().from(schema.events).where(eq(schema.events.householdId, hid(ctx))).orderBy(asc(schema.events.date), asc(schema.events.time)),
@@ -966,6 +1014,13 @@ export const Actions = {
             .where(eq(schema.hubActivity.householdId, hid(ctx)))
             .orderBy(desc(schema.hubActivity.createdAt), desc(schema.hubActivity.id))
             .limit(5),
+          // Event attendees: who is checked on each event. Joined
+          // through the event so only this household's rows come back.
+          db
+            .select({ eventId: schema.eventAttendees.eventId, memberId: schema.eventAttendees.memberId })
+            .from(schema.eventAttendees)
+            .innerJoin(schema.events, eq(schema.events.id, schema.eventAttendees.eventId))
+            .where(eq(schema.events.householdId, hid(ctx))),
         ]);
       const budgetRow = budget[0];
       const parsed = budgetRow ? Number.parseInt(budgetRow.value, 10) : NaN;
@@ -1015,9 +1070,12 @@ export const Actions = {
           id: e.id,
           title: e.title,
           date: e.date,
-          time: e.time,
-          color: e.color,
-          memberId: e.memberId ?? null,
+          time: e.time ?? null,
+          allDay: e.allDay === 1,
+          attendeeIds: attendeeRows
+            .filter((a) => a.eventId === e.id)
+            .map((a) => a.memberId)
+            .sort((a, b) => a - b),
           notes: e.notes,
         })),
         meals: meals.map((m) => ({ id: m.id, date: m.date, slot: m.slot, dish: m.dish })),
@@ -1105,6 +1163,7 @@ export const Actions = {
         })),
         householdName,
         householdId: hid(ctx),
+        householdColor: householdRows[0]?.color ?? "#38BDF8",
         creatorAccountId: householdRows[0]?.createdByAccountId ?? null,
         tipJarUrl,
         tipJarHidden,
@@ -1867,6 +1926,15 @@ export const Actions = {
           await tx.delete(schema.googleCalendarOauthStates).where(eq(schema.googleCalendarOauthStates.accountId, a.id));
         }
         await tx.delete(schema.familyMembers).where(eq(schema.familyMembers.householdId, householdId));
+        // Attendee rows have no household column of their own — clear
+        // the ones on this hub's events before the events go.
+        const householdEventRows = await tx
+          .select({ id: schema.events.id })
+          .from(schema.events)
+          .where(eq(schema.events.householdId, householdId));
+        for (const ev of householdEventRows) {
+          await tx.delete(schema.eventAttendees).where(eq(schema.eventAttendees.eventId, ev.id));
+        }
         await tx.delete(schema.events).where(eq(schema.events.householdId, householdId));
         await tx.delete(schema.mealPlans).where(eq(schema.mealPlans.householdId, householdId));
         await tx.delete(schema.chores).where(eq(schema.chores.householdId, householdId));
@@ -2366,6 +2434,9 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
+      // The member's events lose that attendee — an event with nobody
+      // left checked falls back to the household color.
+      await db.delete(schema.eventAttendees).where(eq(schema.eventAttendees.memberId, args.id));
       await db.delete(schema.familyMembers).where(and(eq(schema.familyMembers.householdId, hid(ctx)), eq(schema.familyMembers.id, args.id)));
       ctx.invalidateQueries();
       return { ok: true };
@@ -2373,35 +2444,39 @@ export const Actions = {
   }),
 
   addEvent: defineAction({
-    description: "Adds a calendar event on a date at a time, optionally tagged to a family member.",
+    description: "Adds a calendar event on a date, optionally all day, with checkboxes for who is attending (nobody checked means the whole household). The color comes from the attendees — it is never picked per event.",
     request: z.object({
       title: z.string().trim().min(1).max(120),
       date: futureDateStr,
-      time: timeStr,
-      color: colorStr,
-      memberId: z.number().int().positive().nullable(),
+      time: timeStr.nullable(),
+      allDay: z.boolean().default(false),
+      attendeeIds: z.array(z.number().int().positive()).max(50).default([]),
       notes: z.string().trim().max(300).default(""),
     }),
     response: idWithGoogleSyncResponse,
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
-      if (args.memberId != null) {
-        await requireRowInHousehold(ctx, schema.familyMembers, args.memberId, "That family member");
+      if (!args.allDay && !args.time) {
+        throw new Error("Pick a time, or mark the event all day.");
       }
+      const legacy = await eventAttendeeLegacy(ctx, args.attendeeIds);
+      const time = args.allDay ? null : args.time;
       const rows = await db
         .insert(schema.events)
         .values({
           householdId: hid(ctx),
           title: args.title,
           date: args.date,
-          time: args.time,
-          color: args.color,
-          memberId: args.memberId,
+          time,
+          allDay: args.allDay ? 1 : 0,
+          color: legacy.color,
+          memberId: legacy.memberId,
           notes: args.notes,
         })
         .returning({ id: schema.events.id });
       const row = rows[0];
       if (!row) throw new Error("addEvent: insert returned no rows");
+      await saveEventAttendees(ctx, row.id, args.attendeeIds);
       ctx.invalidateQueries();
       // Mirror to the caller's Google calendar, best effort — a failed
       // mirror never loses the hub event; the warning rides back in the
@@ -2412,7 +2487,8 @@ export const Actions = {
           id: row.id,
           title: args.title,
           date: args.date,
-          time: args.time,
+          time,
+          allDay: args.allDay,
           notes: args.notes,
           googleEventId: null,
         }, "create");
@@ -2423,7 +2499,8 @@ export const Actions = {
         itemId: row.id,
         title: args.title,
         date: args.date,
-        time: args.time,
+        time,
+        allDay: args.allDay,
       });
       await recordHubActivity(ctx, { verb: "added", itemType: "event", itemTitle: args.title });
       return { id: row.id, googleSyncError };
@@ -2436,17 +2513,19 @@ export const Actions = {
       id: z.number().int().positive(),
       title: z.string().trim().min(1).max(120),
       date: futureDateStr,
-      time: timeStr,
-      color: colorStr,
-      memberId: z.number().int().positive().nullable(),
+      time: timeStr.nullable(),
+      allDay: z.boolean().default(false),
+      attendeeIds: z.array(z.number().int().positive()).max(50).default([]),
       notes: z.string().trim().max(300).default(""),
     }),
     response: okWithGoogleSyncResponse,
     async handler(ctx, args): Promise<z.infer<typeof okWithGoogleSyncResponse>> {
       const db = ctx.db<typeof schema>();
-      if (args.memberId != null) {
-        await requireRowInHousehold(ctx, schema.familyMembers, args.memberId, "That family member");
+      if (!args.allDay && !args.time) {
+        throw new Error("Pick a time, or mark the event all day.");
       }
+      const legacy = await eventAttendeeLegacy(ctx, args.attendeeIds);
+      const time = args.allDay ? null : args.time;
       const existing = await db
         .select()
         .from(schema.events)
@@ -2456,12 +2535,14 @@ export const Actions = {
         .set({
           title: args.title,
           date: args.date,
-          time: args.time,
-          color: args.color,
-          memberId: args.memberId,
+          time,
+          allDay: args.allDay ? 1 : 0,
+          color: legacy.color,
+          memberId: legacy.memberId,
           notes: args.notes,
         })
         .where(and(eq(schema.events.householdId, hid(ctx)), eq(schema.events.id, args.id)));
+      await saveEventAttendees(ctx, args.id, args.attendeeIds);
       ctx.invalidateQueries();
       let googleSyncError: string | null = null;
       const old = existing[0];
@@ -2470,7 +2551,8 @@ export const Actions = {
           id: old.id,
           title: args.title,
           date: args.date,
-          time: args.time,
+          time,
+          allDay: args.allDay,
           notes: args.notes,
           googleEventId: old.googleEventId ?? null,
         }, "update");
@@ -2492,6 +2574,7 @@ export const Actions = {
         .from(schema.events)
         .where(and(eq(schema.events.householdId, hid(ctx)), eq(schema.events.id, args.id)));
       await deleteRemindersFor(ctx, "event", String(args.id));
+      await db.delete(schema.eventAttendees).where(eq(schema.eventAttendees.eventId, args.id));
       await db.delete(schema.events).where(and(eq(schema.events.householdId, hid(ctx)), eq(schema.events.id, args.id)));
       ctx.invalidateQueries();
       let googleSyncError: string | null = null;
@@ -2502,6 +2585,7 @@ export const Actions = {
           title: old.title,
           date: old.date,
           time: old.time,
+          allDay: old.allDay === 1,
           notes: old.notes,
           googleEventId: old.googleEventId,
         }, "delete");
@@ -3165,6 +3249,21 @@ export const Actions = {
       } else {
         await db.insert(schema.settings).values({ householdId: hid(ctx), key: "household_name", value: args.name });
       }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  setHouseholdColor: defineAction({
+    description: "Sets the household's own color — whole-household events show in this color. Same standing as the household name: any member may change it.",
+    request: z.object({ color: colorStr }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db
+        .update(schema.households)
+        .set({ color: args.color })
+        .where(eq(schema.households.id, hid(ctx)));
       ctx.invalidateQueries();
       return { ok: true };
     },
