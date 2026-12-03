@@ -4,6 +4,8 @@ import { api } from "./api";
 export type HubData = ApiResponse<typeof api, "getHub">;
 export type Member = HubData["members"][number];
 export type HubEvent = HubData["events"][number];
+export type GoogleCalendarEvent = HubData["googleEvents"][number];
+export type GoogleCalendarStatus = HubData["googleCalendar"];
 export type Meal = HubData["meals"][number];
 export type Chore = HubData["chores"][number];
 export type HubList = HubData["lists"][number];
@@ -544,6 +546,59 @@ export function vehicleLabel(v: Vehicle): string {
 export function vehicleShortLabel(v: Vehicle): string {
   const parts = [v.year ? String(v.year) : "", v.make, v.model].filter(Boolean).join(" ");
   return parts || v.name;
+}
+
+/* ------------------------- Google Calendar events ------------------------ */
+/* Imported Google Calendar events belong to the account that connected
+   them and are shown read-only alongside hub events. The dot/badge
+   color for them is Google blue. */
+export const GOOGLE_EVENT_COLOR = "#4285F4";
+
+/** Does this imported Google event fall on this day? Timed events
+    match their date; all-day events cover date .. endDate - 1, because
+    Google's end date is exclusive. */
+export function googleEventCoversDay(g: GoogleCalendarEvent, day: string): boolean {
+  if (!g.allDay) return g.date === day;
+  if (!g.endDate) return g.date === day;
+  return g.date <= day && day < g.endDate;
+}
+
+export type DisplayEvent =
+  | { source: "hub"; key: string; title: string; date: string; time: string; color: string; allDay: false; event: HubEvent }
+  | { source: "google"; key: string; title: string; date: string; time: string | null; color: string; allDay: boolean; googleEvent: GoogleCalendarEvent };
+
+/** Hub + imported Google events for one day, all-day first then by
+    time. Used everywhere events are DISPLAYED; editing, per-member
+    counts, and reminders still use data.events alone. */
+export function displayEventsOnDay(data: HubData, day: string): DisplayEvent[] {
+  const hub: DisplayEvent[] = data.events
+    .filter((e) => e.date === day)
+    .map((event) => ({
+      source: "hub" as const,
+      key: `hub-${event.id}`,
+      title: event.title,
+      date: event.date,
+      time: event.time,
+      color: event.color,
+      allDay: false as const,
+      event,
+    }));
+  const google: DisplayEvent[] = (data.googleEvents ?? [])
+    .filter((g) => googleEventCoversDay(g, day))
+    .map((googleEvent) => ({
+      source: "google" as const,
+      key: `google-${googleEvent.googleId}`,
+      title: googleEvent.title,
+      date: googleEvent.date,
+      time: googleEvent.time,
+      color: GOOGLE_EVENT_COLOR,
+      allDay: googleEvent.allDay,
+      googleEvent,
+    }));
+  const timeOf = (d: DisplayEvent) => (d.allDay ? "" : d.time ?? "");
+  return [...hub, ...google].sort(
+    (a, b) => timeOf(a).localeCompare(timeOf(b)) || a.title.localeCompare(b.title),
+  );
 }
 
 /* --------------------------- Home Hub layout --------------------------- */
