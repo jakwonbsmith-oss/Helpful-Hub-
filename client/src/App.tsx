@@ -750,6 +750,11 @@ function WeatherCard({ data }: { data: HubData }) {
       setEditing(false);
       setDraft("");
       autoAttempted.current = true;
+      try {
+        localStorage.setItem("hearth-weather-auto-attempted", "1");
+      } catch {
+        /* storage unavailable */
+      }
       invalidateWeather();
     },
   });
@@ -787,11 +792,20 @@ function WeatherCard({ data }: { data: HubData }) {
     );
   };
 
-  // Automatic detection on first open when no location is saved yet.
+  // Automatic detection only once per device: remember the attempt in
+  // storage so reopening the home screen (which remounts this card)
+  // doesn't ask for location again. "Use my location automatically"
+  // still detects on demand whenever it's tapped.
   useEffect(() => {
     if (saved) return;
     if (autoAttempted.current) return;
     autoAttempted.current = true;
+    try {
+      if (localStorage.getItem("hearth-weather-auto-attempted") === "1") return;
+      localStorage.setItem("hearth-weather-auto-attempted", "1");
+    } catch {
+      /* storage unavailable — fall through and detect this once */
+    }
     detectLocation(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saved]);
@@ -5056,15 +5070,22 @@ export function App() {
   const [ratingPrompt, setRatingPrompt] = useState<"hidden" | "ask" | "thanks">("hidden");
   const [ratingStars, setRatingStars] = useState(0);
   const [ratingError, setRatingError] = useState("");
+  // Rating state is per account, not per device: the login count and the
+  // "already rated / declined" flag live under keys with the account id,
+  // so a new person signing in on a shared device starts at login 1 and
+  // only gets asked after their own 3rd login.
+  const ratingKey = (u: AuthUser | null | undefined) =>
+    u ? `hearth-rating-${u.id != null ? u.id : u.email}` : "hearth-rating";
   const signIn = (user: AuthUser) => {
     let loginCount = 1;
     let ratingDone = false;
     try {
       localStorage.setItem("hearth-auth-user", JSON.stringify(user));
-      const prev = Number.parseInt(localStorage.getItem("hearth-login-count") ?? "0", 10);
+      const key = ratingKey(user);
+      const prev = Number.parseInt(localStorage.getItem(`${key}-login-count`) ?? "0", 10);
       loginCount = (Number.isFinite(prev) ? prev : 0) + 1;
-      localStorage.setItem("hearth-login-count", String(loginCount));
-      ratingDone = localStorage.getItem("hearth-rating-done") === "1";
+      localStorage.setItem(`${key}-login-count`, String(loginCount));
+      ratingDone = localStorage.getItem(`${key}-done`) === "1";
     } catch {
       /* storage unavailable — the hub still opens for this session */
     }
@@ -5080,7 +5101,7 @@ export function App() {
   const closeRatingLater = () => setRatingPrompt("hidden");
   const declineRating = () => {
     try {
-      localStorage.setItem("hearth-rating-done", "1");
+      localStorage.setItem(`${ratingKey(authUser)}-done`, "1");
     } catch {
       /* storage unavailable */
     }
@@ -5093,8 +5114,8 @@ export function App() {
     }
     setRatingError("");
     try {
-      localStorage.setItem("hearth-rating-done", "1");
-      localStorage.setItem("hearth-rating-stars", String(ratingStars));
+      localStorage.setItem(`${ratingKey(authUser)}-done`, "1");
+      localStorage.setItem(`${ratingKey(authUser)}-stars`, String(ratingStars));
     } catch {
       /* storage unavailable */
     }
