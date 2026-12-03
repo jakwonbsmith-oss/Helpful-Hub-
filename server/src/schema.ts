@@ -1,7 +1,35 @@
-import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+
+/* ------------------------- Households ------------------------- */
+/* One row per hub. Every account belongs to exactly one household, and
+   every piece of hub data (members, events, bills, lists, settings,
+   ...) is stamped with the household it belongs to. Creating an
+   account starts a brand-new household (the account becomes its
+   owner); joining with an invite code attaches the account to the
+   inviter's household instead. */
+
+export const households = sqliteTable("households", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name"),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+/** One row per active sign-in. Only the SHA-256 hash of the token is
+    stored — the token itself is never kept. See server/src/session.ts. */
+export const sessions = sqliteTable("sessions", {
+  tokenHash: text("token_hash").primaryKey(),
+  accountId: integer("account_id").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+});
 
 export const familyMembers = sqliteTable("family_members", {
   id: integer("id").primaryKey({ autoIncrement: true }),
+  householdId: integer("household_id").notNull(),
   name: text("name").notNull(),
   color: text("color").notNull(),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
@@ -11,6 +39,7 @@ export const familyMembers = sqliteTable("family_members", {
 
 export const events = sqliteTable("events", {
   id: integer("id").primaryKey({ autoIncrement: true }),
+  householdId: integer("household_id").notNull(),
   title: text("title").notNull(),
   date: text("date").notNull(), // YYYY-MM-DD, household local wall-clock
   time: text("time").notNull(), // HH:MM
@@ -24,6 +53,7 @@ export const events = sqliteTable("events", {
 
 export const mealPlans = sqliteTable("meal_plans", {
   id: integer("id").primaryKey({ autoIncrement: true }),
+  householdId: integer("household_id").notNull(),
   date: text("date").notNull(), // YYYY-MM-DD
   slot: text("slot", { enum: ["breakfast", "lunch", "dinner"] }).notNull(),
   dish: text("dish").notNull(),
@@ -34,6 +64,7 @@ export const mealPlans = sqliteTable("meal_plans", {
 
 export const chores = sqliteTable("chores", {
   id: integer("id").primaryKey({ autoIncrement: true }),
+  householdId: integer("household_id").notNull(),
   title: text("title").notNull(),
   assigneeMemberId: integer("assignee_member_id"),
   dueDate: text("due_date").notNull(), // YYYY-MM-DD
@@ -58,6 +89,7 @@ export const chores = sqliteTable("chores", {
 
 export const lists = sqliteTable("lists", {
   id: integer("id").primaryKey({ autoIncrement: true }),
+  householdId: integer("household_id").notNull(),
   name: text("name").notNull(),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
@@ -66,6 +98,7 @@ export const lists = sqliteTable("lists", {
 
 export const listItems = sqliteTable("list_items", {
   id: integer("id").primaryKey({ autoIncrement: true }),
+  householdId: integer("household_id").notNull(),
   listId: integer("list_id").notNull(),
   text: text("text").notNull(),
   done: integer("done").notNull().default(0),
@@ -76,6 +109,7 @@ export const listItems = sqliteTable("list_items", {
 
 export const expenses = sqliteTable("expenses", {
   id: integer("id").primaryKey({ autoIncrement: true }),
+  householdId: integer("household_id").notNull(),
   label: text("label").notNull(),
   amountCents: integer("amount_cents").notNull(),
   category: text("category").notNull().default("General"),
@@ -87,13 +121,19 @@ export const expenses = sqliteTable("expenses", {
     .$defaultFn(() => new Date()),
 });
 
-export const categoryCaps = sqliteTable("category_caps", {
-  category: text("category").primaryKey(),
-  capCents: integer("cap_cents").notNull(),
-});
+export const categoryCaps = sqliteTable(
+  "category_caps",
+  {
+    householdId: integer("household_id").notNull(),
+    category: text("category").notNull(),
+    capCents: integer("cap_cents").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.householdId, t.category] })],
+);
 
 export const bills = sqliteTable("bills", {
   id: integer("id").primaryKey({ autoIncrement: true }),
+  householdId: integer("household_id").notNull(),
   name: text("name").notNull(),
   amountCents: integer("amount_cents").notNull(),
   category: text("category").notNull().default("Bills"),
@@ -112,6 +152,7 @@ export const bills = sqliteTable("bills", {
     due date (shown overdue) until a row is added. */
 export const billPayments = sqliteTable("bill_payments", {
   id: integer("id").primaryKey({ autoIncrement: true }),
+  householdId: integer("household_id").notNull(),
   billId: integer("bill_id").notNull(),
   monthKey: text("month_key").notNull(), // YYYY-MM
   createdAt: integer("created_at", { mode: "timestamp_ms" })
@@ -125,6 +166,7 @@ export const billPayments = sqliteTable("bill_payments", {
     fires offset_minutes before the item is due. */
 export const reminders = sqliteTable("reminders", {
   id: integer("id").primaryKey({ autoIncrement: true }),
+  householdId: integer("household_id").notNull(),
   itemType: text("item_type").notNull(),
   itemKey: text("item_key").notNull(),
   offsetMinutes: integer("offset_minutes").notNull(),
@@ -138,6 +180,7 @@ export const reminders = sqliteTable("reminders", {
     (YYYY-MM) for bills, and "YYYY-MM-DD:slot" for meals. */
 export const reminderDismissals = sqliteTable("reminder_dismissals", {
   id: integer("id").primaryKey({ autoIncrement: true }),
+  householdId: integer("household_id").notNull(),
   reminderId: integer("reminder_id").notNull(),
   occurrenceKey: text("occurrence_key").notNull(),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
@@ -147,6 +190,7 @@ export const reminderDismissals = sqliteTable("reminder_dismissals", {
 
 export const vehicles = sqliteTable("vehicles", {
   id: integer("id").primaryKey({ autoIncrement: true }),
+  householdId: integer("household_id").notNull(),
   name: text("name").notNull(), // nickname / display name, e.g. "Family SUV"
   year: integer("year"),
   make: text("make").notNull().default(""),
@@ -160,6 +204,7 @@ export const vehicles = sqliteTable("vehicles", {
 
 export const autoTasks = sqliteTable("auto_tasks", {
   id: integer("id").primaryKey({ autoIncrement: true }),
+  householdId: integer("household_id").notNull(),
   vehicleId: integer("vehicle_id").notNull(),
   title: text("title").notNull(), // service name, e.g. "Oil Change"
   dueDate: text("due_date").notNull(), // YYYY-MM-DD
@@ -173,14 +218,15 @@ export const autoTasks = sqliteTable("auto_tasks", {
     .$defaultFn(() => new Date()),
 });
 
-/** One row per person who can log in to the hub. Multiple people each
-    have their own login (name + email + salted password hash — the plain
-    password is never stored). The first account created is the owner;
+/** One row per person who can log in to a household's hub. Multiple people
+    each have their own login (name + email + salted password hash — the plain
+    password is never stored). The first account in a household is its owner;
     accounts created by joining with an invite code record who invited
-    them in invitedByName. All accounts open the same shared household
-    hub — the hub's data is not split per account. */
+    them in invitedByName. Accounts in different households never see each
+    other's hub — the hub's data is split per household. */
 export const accounts = sqliteTable("accounts", {
   id: integer("id").primaryKey({ autoIncrement: true }),
+  householdId: integer("household_id").notNull(),
   name: text("name").notNull(),
   email: text("email").notNull(), // stored lowercased; unique index in migration
   passwordHash: text("password_hash").notNull(),
@@ -193,13 +239,14 @@ export const accounts = sqliteTable("accounts", {
   lastLoginAt: integer("last_login_at", { mode: "timestamp_ms" }),
 });
 
-/** One row per invite into the hub — the invite loop. A signed-in person
+/** One row per invite into a household — the invite loop. A signed-in person
     creates an invite and shares its code; the invited person enters the
-    code on the sign-in page, creates their own login, and the invite is
-    marked accepted. They can then create invites of their own, so the
-    loop continues person to person. */
+    code on the sign-in page, creates their own login in the inviter's
+    household, and the invite is marked accepted. They can then create
+    invites of their own, so the loop continues person to person. */
 export const invites = sqliteTable("invites", {
   id: integer("id").primaryKey({ autoIncrement: true }),
+  householdId: integer("household_id").notNull(),
   code: text("code").notNull(), // e.g. "HUB-K7M2QX" — unique index in migration
   createdByName: text("created_by_name").notNull(),
   createdByEmail: text("created_by_email").notNull(),
@@ -216,7 +263,15 @@ export const invites = sqliteTable("invites", {
   acceptedAt: integer("accepted_at", { mode: "timestamp_ms" }),
 });
 
-export const settings = sqliteTable("settings", {
-  key: text("key").primaryKey(),
-  value: text("value").notNull(),
-});
+/** Per-household key/value settings (monthly budget, weather location,
+    household name, home hub layout, tip jar, contact email, ...). The
+    key is unique within a household, not globally. */
+export const settings = sqliteTable(
+  "settings",
+  {
+    householdId: integer("household_id").notNull(),
+    key: text("key").notNull(),
+    value: text("value").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.householdId, t.key] })],
+);
