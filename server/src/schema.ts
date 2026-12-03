@@ -399,6 +399,35 @@ export const googleCalendarOauthStates = sqliteTable("google_calendar_oauth_stat
   expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
 });
 
+/** One row per account's chosen stock ticker — each person picks their
+    own stock to watch on the Home Hub. The symbol is stored uppercased
+    (e.g. "AAPL"); the price itself is fetched live, never stored. */
+export const stockPicks = sqliteTable("stock_picks", {
+  accountId: integer("account_id").primaryKey(),
+  symbol: text("symbol").notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+/** One row per stock price reminder ("tell me when AAPL hits $200").
+    direction is "above" or "below". fired is set the first time the
+    push sweep sees the price cross the target, so an alert only ever
+    notifies once. targetPriceCents is integer cents so comparisons
+    never fight floating point. */
+export const stockAlerts = sqliteTable("stock_alerts", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  accountId: integer("account_id").notNull(),
+  symbol: text("symbol").notNull(),
+  targetPriceCents: integer("target_price_cents").notNull(),
+  direction: text("direction", { enum: ["above", "below"] }).notNull(),
+  fired: integer("fired").notNull().default(0),
+  firedAt: integer("fired_at", { mode: "timestamp_ms" }),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 /** Per-household key/value settings (monthly budget, weather location,
     household name, home hub layout, tip jar, contact email, ...). The
     key is unique within a household, not globally. */
