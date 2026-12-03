@@ -480,8 +480,10 @@ function mapGoogleEvent(item: GoogleApiEvent): {
     mirrored to Google (events.googleEventId). An imported row with one
     of these ids is the hub's own mirror — the hub event already displays
     it, so importing it again would show the same event twice, once with
-    a "(Google)" badge. Exact match on the stored id; hub events never
-    recur, so mirrored Google events always carry the plain stored id. */
+    a "(Google)" badge. Exact match on the stored id, plus the
+    recurring-series case: Google expands a mirrored recurring event
+    into instances whose ids are the series id plus "_" plus the
+    instance time, so those match by prefix too. */
 async function loadMirroredGoogleEventIds(db: any, accountId: number): Promise<Set<string>> {
   const accountRows = await db
     .select({ householdId: schema.accounts.householdId })
@@ -498,6 +500,16 @@ async function loadMirroredGoogleEventIds(db: any, accountId: number): Promise<S
       .map((r: any) => r.googleEventId)
       .filter((id: any): id is string => typeof id === "string" && id.length > 0),
   );
+}
+
+/** Is this imported Google event id the hub's own mirror — either the
+    stored series id itself, or one instance of a mirrored recurring
+    series (series id + "_" + instance time)? */
+function isMirroredGoogleId(googleEventId: string, mirroredIds: Set<string>): boolean {
+  for (const stored of mirroredIds) {
+    if (googleEventId === stored || googleEventId.startsWith(`${stored}_`)) return true;
+  }
+  return false;
 }
 
 /** Imports the account's primary-calendar events (past 7 days through
@@ -527,14 +539,20 @@ export async function importGoogleEvents(
     // without waiting for the next full import or a manual Refresh.
     const mirroredIds = await loadMirroredGoogleEventIds(db, accountId);
     if (mirroredIds.size > 0) {
-      await db
-        .delete(schema.googleCalendarEvents)
-        .where(
-          and(
-            eq(schema.googleCalendarEvents.accountId, accountId),
-            inArray(schema.googleCalendarEvents.googleEventId, [...mirroredIds]),
-          ),
-        );
+      // Instances of a mirrored recurring series carry suffixed ids, so
+      // match in code (exact or series-id prefix) and delete by row id.
+      const stored = await db
+        .select({ id: schema.googleCalendarEvents.id, googleEventId: schema.googleCalendarEvents.googleEventId })
+        .from(schema.googleCalendarEvents)
+        .where(eq(schema.googleCalendarEvents.accountId, accountId));
+      const mirrorRowIds = stored
+        .filter((row: any) => isMirroredGoogleId(row.googleEventId, mirroredIds))
+        .map((row: any) => row.id);
+      if (mirrorRowIds.length > 0) {
+        await db
+          .delete(schema.googleCalendarEvents)
+          .where(inArray(schema.googleCalendarEvents.id, mirrorRowIds));
+      }
     }
     const existing = await db
       .select({ id: schema.googleCalendarEvents.id })
@@ -556,11 +574,13 @@ export async function importGoogleEvents(
   const mapped = items.map(mapGoogleEvent).filter((m): m is NonNullable<typeof m> => m !== null);
   // Skip the hub's own mirrors: a Google event whose id matches a hub
   // event's googleEventId in this household is already displayed as the
-  // hub event. Real Google events (created in Google, never mirrored by
-  // the hub) have no matching hub event and still import.
+  // hub event — including instances of a mirrored recurring series,
+  // whose ids are the series id plus "_" plus the instance time. Real
+  // Google events (created in Google, never mirrored by the hub) have no
+  // matching hub event and still import.
   const mirroredIds = await loadMirroredGoogleEventIds(db, accountId);
   const filtered =
-    mirroredIds.size > 0 ? mapped.filter((m) => !mirroredIds.has(m.googleEventId)) : mapped;
+    mirroredIds.size > 0 ? mapped.filter((m) => !isMirroredGoogleId(m.googleEventId, mirroredIds)) : mapped;
   const now = new Date();
   const previous = await db
     .select({ id: schema.googleCalendarEvents.id })
@@ -600,7 +620,33 @@ export type HubEventRow = {
   allDay: boolean;
   notes: string;
   googleEventId: string | null;
+  /** Repeat rule, mirrored to Google as an RRULE when set. */
+  repeatPattern?: string | null;
+  /** Last date the rule repeats on (YYYY-MM-DD), or null for forever. */
+  repeatUntil?: string | null;
 };
+
+/** RRULE for a repeating hub event, or null for a one-off. UNTIL is a
+    plain date for all-day events and a UTC timestamp for timed ones,
+    both inclusive of the last occurrence. */
+export function recurrenceRule(event: HubEventRow): string | null {
+  const pattern = event.repeatPattern ?? "none";
+  if (pattern === "none") return null;
+  const freq = pattern === "daily" ? "DAILY" : pattern === "monthly" ? "MONTHLY" : "WEEKLY";
+  const interval = pattern === "biweekly" ? ";INTERVAL=2" : "";
+  let until = "";
+  if (event.repeatUntil) {
+    if (event.allDay || !event.time) {
+      until = `;UNTIL=${event.repeatUntil.split("-").join("")}`;
+    } else {
+      const untilMs = chicagoWallToUtcMs(event.repeatUntil, event.time);
+      const d = new Date(untilMs);
+      const p = (n: number) => String(n).padStart(2, "0");
+      until = `;UNTIL=${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}T${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}Z`;
+    }
+  }
+  return `RRULE:FREQ=${freq}${interval}${until}`;
+}
 
 function googleEventBody(event: HubEventRow): Record<string, unknown> {
   const body: Record<string, unknown> = {
@@ -617,6 +663,11 @@ function googleEventBody(event: HubEventRow): Record<string, unknown> {
     body.end = { dateTime: new Date(startMs + 60 * 60 * 1000).toISOString(), timeZone: HOUSEHOLD_TIME_ZONE };
   }
   if (event.notes?.trim()) body.description = event.notes.trim().slice(0, 300);
+  // Always send recurrence: a rule becomes an RRULE, and a one-off
+  // sends an empty list so editing a series back to "does not repeat"
+  // clears the Google copy's recurrence instead of leaving it behind.
+  const rrule = recurrenceRule(event);
+  body.recurrence = rrule ? [rrule] : [];
   return body;
 }
 
