@@ -5490,9 +5490,9 @@ export function App() {
                 /* scroll unavailable in this webview */
               }
             }}
-            className="grid h-10 w-10 shrink-0 cursor-pointer place-items-center rounded-xl bg-[var(--accent)] text-white"
+            className="grid h-10 w-10 shrink-0 cursor-pointer place-items-center overflow-hidden rounded-xl"
           >
-            <Home size={22} />
+            <img src="/logo-mark.png" alt="Helpful Hub logo" className="h-10 w-10 object-cover" />
           </button>
           <button
             type="button"
