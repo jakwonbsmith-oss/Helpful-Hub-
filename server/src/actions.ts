@@ -214,6 +214,10 @@ const eventOut = z.object({
   allDay: z.boolean(),
   attendeeIds: z.array(z.number()),
   notes: z.string(),
+  /** Repeat rule: none | daily | weekly | biweekly | monthly. */
+  repeatPattern: z.string(),
+  /** Last date the rule repeats on (YYYY-MM-DD), or null for forever. */
+  repeatUntil: z.string().nullable(),
 });
 /** One imported Google Calendar event. Imported events are shared with
     the whole household — every member sees them, labeled with the name
@@ -1085,6 +1089,8 @@ export const Actions = {
             .map((a) => a.memberId)
             .sort((a, b) => a - b),
           notes: e.notes,
+          repeatPattern: e.repeatPattern ?? "none",
+          repeatUntil: e.repeatUntil ?? null,
         })),
         meals: meals.map((m) => ({ id: m.id, date: m.date, slot: m.slot, dish: m.dish })),
         chores: chores.map((c) => ({
@@ -2462,6 +2468,10 @@ export const Actions = {
       allDay: z.boolean().default(false),
       attendeeIds: z.array(z.number().int().positive()).max(50).default([]),
       notes: z.string().trim().max(300).default(""),
+      /** Repeat rule: none | daily | weekly | biweekly | monthly. */
+      repeatPattern: z.enum(["none", "daily", "weekly", "biweekly", "monthly"]).default("none"),
+      /** Last date the rule repeats on (YYYY-MM-DD), or null for forever. */
+      repeatUntil: dateStr.nullable().default(null),
     }),
     response: idWithGoogleSyncResponse,
     async handler(ctx, args) {
@@ -2469,8 +2479,12 @@ export const Actions = {
       if (!args.allDay && !args.time) {
         throw new Error("Pick a time, or mark the event all day.");
       }
+      if (args.repeatPattern !== "none" && args.repeatUntil && args.repeatUntil < args.date) {
+        throw new Error("The repeat end date can't be before the event date.");
+      }
       const legacy = await eventAttendeeLegacy(ctx, args.attendeeIds);
       const time = args.allDay ? null : args.time;
+      const repeatUntil = args.repeatPattern === "none" ? null : args.repeatUntil;
       const rows = await db
         .insert(schema.events)
         .values({
@@ -2482,6 +2496,8 @@ export const Actions = {
           color: legacy.color,
           memberId: legacy.memberId,
           notes: args.notes,
+          repeatPattern: args.repeatPattern,
+          repeatUntil,
         })
         .returning({ id: schema.events.id });
       const row = rows[0];
@@ -2501,6 +2517,8 @@ export const Actions = {
           allDay: args.allDay,
           notes: args.notes,
           googleEventId: null,
+          repeatPattern: args.repeatPattern,
+          repeatUntil,
         }, "create");
         googleSyncError = mirrored?.error ?? null;
       }
@@ -2518,7 +2536,7 @@ export const Actions = {
   }),
 
   updateEvent: defineAction({
-    description: "Edits an existing calendar event.",
+    description: "Edits an existing calendar event. When the event repeats, this edits the whole series — the rule is stored once on its start date.",
     request: z.object({
       id: z.number().int().positive(),
       title: z.string().trim().min(1).max(120),
@@ -2527,6 +2545,8 @@ export const Actions = {
       allDay: z.boolean().default(false),
       attendeeIds: z.array(z.number().int().positive()).max(50).default([]),
       notes: z.string().trim().max(300).default(""),
+      repeatPattern: z.enum(["none", "daily", "weekly", "biweekly", "monthly"]).default("none"),
+      repeatUntil: dateStr.nullable().default(null),
     }),
     response: okWithGoogleSyncResponse,
     async handler(ctx, args): Promise<z.infer<typeof okWithGoogleSyncResponse>> {
@@ -2534,8 +2554,12 @@ export const Actions = {
       if (!args.allDay && !args.time) {
         throw new Error("Pick a time, or mark the event all day.");
       }
+      if (args.repeatPattern !== "none" && args.repeatUntil && args.repeatUntil < args.date) {
+        throw new Error("The repeat end date can't be before the event date.");
+      }
       const legacy = await eventAttendeeLegacy(ctx, args.attendeeIds);
       const time = args.allDay ? null : args.time;
+      const repeatUntil = args.repeatPattern === "none" ? null : args.repeatUntil;
       const existing = await db
         .select()
         .from(schema.events)
@@ -2550,6 +2574,8 @@ export const Actions = {
           color: legacy.color,
           memberId: legacy.memberId,
           notes: args.notes,
+          repeatPattern: args.repeatPattern,
+          repeatUntil,
         })
         .where(and(eq(schema.events.householdId, hid(ctx)), eq(schema.events.id, args.id)));
       await saveEventAttendees(ctx, args.id, args.attendeeIds);
@@ -2565,6 +2591,8 @@ export const Actions = {
           allDay: args.allDay,
           notes: args.notes,
           googleEventId: old.googleEventId ?? null,
+          repeatPattern: args.repeatPattern,
+          repeatUntil,
         }, "update");
         googleSyncError = mirrored?.error ?? null;
       }
