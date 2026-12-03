@@ -492,7 +492,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
         <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[var(--accent)] text-white">
           <Home size={22} />
         </span>
-        <span className="text-lg font-black">Helpful Hub</span>
+        <span className="text-lg font-black">OneRoof</span>
         <button
           type="button"
           aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
@@ -654,7 +654,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
           <>
             <h1 className="text-2xl font-black">Join your hub</h1>
             <p className="mt-1 font-semibold text-[var(--dim)]">
-              Someone invited you to their Helpful Hub. Enter the invite code they shared, then
+              Someone invited you to their OneRoof. Enter the invite code they shared, then
               create your own login — you&apos;ll join their hub and see the same shared hub they do.
             </p>
 
@@ -838,7 +838,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
           </>
         ) : (
           <>
-            <h1 className="text-2xl font-black">{creating ? "Create your account" : "Welcome home"}</h1>
+            <h1 className="text-2xl font-black">{creating ? "Create your account" : "Welcome to OneRoof by Helpful Hub"}</h1>
             <p className="mt-1 font-black text-[var(--accent)]">Your life in one place</p>
             <p className="mt-1 font-semibold text-[var(--dim)]">
               {creating
@@ -1041,7 +1041,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
             )}
 
             <p className="mt-5 text-center text-sm font-semibold text-[var(--dim)]">
-              Each person signs in with their own account, kept on the Helpful Hub server — and the
+              Each person signs in with their own account, kept on the OneRoof server — and the
               hub itself (bills, calendar, lists, all of it) is shared, so it&apos;s still here for
               everyone when you come back.
             </p>
