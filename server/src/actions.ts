@@ -37,6 +37,23 @@ async function requireOwner(ctx: Ctx): Promise<void> {
     throw new Error("Only the hub owner can change this.");
   }
 }
+
+/** Household 1 is Jakwon's hub — the app owner's hub. The tip jar link
+    and contact email are GLOBAL: every hub shows household 1's values,
+    so people can always reach and support the app owner, and only an
+    owner of household 1 may change them. Nothing is hardcoded — the
+    values are read from household 1's settings rows, so Jakwon can
+    still change them from his own hub's Settings. */
+const APP_OWNER_HOUSEHOLD_ID = 1;
+
+/** Throws unless the caller is an owner of household 1 (the app owner's
+    hub). Used for the global settings (tip jar link, contact email). */
+async function requireAppOwner(ctx: Ctx): Promise<void> {
+  await requireOwner(ctx);
+  if (hid(ctx) !== APP_OWNER_HOUSEHOLD_ID) {
+    throw new Error("Only the app owner can change this.");
+  }
+}
 type ActionsModule = Record<string, any>;
 const defineAction = <T>(def: T): T => def;
 
@@ -506,6 +523,7 @@ const hubResponse = z.object({
   vehicles: z.array(vehicleOut),
   autoTasks: z.array(autoTaskOut),
   householdName: z.string().nullable(),
+  householdId: z.number(),
   tipJarUrl: z.string().nullable(),
   tipJarHidden: z.boolean(),
   contactEmail: z.string().nullable(),
@@ -625,8 +643,11 @@ export const Actions = {
           db.select().from(schema.autoTasks).where(eq(schema.autoTasks.householdId, hid(ctx))).orderBy(asc(schema.autoTasks.dueDate), asc(schema.autoTasks.id)),
           db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "household_name"))),
           db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "home_hub_layout"))),
-          db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "tip_jar_url"))),
-          db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "contact_email"))),
+          // Global settings: the tip jar link and contact email always
+          // come from household 1 (the app owner's hub), for every caller.
+          // A hub's own rows for these keys, if any, are ignored.
+          db.select().from(schema.settings).where(and(eq(schema.settings.householdId, APP_OWNER_HOUSEHOLD_ID), eq(schema.settings.key, "tip_jar_url"))),
+          db.select().from(schema.settings).where(and(eq(schema.settings.householdId, APP_OWNER_HOUSEHOLD_ID), eq(schema.settings.key, "contact_email"))),
           db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "tip_jar_hidden"))),
           db.select().from(schema.accounts).where(eq(schema.accounts.householdId, hid(ctx))).orderBy(asc(schema.accounts.id)),
           db.select().from(schema.invites).where(eq(schema.invites.householdId, hid(ctx))).orderBy(asc(schema.invites.id)),
@@ -736,6 +757,7 @@ export const Actions = {
           completedDate: t.completedDate ?? null,
         })),
         householdName,
+        householdId: hid(ctx),
         tipJarUrl,
         tipJarHidden,
         contactEmail,
@@ -2056,11 +2078,11 @@ export const Actions = {
 
   setTipJarUrl: defineAction({
     description:
-      "Sets the tip jar link shown in Settings — the household's own tip page (Cash App, Venmo, PayPal, Ko-fi, or similar) that the Leave a tip button opens. An empty string removes the tip jar link. Only the hub owner can change it.",
+      "Sets the tip jar link shown in Settings and on the Support Us bar — the app owner's tip page that the Leave a tip button opens. This link is GLOBAL: it shows on every hub, and only the app owner (an owner of household 1) can change it. An empty string removes the tip jar link.",
     request: z.object({ url: z.string().trim().max(500) }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
-      await requireOwner(ctx);
+      await requireAppOwner(ctx);
       const db = ctx.db<typeof schema>();
       const value = args.url;
       if (value) {
@@ -2074,15 +2096,15 @@ export const Actions = {
           throw new Error("Tip links must start with https://");
         }
       }
-      const existing = await db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "tip_jar_url")));
+      const existing = await db.select().from(schema.settings).where(and(eq(schema.settings.householdId, APP_OWNER_HOUSEHOLD_ID), eq(schema.settings.key, "tip_jar_url")));
       if (!value) {
         if (existing[0]) {
-          await db.delete(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "tip_jar_url")));
+          await db.delete(schema.settings).where(and(eq(schema.settings.householdId, APP_OWNER_HOUSEHOLD_ID), eq(schema.settings.key, "tip_jar_url")));
         }
       } else if (existing[0]) {
-        await db.update(schema.settings).set({ value }).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "tip_jar_url")));
+        await db.update(schema.settings).set({ value }).where(and(eq(schema.settings.householdId, APP_OWNER_HOUSEHOLD_ID), eq(schema.settings.key, "tip_jar_url")));
       } else {
-        await db.insert(schema.settings).values({ householdId: hid(ctx), key: "tip_jar_url", value });
+        await db.insert(schema.settings).values({ householdId: APP_OWNER_HOUSEHOLD_ID, key: "tip_jar_url", value });
       }
       // Saving a tip link brings the Support Us bar back at the top if it
       // had been removed with its X.
@@ -2119,25 +2141,25 @@ export const Actions = {
 
   setContactEmail: defineAction({
     description:
-      "Sets the Contact Us email shown at the top of Helpful Hub — the household's own contact address that the Contact Us / Email us button opens (mailto:). An empty string removes it. No email is invented or prefilled; the household supplies its own address. Only the hub owner can change it.",
+      "Sets the Contact Us email shown in Helpful Hub — the app owner's contact address that the Contact Us / Email us button opens (mailto:). This email is GLOBAL: it shows on every hub, and only the app owner (an owner of household 1) can change it. An empty string removes it. No email is invented or prefilled; the app owner supplies their own address.",
     request: z.object({ contactEmail: z.string().trim().max(200) }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
-      await requireOwner(ctx);
+      await requireAppOwner(ctx);
       const db = ctx.db<typeof schema>();
       const value = args.contactEmail;
       if (value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
         throw new Error("That doesn't look like a valid email address. Check it and try again.");
       }
-      const existing = await db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "contact_email")));
+      const existing = await db.select().from(schema.settings).where(and(eq(schema.settings.householdId, APP_OWNER_HOUSEHOLD_ID), eq(schema.settings.key, "contact_email")));
       if (!value) {
         if (existing[0]) {
-          await db.delete(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "contact_email")));
+          await db.delete(schema.settings).where(and(eq(schema.settings.householdId, APP_OWNER_HOUSEHOLD_ID), eq(schema.settings.key, "contact_email")));
         }
       } else if (existing[0]) {
-        await db.update(schema.settings).set({ value }).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "contact_email")));
+        await db.update(schema.settings).set({ value }).where(and(eq(schema.settings.householdId, APP_OWNER_HOUSEHOLD_ID), eq(schema.settings.key, "contact_email")));
       } else {
-        await db.insert(schema.settings).values({ householdId: hid(ctx), key: "contact_email", value });
+        await db.insert(schema.settings).values({ householdId: APP_OWNER_HOUSEHOLD_ID, key: "contact_email", value });
       }
       ctx.invalidateQueries();
       return { ok: true };
