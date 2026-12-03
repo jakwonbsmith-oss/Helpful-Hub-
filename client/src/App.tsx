@@ -1240,10 +1240,81 @@ function NewsCard({ data }: { data: HubData }) {
   );
 }
 
+/** Hub News section label for an activity item type. */
+const HUB_NEWS_SECTION: Record<
+  HubData["hubNews"][number]["itemType"],
+  string
+> = {
+  event: "events",
+  bill: "bills",
+  chore: "chores",
+  meal: "meals",
+  list: "lists",
+  "auto service": "auto maintenance",
+};
+
+/** First name only: "Jakwon smith" → "Jakwon", "Joi" stays "Joi". */
+function firstName(name: string): string {
+  return name.trim().split(" ")[0] ?? name;
+}
+
 /** Hub News — the last 5 things changed in the hub, and who did each
     one. Hub-wide: everyone in the hub sees the same list. */
-function HubNewsCard({ data }: { data: HubData }) {
+/** Hub News — the last 5 things changed in the hub, and who did each
+    one. Hub-wide: everyone in the hub sees the same list. Tapping an
+    entry opens the item it is about (its detail/edit view, or its
+    section for lists, which have no detail view). Entries about items
+    that no longer exist — deleted entries, or old entries written
+    before items were linked — do nothing when tapped. */
+function HubNewsCard({
+  data,
+  setSheet,
+  goTab,
+  onSelectDay,
+}: {
+  data: HubData;
+  setSheet: (s: Sheet) => void;
+  goTab: (t: Tab) => void;
+  onSelectDay: (d: string) => void;
+}) {
   const news = data.hubNews;
+  const openNewsItem = (item: HubData["hubNews"][number]) => {
+    // Deleted items are gone by definition, and old entries carry no
+    // reference — either way there is nothing to open. Never crash.
+    if (item.verb === "deleted" || item.itemId == null) return;
+    if (item.itemType === "event") {
+      const ev = data.events.find((e) => e.id === item.itemId);
+      if (!ev) return;
+      onSelectDay(ev.date);
+      goTab("calendar");
+      setSheet({ kind: "event", event: ev });
+    } else if (item.itemType === "bill") {
+      const bill = data.bills.find((b) => b.id === item.itemId);
+      if (!bill) return;
+      goTab("budget");
+      setSheet({ kind: "bill", bill });
+    } else if (item.itemType === "chore") {
+      const chore = data.chores.find((c) => c.id === item.itemId);
+      if (!chore) return;
+      goTab("chores");
+      setSheet({ kind: "chore", chore });
+    } else if (item.itemType === "meal") {
+      const meal = data.meals.find((m) => m.id === item.itemId);
+      if (!meal) return;
+      onSelectDay(meal.date);
+      goTab("meals");
+      setSheet({ kind: "meal", date: meal.date, slot: meal.slot });
+    } else if (item.itemType === "list") {
+      const list = data.lists.find((l) => l.id === item.itemId);
+      if (!list) return;
+      goTab("lists");
+    } else if (item.itemType === "auto service") {
+      const task = (data.autoTasks ?? []).find((t) => t.id === item.itemId);
+      if (!task) return;
+      goTab("auto");
+      setSheet({ kind: "autoTask", task });
+    }
+  };
   return (
     <section aria-label="Hub News" className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
       <div className="mb-3 flex items-center gap-2">
@@ -1256,13 +1327,21 @@ function HubNewsCard({ data }: { data: HubData }) {
       ) : (
         <ul className="flex flex-col gap-2">
           {news.map((item) => (
-            <li key={item.id} className="rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
-              <span className="block font-bold">
-                {item.actorName} {item.verb} {item.itemTitle}
-              </span>
-              <span className="mt-0.5 block text-sm font-semibold text-[var(--dim)]">
-                {timeAgo(item.createdAtMs) ? `${timeAgo(item.createdAtMs)}` : ""}
-              </span>
+            <li key={item.id}>
+              <button
+                type="button"
+                onClick={() => openNewsItem(item)}
+                className="block w-full rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
+              >
+                <span className="block font-bold">
+                  {item.verb === "added"
+                    ? `${firstName(item.actorName)} added ${item.itemTitle} to ${HUB_NEWS_SECTION[item.itemType]}`
+                    : `${firstName(item.actorName)} ${item.verb} ${item.itemTitle}`}
+                </span>
+                <span className="mt-0.5 block text-sm font-semibold text-[var(--dim)]">
+                  {timeAgo(item.createdAtMs) ? `${timeAgo(item.createdAtMs)}` : ""}
+                </span>
+              </button>
             </li>
           ))}
         </ul>
@@ -1992,7 +2071,7 @@ function HomeTab({
       </div>
 
       <div style={{ order: homeOrder("hubNews") }} className={homeHidden.has("hubNews") ? "hidden" : ""}>
-        <HubNewsCard data={data} />
+        <HubNewsCard data={data} setSheet={setSheet} goTab={goTab} onSelectDay={onSelectDay} />
       </div>
 
       <div style={{ order: homeOrder("pastDue") }} className={homeHidden.has("pastDue") ? "hidden" : ""}>
