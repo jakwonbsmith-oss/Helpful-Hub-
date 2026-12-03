@@ -101,6 +101,7 @@ import { sendMail } from "./mailer";
 import { pushConfigured } from "./push";
 import * as googleCal from "./googleCalendar";
 import { fetchLocalNews } from "./news";
+import { verifyGoogleIdToken } from "./googleSignIn";
 import { MAX_WATCHED_STOCKS, fetchQuote, normalizeSymbol, priceToCents } from "./stocks";
 
 const dateStr = z
@@ -1131,15 +1132,16 @@ export const Actions = {
 
   googleAccount: defineAction({
     description:
-      "Finds the account for a Google sign-in email, creating one (with an unusable random password) the first time — a first-time Google sign-in starts a brand-new household owned by that account — and returns it with a session token. Used by the Continue with Google button so that sign-in is a real server account too.",
+      "Google sign-in: verifies the Google ID token server-side (signature, audience, expiry, verified email) and only then finds the account for the token's email, creating one (with an unusable random password) the first time — a first-time Google sign-in starts a brand-new household owned by that account — and returns it with a session token. The client sends ONLY the credential; the email and name come from Google's verified token response, never from client-supplied args. Used by the Continue with Google button so that sign-in is a real server account too.",
     request: z.object({
-      name: z.string().trim().min(1).max(60),
-      email: z.string().trim().email().max(200),
+      credential: z.string().trim().min(1).max(8192),
     }),
     response: authResponse,
     async handler(ctx, args): Promise<z.infer<typeof authResponse>> {
       const db = ctx.db<typeof schema>();
-      const email = normaliseEmail(args.email);
+      const verified = await verifyGoogleIdToken(args.credential);
+      const email = normaliseEmail(verified.email);
+      const name = verified.name || email.split("@")[0] || "User";
       const rows = await db
         .select()
         .from(schema.accounts)
@@ -1156,7 +1158,7 @@ export const Actions = {
       }
       const householdId = await createHousehold(ctx, null);
       return createAccountRow(ctx, {
-        name: args.name,
+        name,
         email,
         password: randomHex(24),
         invitedByName: null,
