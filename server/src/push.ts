@@ -1,0 +1,477 @@
+import * as webpush from "web-push";
+import { eq, lt } from "drizzle-orm";
+import * as schema from "./schema";
+
+/* ------------------------- Web push notifications ------------------------- */
+/* Due reminders reach people even when the hub isn't open. The browser
+   registers a service worker (client/public/sw.js) and subscribes with
+   the VAPID public key; the server sends pushes to those subscriptions
+   when a reminder fires or something goes past due. The due-item logic
+   below mirrors client/src/hub.ts (reminderOccurrences / pastDueItems)
+   so push and the in-app alerts agree on what "due" means.
+ *
+ * Keys come from environment variables only — never from the repo:
+ * VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY (a P-256 pair, generated with
+ * web-push's generateVAPIDKeys). If they aren't set, push is simply off:
+ * subscriptions can't be saved and the checker reports unconfigured
+ * instead of crashing. The public key is also baked into the client
+ * (client/src/push.ts) — it must match VAPID_PUBLIC_KEY.
+ *
+ * Time: hub dates are household wall-clock, and the household is in
+ * Chicago, so "now" is computed in America/Chicago, not server (UTC)
+ * time. All comparisons happen in wall-clock space (date key + minutes
+ * since midnight), which is exactly what the client does in the browser. */
+
+export const HOUSEHOLD_TIME_ZONE = "America/Chicago";
+const VAPID_SUBJECT = "mailto:helpfulhub.support@gmail.com";
+
+export function pushConfigured(): boolean {
+  return Boolean(
+    process.env.VAPID_PUBLIC_KEY?.trim() && process.env.VAPID_PRIVATE_KEY?.trim(),
+  );
+}
+
+let vapidReady = false;
+function ensureVapid(): void {
+  if (vapidReady) return;
+  const publicKey = process.env.VAPID_PUBLIC_KEY?.trim();
+  const privateKey = process.env.VAPID_PRIVATE_KEY?.trim();
+  if (!publicKey || !privateKey) {
+    throw new Error(
+      "Push notifications aren't set up yet — the app owner needs to add the VAPID keys first.",
+    );
+  }
+  webpush.setVapidDetails(VAPID_SUBJECT, publicKey, privateKey);
+  vapidReady = true;
+}
+
+export type PushPayload = { title: string; body: string; tag: string };
+
+export type PushSubscriptionRow = {
+  id: number;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+};
+
+type SendFn = (sub: PushSubscriptionRow, payload: PushPayload) => Promise<void>;
+
+async function realSend(sub: PushSubscriptionRow, payload: PushPayload): Promise<void> {
+  ensureVapid();
+  await webpush.sendNotification(
+    { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+    JSON.stringify(payload),
+  );
+}
+
+/** The push service says this subscription is gone (410 Gone / 404) when
+    the browser unsubscribed or the app was removed — drop the row so we
+    stop trying it. Any other failure is transient: keep the row. */
+function isGoneError(err: any): boolean {
+  return err?.statusCode === 410 || err?.statusCode === 404;
+}
+
+/* ------------------------- Wall-clock helpers ------------------------- */
+
+function chicagoParts(date: Date): { dateKey: string; minutes: number } {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: HOUSEHOLD_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "00";
+  return {
+    dateKey: `${get("year")}-${get("month")}-${get("day")}`,
+    minutes: Number(get("hour")) * 60 + Number(get("minute")),
+  };
+}
+
+function dayNum(dateKey: string): number {
+  const [y = 1970, m = 1, d = 1] = dateKey.split("-").map(Number);
+  return Math.floor(Date.UTC(y, m - 1, d) / 86_400_000);
+}
+
+/** One comparable number for a wall-clock moment: days * 1440 + minutes. */
+function momentNum(dateKey: string, minutes: number): number {
+  return dayNum(dateKey) * 1440 + minutes;
+}
+
+function timeToMinutes(time: string): number {
+  const [hh = 0, mm = 0] = time.split(":").map(Number);
+  return hh * 60 + mm;
+}
+
+function monthOf(key: string): string {
+  return key.slice(0, 7);
+}
+
+function shiftMonth(monthKey: string, n: number): string {
+  const [y = 1970, m = 1] = monthKey.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1 + n, 1));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+/** "Today 9:00 AM", "Tomorrow 6:30 PM", or "Mon, Dec 7 9:00 AM". */
+function formatDue(dateKey: string, minutes: number, todayKey: string): string {
+  const hh = Math.floor(minutes / 60);
+  const mm = minutes % 60;
+  const suffix = hh >= 12 ? "PM" : "AM";
+  const h = hh % 12 === 0 ? 12 : hh % 12;
+  const clock = `${h}:${String(mm).padStart(2, "0")} ${suffix}`;
+  if (dateKey === todayKey) return `Today ${clock}`;
+  const [y = 1970, m = 1, d = 1] = dateKey.split("-").map(Number);
+  const label = new Intl.DateTimeFormat("en-US", {
+    timeZone: HOUSEHOLD_TIME_ZONE,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  }).format(new Date(Date.UTC(y, m - 1, d)));
+  if (dateKey === addDaysKey(todayKey, 1)) return `Tomorrow ${clock}`;
+  return `${label} ${clock}`;
+}
+
+function addDaysKey(key: string, n: number): string {
+  const [y = 1970, m = 1, d = 1] = key.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + n));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+}
+
+/** "Mon, Dec 1" for a past due date. */
+function formatDueDay(dateKey: string): string {
+  const [y = 1970, m = 1, d = 1] = dateKey.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: HOUSEHOLD_TIME_ZONE,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  }).format(new Date(Date.UTC(y, m - 1, d)));
+}
+
+/* ------------------------- Bill helpers (mirror hub.ts) ------------------------- */
+
+function billStartMonth(bill: any): string {
+  if (bill.startMonth) return bill.startMonth;
+  const created = bill.createdAt instanceof Date ? bill.createdAt : new Date(bill.createdAt);
+  return monthOf(chicagoParts(created).dateKey);
+}
+
+function billDueKeyForMonth(bill: any, monthKey: string): string | null {
+  if (bill.dueDay == null) return null;
+  if (monthKey < billStartMonth(bill)) return null;
+  const [y = 1970, m = 1] = monthKey.split("-").map(Number);
+  const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const day = Math.min(bill.dueDay, daysInMonth);
+  return `${y}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function isBillPaid(payments: any[], billId: number, monthKey: string): boolean {
+  return payments.some((p) => p.billId === billId && p.monthKey === monthKey);
+}
+
+type BillOccurrence = { bill: any; dueKey: string; monthKey: string; overdue: boolean };
+
+function unpaidDueOccurrences(bills: any[], payments: any[], throughKey: string): BillOccurrence[] {
+  const today = throughKey;
+  const out: BillOccurrence[] = [];
+  for (const bill of bills) {
+    if (bill.dueDay == null) continue;
+    const firstMonth = billStartMonth(bill);
+    let found: BillOccurrence | null = null;
+    for (let back = 11; back >= 0; back--) {
+      const mk = shiftMonth(monthOf(throughKey), -back);
+      if (mk < firstMonth) continue;
+      const dueKey = billDueKeyForMonth(bill, mk);
+      if (!dueKey || dueKey > throughKey) continue;
+      if (isBillPaid(payments, bill.id, mk)) continue;
+      found = { bill, dueKey, monthKey: mk, overdue: dueKey < today };
+      break;
+    }
+    if (found) out.push(found);
+  }
+  return out.sort((a, b) => a.dueKey.localeCompare(b.dueKey));
+}
+
+function nextBillDueKey(bill: any, fromKey: string): string | null {
+  if (bill.dueDay == null) return null;
+  const startMonth = billStartMonth(bill);
+  if (monthOf(fromKey) < startMonth) return billDueKeyForMonth(bill, startMonth);
+  const thisMonth = billDueKeyForMonth(bill, monthOf(fromKey));
+  if (thisMonth && thisMonth >= fromKey) return thisMonth;
+  return billDueKeyForMonth(bill, shiftMonth(monthOf(fromKey), 1));
+}
+
+function currentBillOccurrence(bill: any, payments: any[], fromKey: string): BillOccurrence | null {
+  const unpaid = unpaidDueOccurrences([bill], payments, fromKey);
+  if (unpaid[0]) return unpaid[0];
+  const next = nextBillDueKey(bill, fromKey);
+  if (!next) return null;
+  return { bill, dueKey: next, monthKey: monthOf(next), overdue: false };
+}
+
+/* ------------------------- Due items ------------------------- */
+
+const MEAL_SLOT_TIMES: Record<string, { label: string; time: string }> = {
+  breakfast: { label: "Breakfast", time: "08:00" },
+  lunch: { label: "Lunch", time: "12:30" },
+  dinner: { label: "Dinner", time: "18:30" },
+};
+
+const REMINDER_OFFSET_LABELS: Record<number, string> = {
+  0: "At due time",
+  15: "15 min before",
+  30: "30 min before",
+  60: "1 hour before",
+  120: "2 hours before",
+  180: "3 hours before",
+  1440: "1 day before",
+  2880: "2 days before",
+  4320: "3 days before",
+  10080: "1 week before",
+};
+
+function offsetLabel(minutes: number): string {
+  return REMINDER_OFFSET_LABELS[minutes] ?? `${minutes} min before`;
+}
+
+export type DuePushItem = PushPayload & { key: string };
+
+type HubRows = {
+  reminders: any[];
+  reminderDismissals: any[];
+  events: any[];
+  chores: any[];
+  meals: any[];
+  bills: any[];
+  billPayments: any[];
+  vehicles: any[];
+  autoTasks: any[];
+};
+
+/** Every reminder firing and past-due item that should push right now —
+    the same set the in-app notifications use (see client/src/hub.ts).
+    Reminders fire once, when their fire time passes (bills any time, other
+    items while their due moment is within the last 48 hours, matching the
+    client); past-due items push once per day while they stay past due. */
+export function collectDuePushItems(rows: HubRows, now: Date = new Date()): DuePushItem[] {
+  const { dateKey: todayKey, minutes: nowMinutes } = chicagoParts(now);
+  const nowNum = momentNum(todayKey, nowMinutes);
+  const out: DuePushItem[] = [];
+  const dismissed = new Set(
+    rows.reminderDismissals.map((d) => `${d.reminderId}:${d.occurrenceKey}`),
+  );
+
+  for (const r of rows.reminders) {
+    let title = "";
+    let kindLabel = "";
+    let dueKey = "";
+    let dueMinutes = 0;
+    let occurrenceKey = "";
+    if (r.itemType === "event") {
+      const ev = rows.events.find((e) => String(e.id) === r.itemKey);
+      if (!ev) continue;
+      title = ev.title;
+      kindLabel = "Event";
+      dueKey = ev.date;
+      dueMinutes = timeToMinutes(ev.time);
+      occurrenceKey = ev.date;
+    } else if (r.itemType === "chore") {
+      const ch = rows.chores.find((c) => String(c.id) === r.itemKey);
+      if (!ch || ch.done) continue;
+      title = ch.title;
+      kindLabel = "Chore";
+      dueKey = ch.dueDate;
+      dueMinutes = timeToMinutes("09:00");
+      occurrenceKey = ch.dueDate;
+    } else if (r.itemType === "meal") {
+      const [date = "", slot = ""] = String(r.itemKey).split(":");
+      const meal = rows.meals.find((m) => m.date === date && m.slot === slot);
+      if (!meal) continue;
+      const meta = MEAL_SLOT_TIMES[meal.slot] ?? { label: meal.slot, time: "12:00" };
+      title = `${meta.label}: ${meal.dish}`;
+      kindLabel = "Meal";
+      dueKey = meal.date;
+      dueMinutes = timeToMinutes(meta.time);
+      occurrenceKey = r.itemKey;
+    } else if (r.itemType === "bill") {
+      const bill = rows.bills.find((b) => String(b.id) === r.itemKey);
+      if (!bill || bill.dueDay == null) continue;
+      const occ =
+        unpaidDueOccurrences([bill], rows.billPayments, todayKey)[0] ??
+        currentBillOccurrence(bill, rows.billPayments, todayKey);
+      if (!occ) continue;
+      title = `Bill due: ${bill.name}`;
+      kindLabel = "Bill";
+      dueKey = occ.dueKey;
+      dueMinutes = timeToMinutes("09:00");
+      occurrenceKey = occ.monthKey;
+    } else {
+      continue;
+    }
+    const dueNum = momentNum(dueKey, dueMinutes);
+    const fireNum = dueNum - r.offsetMinutes;
+    if (dismissed.has(`${r.id}:${occurrenceKey}`)) continue;
+    if (fireNum > nowNum) continue;
+    // Same 48-hour window as the in-app alerts: a reminder whose due
+    // moment is more than 48 hours past doesn't push (except bills,
+    // whose unpaid occurrence stays due until paid).
+    if (r.itemType !== "bill" && dueNum < nowNum - 48 * 60) continue;
+    const key = `reminder-${r.id}-${occurrenceKey}`;
+    out.push({
+      key,
+      title: `Reminder: ${title}`,
+      body: `${kindLabel} due ${formatDue(dueKey, dueMinutes, todayKey)} — ${offsetLabel(r.offsetMinutes)}`,
+      tag: key,
+    });
+  }
+
+  // Past due: unpaid bills, unfinished chores, open auto service past
+  // their due date — once per day per item (the date is in the key).
+  const pastDue: { kind: string; kindLabel: string; key: string; title: string; dueKey: string; daysOverdue: number }[] = [];
+  for (const occ of unpaidDueOccurrences(rows.bills, rows.billPayments, todayKey)) {
+    if (!occ.overdue) continue;
+    pastDue.push({
+      kind: "bill",
+      kindLabel: "Bill",
+      key: `bill-${occ.bill.id}-${occ.monthKey}`,
+      title: occ.bill.name,
+      dueKey: occ.dueKey,
+      daysOverdue: Math.max(1, dayNum(todayKey) - dayNum(occ.dueKey)),
+    });
+  }
+  for (const c of rows.chores) {
+    if (c.done || c.dueDate >= todayKey) continue;
+    pastDue.push({
+      kind: "chore",
+      kindLabel: "Chore",
+      key: `chore-${c.id}-${c.dueDate}`,
+      title: c.title,
+      dueKey: c.dueDate,
+      daysOverdue: Math.max(1, dayNum(todayKey) - dayNum(c.dueDate)),
+    });
+  }
+  for (const t of rows.autoTasks ?? []) {
+    if (t.done || t.dueDate >= todayKey) continue;
+    const veh = (rows.vehicles ?? []).find((v) => v.id === t.vehicleId);
+    pastDue.push({
+      kind: "auto",
+      kindLabel: "Auto service",
+      key: `auto-${t.id}-${t.dueDate}`,
+      title: veh ? `${t.title} — ${veh.name}` : t.title,
+      dueKey: t.dueDate,
+      daysOverdue: Math.max(1, dayNum(todayKey) - dayNum(t.dueDate)),
+    });
+  }
+  for (const item of pastDue) {
+    const key = `pastdue-${item.key}-${todayKey}`;
+    out.push({
+      key,
+      title: `Past due: ${item.title}`,
+      body: `${item.kindLabel} was due ${formatDueDay(item.dueKey)} · ${item.daysOverdue} day${item.daysOverdue === 1 ? "" : "s"} overdue`,
+      tag: key,
+    });
+  }
+  return out;
+}
+
+/* ------------------------- Periodic check ------------------------- */
+
+export type PushCheckResult = {
+  configured: boolean;
+  households: number;
+  due: number;
+  sent: number;
+  pruned: number;
+};
+
+async function loadHouseholdRows(db: any, householdId: number): Promise<HubRows> {
+  const h = householdId;
+  const [reminders, reminderDismissals, events, chores, meals, bills, billPayments, vehicles, autoTasks] =
+    await Promise.all([
+      db.select().from(schema.reminders).where(eq(schema.reminders.householdId, h)),
+      db.select().from(schema.reminderDismissals).where(eq(schema.reminderDismissals.householdId, h)),
+      db.select().from(schema.events).where(eq(schema.events.householdId, h)),
+      db.select().from(schema.chores).where(eq(schema.chores.householdId, h)),
+      db.select().from(schema.mealPlans).where(eq(schema.mealPlans.householdId, h)),
+      db.select().from(schema.bills).where(eq(schema.bills.householdId, h)),
+      db.select().from(schema.billPayments).where(eq(schema.billPayments.householdId, h)),
+      db.select().from(schema.vehicles).where(eq(schema.vehicles.householdId, h)),
+      db.select().from(schema.autoTasks).where(eq(schema.autoTasks.householdId, h)),
+    ]);
+  return { reminders, reminderDismissals, events, chores, meals, bills, billPayments, vehicles, autoTasks };
+}
+
+/** One sweep over every household: find newly-due items, push each once
+    to every subscribed account in the household, and record the delivery
+    so the next sweep skips it. A delivery is only recorded when at least
+    one push actually went out — if every send fails for a transient
+    reason, the next sweep retries. `send` is injectable for tests. */
+export async function runPushCheck(
+  db: any,
+  opts?: { send?: SendFn; now?: Date },
+): Promise<PushCheckResult> {
+  const send = opts?.send ?? realSend;
+  const result: PushCheckResult = { configured: pushConfigured(), households: 0, due: 0, sent: 0, pruned: 0 };
+  if (!result.configured && !opts?.send) return result;
+  const householdRows = await db.select({ id: schema.households.id }).from(schema.households);
+  const now = opts?.now ?? new Date();
+  for (const { id: householdId } of householdRows) {
+    result.households++;
+    const rows = await loadHouseholdRows(db, householdId);
+    const items = collectDuePushItems(rows, now);
+    if (items.length === 0) continue;
+    const sentKeys = await db
+      .select({ itemKey: schema.pushDeliveries.itemKey })
+      .from(schema.pushDeliveries)
+      .where(eq(schema.pushDeliveries.householdId, householdId));
+    const alreadySent = new Set(sentKeys.map((r: any) => r.itemKey));
+    const fresh = items.filter((i) => !alreadySent.has(i.key));
+    if (fresh.length === 0) continue;
+    result.due += fresh.length;
+    const subs = await db
+      .select({
+        id: schema.pushSubscriptions.id,
+        endpoint: schema.pushSubscriptions.endpoint,
+        p256dh: schema.pushSubscriptions.p256dh,
+        auth: schema.pushSubscriptions.auth,
+      })
+      .from(schema.pushSubscriptions)
+      .innerJoin(schema.accounts, eq(schema.accounts.id, schema.pushSubscriptions.accountId))
+      .where(eq(schema.accounts.householdId, householdId));
+    if (subs.length === 0) continue;
+    // Subscriptions pruned mid-sweep (410/404) are skipped for the
+    // remaining items instead of being tried — and counted — again.
+    const dead = new Set<number>();
+    for (const item of fresh) {
+      let delivered = 0;
+      for (const sub of subs) {
+        if (dead.has(sub.id)) continue;
+        try {
+          await send(sub, { title: item.title, body: item.body, tag: item.tag });
+          delivered++;
+        } catch (err: any) {
+          if (isGoneError(err)) {
+            await db.delete(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.id, sub.id));
+            dead.add(sub.id);
+            result.pruned++;
+          }
+          // Transient failure: keep the subscription; no delivery is
+          // recorded, so the next sweep retries this item.
+        }
+      }
+      if (delivered > 0) {
+        result.sent++;
+        await db.insert(schema.pushDeliveries).values({ householdId, itemKey: item.key }).onConflictDoNothing();
+      }
+    }
+  }
+  // Forget old delivery records so the table stays small (a reminder key
+  // never recurs, and past-due keys carry the date, so 30 days is plenty).
+  await db
+    .delete(schema.pushDeliveries)
+    .where(lt(schema.pushDeliveries.sentAt, new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)));
+  return result;
+}
