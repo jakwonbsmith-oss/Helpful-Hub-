@@ -1,7 +1,7 @@
 /* ------------------------- Chicago news ------------------------- */
 /* Top Chicago headlines for the Home Hub, from Google News RSS — free,
    no API key, no account. The feed is fetched server-side and cached
-   30 minutes; the card shows the top 5 with source and time, and
+   30 minutes; the card shows the top 3 with source and time, and
    tapping one opens the article. Nothing is ever invented: on a fetch
    or parse failure the result carries an honest error and no items. */
 
@@ -109,7 +109,7 @@ export async function fetchChicagoNews(): Promise<NewsResult> {
   } catch {
     return failed(NEWS_ERROR);
   }
-  const items = parseNewsRss(xml).slice(0, 5);
+  const items = parseNewsRss(xml).slice(0, 3);
   if (items.length === 0) return failed(NEWS_ERROR);
   const result: NewsResult = { items, error: null, fetchedAtMs: Date.now() };
   cached = { at: Date.now(), result };
