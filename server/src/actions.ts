@@ -1747,7 +1747,13 @@ export const Actions = {
           }
         }
         const cond = c.conditions;
-        if (cond?.temperature == null && (c.forecast_days ?? []).length === 0) {
+        // Nothing usable at all (no current temperature and no forecast
+        // high/summary) is not weather — say so instead of rendering a
+        // card with a dash and a made-up summary.
+        const hasUsable =
+          cond?.temperature != null ||
+          (c.forecast_days ?? []).some((d) => d.high != null || d.summary != null);
+        if (!hasUsable) {
           return {
             ...empty,
             savedLocation: saved,
@@ -1779,12 +1785,18 @@ export const Actions = {
           sources: (c.sources ?? []).map((s) => ({ title: s.title, url: s.url })),
           error: null,
         };
-      } catch {
+      } catch (e) {
+        // fetchWeather throws a user-facing message for known weather
+        // failures (e.g. Open-Meteo's daily limit) — show that instead of
+        // the generic line.
         return {
           ...empty,
           savedLocation: saved,
           location: saved,
-          error: "Weather couldn't be loaded right now. Check the location or try Refresh.",
+          error:
+            e instanceof Error && e.message
+              ? e.message
+              : "Weather couldn't be loaded right now. Check the location or try Refresh.",
         };
       }
     },
