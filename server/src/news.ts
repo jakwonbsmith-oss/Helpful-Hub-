@@ -1,18 +1,20 @@
-/* ------------------------- Chicago news ------------------------- */
-/* Top Chicago headlines for the Home Hub, from Google News RSS — free,
-   no API key, no account. The feed is fetched server-side and cached
-   30 minutes; the card shows the top 3 with source and time, expanding to 10, and
-   tapping one opens the article. Nothing is ever invented: on a fetch
-   or parse failure the result carries an honest error and no items. */
+/* ------------------------- Local news ------------------------- */
+/* Top headlines for the hub's saved weather location, from Google News
+   RSS — free, no API key, no account. The feed is fetched server-side
+   and cached 30 minutes per city; the card shows the top 3 with source
+   and time, expanding to 10, and tapping one opens the article. Nothing
+   is ever invented: on a fetch or parse failure the result carries an
+   honest error and no items, and headlines are never passed off as
+   another city's — the city they cover travels with the payload. */
 
-const NEWS_URL =
-  "https://news.google.com/rss/search?q=Chicago&hl=en-US&gl=US&ceid=US:en";
+function newsUrlForCity(city: string): string {
+  return `https://news.google.com/rss/search?q=${encodeURIComponent(city)}&hl=en-US&gl=US&ceid=US:en`;
+}
+const DEFAULT_CITY = "Chicago";
 const NEWS_CACHE_MS = 30 * 60 * 1000;
 const NEWS_FETCH_TIMEOUT_MS = 10_000;
 const NEWS_USER_AGENT =
   "Helpful Hub (helpful-hub.onrender.com, contact helpfulhub.support@gmail.com)";
-const NEWS_ERROR =
-  "Chicago news couldn't be loaded right now. Try Refresh.";
 
 export type NewsItem = {
   title: string;
@@ -27,6 +29,8 @@ export type NewsResult = {
   /** Honest error when the feed couldn't be read; null on success. */
   error: string | null;
   fetchedAtMs: number;
+  /** The city these headlines cover — the card is titled after it. */
+  city: string;
 };
 
 function decodeEntities(s: string): string {
@@ -84,34 +88,100 @@ export function parseNewsRss(xml: string): NewsItem[] {
   return out;
 }
 
-let cached: { at: number; result: NewsResult } | null = null;
+const COORD_RE = /^(-?\d{1,3}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)$/;
 
-export async function fetchChicagoNews(): Promise<NewsResult> {
-  if (cached && Date.now() - cached.at < NEWS_CACHE_MS) return cached.result;
+/** The city part of a saved weather location ("Milwaukee, Wisconsin" ->
+    "Milwaukee"). Returns null when there is no saved location or when it
+    is a coordinate string, which needs a reverse-geocode first. Pure —
+    kept separate so it can be tested without the network. */
+export function cityFromSavedLocation(saved: string | null | undefined): string | null {
+  const s = saved?.trim();
+  if (!s) return null;
+  if (COORD_RE.test(s)) return null;
+  const city = s.split(",")[0]?.trim();
+  return city ? city : null;
+}
+
+// Coordinate string -> resolved city, cached 30 minutes so a hub load
+// doesn't reverse-geocode on every refresh.
+const cityByCoords = new Map<string, { at: number; city: string }>();
+
+async function cityFromCoords(lat: number, lon: number): Promise<string | null> {
+  const key = `${lat.toFixed(4)},${lon.toFixed(4)}`;
+  const hit = cityByCoords.get(key);
+  if (hit && Date.now() - hit.at < NEWS_CACHE_MS) return hit.city;
+  let city: string | null = null;
+  try {
+    const res = await fetch(
+      `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`,
+      { signal: AbortSignal.timeout(NEWS_FETCH_TIMEOUT_MS) },
+    );
+    if (res.ok) {
+      const geo = (await res.json()) as { city?: string; locality?: string };
+      city = geo.city?.trim() || geo.locality?.trim() || null;
+    }
+  } catch {
+    city = null;
+  }
+  if (city) cityByCoords.set(key, { at: Date.now(), city });
+  return city;
+}
+
+/** The city whose headlines the hub should show, from the saved weather
+    location: a place name gives its city part, auto-detected coordinates
+    are reverse-geocoded, and anything missing or unresolvable falls back
+    to Chicago. */
+export async function resolveNewsCity(saved: string | null | undefined): Promise<string> {
+  const s = saved?.trim();
+  if (!s) return DEFAULT_CITY;
+  const m = s.match(COORD_RE);
+  if (m) {
+    const lat = Number(m[1]);
+    const lon = Number(m[2]);
+    if (Number.isFinite(lat) && Number.isFinite(lon)) {
+      return (await cityFromCoords(lat, lon)) ?? DEFAULT_CITY;
+    }
+    return DEFAULT_CITY;
+  }
+  return cityFromSavedLocation(s) ?? DEFAULT_CITY;
+}
+
+// One cached feed per city, so switching location fetches fresh
+// headlines for the new city instead of serving the old city's.
+const cacheByCity = new Map<string, { at: number; result: NewsResult }>();
+
+/** Headlines for the hub's saved weather location (Chicago when none is
+    saved or it can't be resolved to a city). */
+export async function fetchLocalNews(savedLocation: string | null | undefined): Promise<NewsResult> {
+  const city = await resolveNewsCity(savedLocation);
+  const key = city.toLowerCase();
+  const hit = cacheByCity.get(key);
+  if (hit && Date.now() - hit.at < NEWS_CACHE_MS) return hit.result;
   const failed = (error: string): NewsResult => {
-    const result: NewsResult = { items: [], error, fetchedAtMs: Date.now() };
-    cached = { at: Date.now(), result };
+    const result: NewsResult = { items: [], error, fetchedAtMs: Date.now(), city };
+    cacheByCity.set(key, { at: Date.now(), result });
     return result;
   };
+  const error = `${city} news couldn't be loaded right now. Try Refresh.`;
   let res: Response;
   try {
-    res = await fetch(NEWS_URL, {
+    res = await fetch(newsUrlForCity(city), {
       headers: { "User-Agent": NEWS_USER_AGENT },
       signal: AbortSignal.timeout(NEWS_FETCH_TIMEOUT_MS),
     });
   } catch {
-    return failed(NEWS_ERROR);
+    return failed(error);
   }
-  if (!res.ok) return failed(NEWS_ERROR);
+  if (!res.ok) return failed(error);
   let xml: string;
   try {
     xml = await res.text();
   } catch {
-    return failed(NEWS_ERROR);
+    return failed(error);
   }
   const items = parseNewsRss(xml).slice(0, 10);
-  if (items.length === 0) return failed(NEWS_ERROR);
-  const result: NewsResult = { items, error: null, fetchedAtMs: Date.now() };
-  cached = { at: Date.now(), result };
+  if (items.length === 0) return failed(error);
+  const result: NewsResult = { items, error: null, fetchedAtMs: Date.now(), city };
+  cacheByCity.set(key, { at: Date.now(), result });
   return result;
 }
