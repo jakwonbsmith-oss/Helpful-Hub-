@@ -275,13 +275,17 @@ export function collectDuePushItems(rows: HubRows, now: Date = new Date()): DueP
     let dueKey = "";
     let dueMinutes = 0;
     let occurrenceKey = "";
+    let allDayItem = false;
     if (r.itemType === "event") {
       const ev = rows.events.find((e) => String(e.id) === r.itemKey);
       if (!ev) continue;
       title = ev.title;
       kindLabel = "Event";
       dueKey = ev.date;
-      dueMinutes = timeToMinutes(ev.time);
+      // All-day events have no time — their reminder fires at 09:00,
+      // the same fixed morning time chores already use.
+      allDayItem = ev.allDay === 1 || !ev.time;
+      dueMinutes = allDayItem ? timeToMinutes("09:00") : timeToMinutes(ev.time);
       occurrenceKey = ev.date;
     } else if (r.itemType === "chore") {
       const ch = rows.chores.find((c) => String(c.id) === r.itemKey);
@@ -328,7 +332,7 @@ export function collectDuePushItems(rows: HubRows, now: Date = new Date()): DueP
     out.push({
       key,
       title: `Reminder: ${title}`,
-      body: `${kindLabel} due ${formatDue(dueKey, dueMinutes, todayKey)} — ${offsetLabel(r.offsetMinutes)}`,
+      body: `${kindLabel} due ${allDayItem ? `${formatDueDay(dueKey)} · All day` : formatDue(dueKey, dueMinutes, todayKey)} — ${offsetLabel(r.offsetMinutes)}`,
       tag: key,
     });
   }
@@ -515,7 +519,7 @@ async function checkStockPriceAlerts(
    deletes its server row, so it simply isn't a recipient anymore. */
 
 export type HubAddItem =
-  | { kind: "event"; itemId: number; title: string; date: string; time: string }
+  | { kind: "event"; itemId: number; title: string; date: string; time: string | null; allDay: boolean }
   | { kind: "bill"; itemId: number; title: string; amountCents: number; dueDay: number | null; startMonth: string | null }
   | { kind: "auto"; itemId: number; title: string; vehicleName: string | null; dueDate: string }
   | { kind: "chore"; itemId: number; title: string; dueDate: string };
@@ -547,7 +551,10 @@ export async function notifyHubAdd(
     let tag = "";
     if (item.kind === "event") {
       title = `${actorName} added an event`;
-      body = `${item.title} · ${formatDue(item.date, timeToMinutes(item.time), todayKey)}`;
+      body =
+        item.allDay || !item.time
+          ? `${item.title} · ${formatDueDay(item.date)} · All day`
+          : `${item.title} · ${formatDue(item.date, timeToMinutes(item.time), todayKey)}`;
       tag = `hub-add-event-${item.itemId}`;
     } else if (item.kind === "bill") {
       const amount = (item.amountCents / 100).toLocaleString("en-US", {
