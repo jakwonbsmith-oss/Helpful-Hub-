@@ -472,6 +472,7 @@ const billOut = z.object({
   memberId: z.number().nullable(),
   shared: z.boolean(),
   dueDay: z.number().nullable(),
+  reminderTime: z.string().nullable(),
   startMonth: z.string().nullable(),
   createdAtMs: z.number(),
 });
@@ -1130,6 +1131,7 @@ export const Actions = {
           memberId: b.memberId ?? null,
           shared: b.isShared === 1,
           dueDay: b.dueDay ?? null,
+          reminderTime: b.reminderTime ?? null,
           startMonth: b.startMonth ?? null,
           createdAtMs: b.createdAt.getTime(),
         })),
@@ -3092,7 +3094,8 @@ export const Actions = {
       category: z.string().trim().min(1).max(40).default("Bills"),
       memberId: z.number().int().positive().nullable().default(null),
       shared: z.boolean().default(true),
-      dueDay: z.number().int().min(1).max(31).nullable().default(null),
+      dueDay: z.number().int().min(1).max(31),
+      reminderTime: timeStr.nullable().default(null),
       startMonth: futureMonthStr.nullable().default(null),
     }),
     response: idResponse,
@@ -3111,6 +3114,7 @@ export const Actions = {
           memberId: args.memberId,
           isShared: args.shared ? 1 : 0,
           dueDay: args.dueDay,
+          reminderTime: args.reminderTime,
           startMonth: args.startMonth,
         })
         .returning({ id: schema.bills.id });
@@ -3139,7 +3143,8 @@ export const Actions = {
       category: z.string().trim().min(1).max(40),
       memberId: z.number().int().positive().nullable(),
       shared: z.boolean(),
-      dueDay: z.number().int().min(1).max(31).nullable(),
+      dueDay: z.number().int().min(1).max(31),
+      reminderTime: timeStr.nullable(),
       startMonth: monthStr.nullable(),
     }),
     response: okResponse,
@@ -3176,6 +3181,7 @@ export const Actions = {
           memberId: args.memberId,
           isShared: args.shared ? 1 : 0,
           dueDay: args.dueDay,
+          reminderTime: args.reminderTime,
           startMonth: args.startMonth,
         })
         .where(and(eq(schema.bills.householdId, hid(ctx)), eq(schema.bills.id, args.id)));
