@@ -1077,6 +1077,53 @@ export const Actions = {
     },
   }),
 
+  deleteHousehold: defineAction({
+    description:
+      "Deletes the caller's entire household — every bill, chore, meal, list, event, vehicle, budget record, setting, invite, and login in the hub, plus the household itself. Any signed-in member of the household may do this; the warning and type-to-confirm in Settings are the protection, not a role check. A caller can only ever delete their own household (the one their session belongs to), never another household. Deleting household 1 also removes the global tip jar link and contact email that every hub shows.",
+    request: z.object({}),
+    response: okResponse,
+    async handler(ctx): Promise<z.infer<typeof okResponse>> {
+      const householdId = hid(ctx);
+      const db = ctx.db<typeof schema>();
+      // Sessions belong to accounts, so collect the household's account
+      // ids first — sessions have no household column of their own.
+      const accountRows = await db
+        .select({ id: schema.accounts.id })
+        .from(schema.accounts)
+        .where(eq(schema.accounts.householdId, householdId));
+      // One transaction (supported by the drizzle/libsql client, including
+      // the HTTP client production uses), so the hub is either fully
+      // deleted or fully kept — never half-gone. Child rows first, then
+      // the household itself; the schema has no foreign keys, so the
+      // order is for tidiness, not constraints.
+      await db.transaction(async (tx) => {
+        for (const a of accountRows) {
+          await tx.delete(schema.sessions).where(eq(schema.sessions.accountId, a.id));
+        }
+        await tx.delete(schema.familyMembers).where(eq(schema.familyMembers.householdId, householdId));
+        await tx.delete(schema.events).where(eq(schema.events.householdId, householdId));
+        await tx.delete(schema.mealPlans).where(eq(schema.mealPlans.householdId, householdId));
+        await tx.delete(schema.chores).where(eq(schema.chores.householdId, householdId));
+        await tx.delete(schema.listItems).where(eq(schema.listItems.householdId, householdId));
+        await tx.delete(schema.lists).where(eq(schema.lists.householdId, householdId));
+        await tx.delete(schema.expenses).where(eq(schema.expenses.householdId, householdId));
+        await tx.delete(schema.categoryCaps).where(eq(schema.categoryCaps.householdId, householdId));
+        await tx.delete(schema.billPayments).where(eq(schema.billPayments.householdId, householdId));
+        await tx.delete(schema.bills).where(eq(schema.bills.householdId, householdId));
+        await tx.delete(schema.reminderDismissals).where(eq(schema.reminderDismissals.householdId, householdId));
+        await tx.delete(schema.reminders).where(eq(schema.reminders.householdId, householdId));
+        await tx.delete(schema.autoTasks).where(eq(schema.autoTasks.householdId, householdId));
+        await tx.delete(schema.vehicles).where(eq(schema.vehicles.householdId, householdId));
+        await tx.delete(schema.settings).where(eq(schema.settings.householdId, householdId));
+        await tx.delete(schema.invites).where(eq(schema.invites.householdId, householdId));
+        await tx.delete(schema.accounts).where(eq(schema.accounts.householdId, householdId));
+        await tx.delete(schema.households).where(eq(schema.households.id, householdId));
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
   addReminder: defineAction({
     description:
       "Adds a reminder to a dated item (event, chore, bill, or meal), firing offsetMinutes before it is due. Each item can have at most 3 reminders and cannot repeat the same offset.",
