@@ -98,6 +98,7 @@ import { and, asc, desc, eq, isNull } from "drizzle-orm";
 import * as schema from "./schema";
 import { createSession, deleteSession, randomHex, sha256Hex } from "./session";
 import { sendMail } from "./mailer";
+import { pushConfigured } from "./push";
 
 const dateStr = z
   .string()
@@ -975,6 +976,71 @@ export const Actions = {
     response: okResponse,
     async handler(ctx: Ctx): Promise<z.infer<typeof okResponse>> {
       await deleteSession(ctx.db(), ctx.sessionToken);
+      return { ok: true };
+    },
+  }),
+
+  /* ------------------------- Web push subscriptions ------------------------- */
+  /* A signed-in browser saves its push subscription (endpoint + the
+     browser's public p256dh/auth keys) so due reminders can reach it
+     even when the hub isn't open. One row per endpoint: re-subscribing
+     the same browser replaces its old row. Each account only ever
+     manages its own subscriptions. */
+
+  savePushSubscription: defineAction({
+    description:
+      "Saves this browser's web-push subscription for the signed-in account, so due reminders can be pushed to it when the hub isn't open. Requires the VAPID keys to be set on the server.",
+    request: z.object({
+      endpoint: z.string().trim().url().max(2000),
+      p256dh: z.string().trim().min(1).max(200),
+      auth: z.string().trim().min(1).max(200),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      if (!pushConfigured()) {
+        throw new Error("Push notifications aren't set up yet — the app owner needs to add the VAPID keys first.");
+      }
+      if (ctx.accountId == null) {
+        throw new Error("Please sign in again — your session expired or wasn't recognised.");
+      }
+      const db = ctx.db<typeof schema>();
+      // One row per endpoint: a fresh subscribe from the same browser
+      // replaces its old keys instead of duplicating the row.
+      await db.delete(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.endpoint, args.endpoint));
+      await db.insert(schema.pushSubscriptions).values({
+        accountId: ctx.accountId,
+        endpoint: args.endpoint,
+        p256dh: args.p256dh,
+        auth: args.auth,
+      });
+      return { ok: true };
+    },
+  }),
+
+  removePushSubscription: defineAction({
+    description:
+      "Forgets one of the signed-in account's web-push subscriptions (or all of them when no endpoint is given), so it stops receiving pushes. An account can only remove its own subscriptions.",
+    request: z.object({ endpoint: z.string().trim().url().max(2000).optional() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      if (ctx.accountId == null) {
+        throw new Error("Please sign in again — your session expired or wasn't recognised.");
+      }
+      const db = ctx.db<typeof schema>();
+      if (args.endpoint) {
+        await db
+          .delete(schema.pushSubscriptions)
+          .where(
+            and(
+              eq(schema.pushSubscriptions.accountId, ctx.accountId),
+              eq(schema.pushSubscriptions.endpoint, args.endpoint),
+            ),
+          );
+      } else {
+        await db
+          .delete(schema.pushSubscriptions)
+          .where(eq(schema.pushSubscriptions.accountId, ctx.accountId));
+      }
       return { ok: true };
     },
   }),
