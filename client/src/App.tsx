@@ -1250,7 +1250,7 @@ const HUB_NEWS_SECTION: Record<
   chore: "chores",
   meal: "meals",
   list: "lists",
-  "auto service": "auto maintenance",
+  "auto service": "auto",
 };
 
 /** First name only: "Jakwon smith" → "Jakwon", "Joi" stays "Joi". */
@@ -1881,11 +1881,11 @@ function AutoMaintenanceCard({
   const doneCount = tasks.filter((t) => t.done).length;
 
   return (
-    <section aria-label="Auto maintenance" className={`rounded-3xl border bg-[var(--surface)] p-4 sm:p-5 ${overdue.length > 0 ? "border-red-500/40" : "border-[var(--border)]"}`}>
+    <section aria-label="Auto" className={`rounded-3xl border bg-[var(--surface)] p-4 sm:p-5 ${overdue.length > 0 ? "border-red-500/40" : "border-[var(--border)]"}`}>
       <div className="mb-3 flex items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 text-lg font-black">
           <Car size={20} className="text-[var(--accent)]" aria-hidden="true" />
-          Auto Maintenance
+          Auto
           {overdue.length > 0 ? <span className="rounded-full bg-red-600 px-2 py-0.5 text-xs font-black text-white">{overdue.length} overdue</span> : null}
         </h2>
         <button type="button" onClick={() => goTab("auto")} className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-sm font-bold">
@@ -3604,7 +3604,7 @@ function AutoTab({
       <div>
         <div className="flex items-start justify-between gap-2">
           <div>
-            <h1 className="text-3xl font-black">Auto Maintenance</h1>
+            <h1 className="text-3xl font-black">Auto</h1>
             <p className="mt-1 text-[var(--dim)]">Oil, tires, brakes, inspections — keep every vehicle on schedule</p>
           </div>
           <button type="button" onClick={() => setSheet({ kind: "vehicle" })} className="flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 font-black">
@@ -4100,7 +4100,7 @@ function SettingsTab({
         </form>
         <div className="mt-4 grid grid-cols-2 gap-2">
           <button type="button" onClick={() => goTab("family")} className="rounded-2xl bg-[var(--surface-2)] px-3 py-3 text-left"><span className="block font-black">Family</span><span className="block text-sm font-semibold text-[var(--dim)]">{data.members.length} people · Manage members</span></button>
-          <button type="button" onClick={() => goTab("auto")} className="rounded-2xl bg-[var(--surface-2)] px-3 py-3 text-left"><span className="block font-black">Auto Maintenance</span><span className="block text-sm font-semibold text-[var(--dim)]">{openCount} open{overdueAuto > 0 ? ` · ${overdueAuto} overdue` : ""} · View vehicles</span></button>
+          <button type="button" onClick={() => goTab("auto")} className="rounded-2xl bg-[var(--surface-2)] px-3 py-3 text-left"><span className="block font-black">Auto</span><span className="block text-sm font-semibold text-[var(--dim)]">{openCount} open{overdueAuto > 0 ? ` · ${overdueAuto} overdue` : ""} · View vehicles</span></button>
           <button type="button" onClick={() => goTab("budget")} className="rounded-2xl bg-[var(--surface-2)] px-3 py-3 text-left"><span className="block font-black">Budget</span><span className="block text-sm font-semibold text-[var(--dim)]">{data.monthlyBudgetCents != null ? `${moneyExact(data.monthlyBudgetCents)}/mo budget` : "No budget set"} · {data.bills.length} bills</span></button>
           <button type="button" onClick={() => goTab("home")} className="rounded-2xl bg-[var(--surface-2)] px-3 py-3 text-left"><span className="block font-black">Home Hub</span><span className="block text-sm font-semibold text-[var(--dim)]">Weather, Past Due &amp; Auto at a glance</span></button>
         </div>
@@ -4116,7 +4116,7 @@ function SettingsTab({
           <h2 className="flex items-center gap-2 text-lg font-black"><LayoutGrid size={19} className="text-[var(--accent)]" /> Customize Home Hub</h2>
           <button type="button" onClick={() => goTab("home")} className="shrink-0 rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-sm font-black">Preview Hub</button>
         </div>
-        <p className="mb-3 text-sm font-semibold text-[var(--dim)]">Move cards up or down to change the order on your Home Hub, or hide a card you don&apos;t want there. Hiding a card also removes its entry from the menu — Meals, Chores, Auto Maintenance, and Lists &amp; Budget have menu entries. Hiding only hides the card — your bills, chores, meals, and other data stay saved in their own tabs, and you can add the card back here anytime. Only the hub creator can change the Home Hub layout.</p>
+        <p className="mb-3 text-sm font-semibold text-[var(--dim)]">Move cards up or down to change the order on your Home Hub, or hide a card you don&apos;t want there. Hiding a card also removes its entry from the menu — Meals, Chores, Auto, and Lists &amp; Budget have menu entries. Hiding only hides the card — your bills, chores, meals, and other data stay saved in their own tabs, and you can add the card back here anytime. Only the hub creator can change the Home Hub layout.</p>
         {!isCreator ? (
           <p className="mb-3 text-sm font-semibold text-[var(--dim)]">Only the hub creator can change the Home Hub layout.</p>
         ) : null}
@@ -5943,7 +5943,7 @@ const TABS: { id: Tab; label: string; icon: typeof Home }[] = [
   { id: "meals", label: "Meals", icon: UtensilsCrossed },
   { id: "budget", label: "Budget", icon: Wallet },
   { id: "family", label: "Family", icon: Users },
-  { id: "auto", label: "Auto Maintenance", icon: Car },
+  { id: "auto", label: "Auto", icon: Car },
   { id: "settings", label: "Settings", icon: Settings },
 ];
 
