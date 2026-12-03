@@ -54,6 +54,43 @@ async function requireAppOwner(ctx: Ctx): Promise<void> {
     throw new Error("Only the app owner can change this.");
   }
 }
+
+/** Throws unless the caller is the household's CREATOR — the account
+    that created the hub — with the same fallback as deleteHousehold:
+    if no creator was ever recorded for this hub, or the creator's
+    account is no longer in the hub (it was removed via removeAccount),
+    any remaining OWNER may act instead, so a hub can never become
+    unmanageable. The server is the real enforcement, so a non-creator
+    calling the action directly gets the same error as in the UI. */
+async function requireHubCreator(ctx: Ctx, errorMessage: string): Promise<void> {
+  if (ctx.accountId == null) {
+    throw new Error("Please sign in again — your session expired or wasn't recognised.");
+  }
+  const db = ctx.db<typeof schema>();
+  const householdId = hid(ctx);
+  const accountRows = await db
+    .select({ id: schema.accounts.id })
+    .from(schema.accounts)
+    .where(eq(schema.accounts.householdId, householdId));
+  const householdRows = await db
+    .select()
+    .from(schema.households)
+    .where(eq(schema.households.id, householdId));
+  const creatorId = householdRows[0]?.createdByAccountId ?? null;
+  const creatorStillExists =
+    creatorId != null && accountRows.some((a) => a.id === creatorId);
+  const callerIsCreator = ctx.accountId === creatorId;
+  if (!callerIsCreator) {
+    const callerRows = await db
+      .select()
+      .from(schema.accounts)
+      .where(eq(schema.accounts.id, ctx.accountId));
+    const caller = callerRows[0];
+    if (!caller || caller.role !== "owner" || creatorStillExists) {
+      throw new Error(errorMessage);
+    }
+  }
+}
 type ActionsModule = Record<string, any>;
 const defineAction = <T>(def: T): T => def;
 
@@ -1390,28 +1427,9 @@ export const Actions = {
         .from(schema.accounts)
         .where(eq(schema.accounts.householdId, householdId));
       // Creator-only gate: the caller's account id must be the household's
-      // recorded creator. Fallback — if no creator was ever recorded for
-      // this hub, or the creator's account is no longer in the hub (it
-      // was removed via removeAccount), any remaining OWNER of the hub
-      // may delete instead, so a hub can never become undeletable.
-      const householdRows = await db
-        .select()
-        .from(schema.households)
-        .where(eq(schema.households.id, householdId));
-      const creatorId = householdRows[0]?.createdByAccountId ?? null;
-      const creatorStillExists =
-        creatorId != null && accountRows.some((a) => a.id === creatorId);
-      const callerIsCreator = ctx.accountId != null && ctx.accountId === creatorId;
-      if (!callerIsCreator) {
-        const callerRows = await db
-          .select()
-          .from(schema.accounts)
-          .where(eq(schema.accounts.id, ctx.accountId ?? -1));
-        const caller = callerRows[0];
-        if (!caller || caller.role !== "owner" || creatorStillExists) {
-          throw new Error("Only the hub creator can delete this hub.");
-        }
-      }
+      // recorded creator, with fallback to any remaining owner when no
+      // creator was recorded or the creator is gone (see requireHubCreator).
+      await requireHubCreator(ctx, "Only the hub creator can delete this hub.");
       // One transaction (supported by the drizzle/libsql client, including
       // the HTTP client production uses), so the hub is either fully
       // deleted or fully kept — never half-gone. Child rows first, then
@@ -2536,7 +2554,7 @@ export const Actions = {
 
   setHomeHubLayout: defineAction({
     description:
-      "Saves the Home Hub card layout from Settings: the order cards appear in and which cards are removed (hidden) from the Home Hub. Removing a card only hides it — its data stays in its own tab and the card can be added back.",
+      "Saves the Home Hub card layout from Settings: the order cards appear in and which cards are hidden from the Home Hub. Hiding a card only hides it — its data stays in its own tab and the card can be added back. Only the hub creator can change the layout.",
     request: z.object({
       order: z.array(homeHubSectionId).min(1).max(10),
       hidden: z.array(homeHubSectionId).max(10).default([]),
@@ -2544,6 +2562,7 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
+      await requireHubCreator(ctx, "Only the hub creator can change the Home Hub layout.");
       // Dedupe order and append any missing sections in default order so
       // a partial client list can never lose a card permanently.
       const seen = new Set<string>();
@@ -2578,11 +2597,12 @@ export const Actions = {
 
   resetHomeHubLayout: defineAction({
     description:
-      "Resets the Home Hub to its default card order with every card shown again, clearing any layout saved from Settings.",
+      "Resets the Home Hub to its default card order with every card shown again, clearing any layout saved from Settings. Only the hub creator can reset the layout.",
     request: z.object({}),
     response: okResponse,
     async handler(ctx): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
+      await requireHubCreator(ctx, "Only the hub creator can change the Home Hub layout.");
       await db.delete(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "home_hub_layout")));
       ctx.invalidateQueries();
       return { ok: true };
