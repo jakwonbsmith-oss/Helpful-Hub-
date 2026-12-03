@@ -47,6 +47,29 @@ export const passwordResetCodes = sqliteTable("password_reset_codes", {
     .$defaultFn(() => new Date()),
 });
 
+/** One row per emailed verification code. Only the SHA-256 hash of the
+    6-digit code is stored — the plain code is never saved. Codes expire
+    after 15 minutes, are single-use, and die after 5 wrong attempts. */
+export const emailVerificationCodes = sqliteTable("email_verification_codes", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  email: text("email").notNull(), // lowercased
+  codeHash: text("code_hash").notNull(),
+  expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+  used: integer("used").notNull().default(0),
+  attempts: integer("attempts").notNull().default(0),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+/** One row per email that proved it owns the inbox recently — a verified
+    code within the last 30 minutes. Registration consumes the row, so a
+    proof can only ever create one account. */
+export const verifiedEmails = sqliteTable("verified_emails", {
+  email: text("email").primaryKey(), // lowercased
+  verifiedAt: integer("verified_at", { mode: "timestamp_ms" }).notNull(),
+});
+
 export const familyMembers = sqliteTable("family_members", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   householdId: integer("household_id").notNull(),
@@ -251,6 +274,9 @@ export const accounts = sqliteTable("accounts", {
   email: text("email").notNull(), // stored lowercased; unique index in migration
   passwordHash: text("password_hash").notNull(),
   passwordSalt: text("password_salt").notNull(),
+  /** 1 when the email was verified (a 6-digit code, or Google sign-in).
+      Accounts created before verification existed were backfilled to 1. */
+  emailVerified: integer("email_verified").notNull().default(0),
   role: text("role", { enum: ["owner", "member"] }).notNull().default("member"),
   invitedByName: text("invited_by_name"), // null for the owner / direct sign-ups
   createdAt: integer("created_at", { mode: "timestamp_ms" })
