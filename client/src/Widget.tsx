@@ -9,6 +9,7 @@ money,
 reminderOccurrences,
 todayKey,
 unpaidDueOccurrences,
+type HubEvent,
 } from "./hub";
 import { widgetId, widgetSize } from "./spaceTarget";
 
@@ -51,11 +52,20 @@ export function Widget() {
 
   const dayEvents = (data?.events ?? [])
     .filter((e) => e.date === today)
-    .sort((a, b) => a.time.localeCompare(b.time));
+    // All-day events have no time — they sort first, like everywhere else.
+    .sort((a, b) => (a.time ?? "").localeCompare(b.time ?? ""));
   const nowTime = new Date();
   const nowStr = `${String(nowTime.getHours()).padStart(2, "0")}:${String(nowTime.getMinutes()).padStart(2, "0")}`;
   const nextEvent =
-    dayEvents.find((e) => e.time >= nowStr) ?? dayEvents[0];
+    dayEvents.find((e) => e.time != null && e.time >= nowStr) ?? dayEvents[0];
+  // The color comes from the attendees — each person in their own color,
+  // or the household color when nobody is checked (whole household).
+  const eventColors = (e: HubEvent): string[] => {
+    const attendeeColors = (data?.members ?? [])
+      .filter((m) => e.attendeeIds.includes(m.id))
+      .map((m) => m.color);
+    return attendeeColors.length > 0 ? attendeeColors : [data?.householdColor ?? "#38BDF8"];
+  };
   const openChores = (data?.chores ?? []).filter(
     (c) => !c.done && c.dueDate <= today,
   ).length;
@@ -124,13 +134,13 @@ export function Widget() {
             {nextEvent ? (
               <div className="min-w-0">
                 <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">
-                  {nextEvent.time >= nowStr && dayEvents.some((e) => e.time >= nowStr)
+                  {nextEvent.time != null && nextEvent.time >= nowStr && dayEvents.some((e) => e.time != null && e.time >= nowStr)
                     ? "Up next"
                     : "Today"}
                 </p>
                 <p className="truncate text-base leading-snug font-black">{nextEvent.title}</p>
                 <p className="text-sm font-bold text-[var(--dim)] tnum">
-                  {formatTime(nextEvent.time)} · {dayEvents.length} event
+                  {nextEvent.allDay ? "All day" : formatTime(nextEvent.time ?? "")} · {dayEvents.length} event
                   {dayEvents.length === 1 ? "" : "s"} today
                 </p>
               </div>
@@ -167,13 +177,14 @@ export function Widget() {
                     key={e.id}
                     className="flex items-center gap-2 rounded-xl bg-[var(--surface-2)] px-2.5 py-1.5"
                   >
-                    <span
-                      className="h-2 w-2 shrink-0 rounded-full"
-                      style={{ backgroundColor: e.color }}
-                    />
+                    <span className="flex shrink-0 items-center gap-0.5">
+                      {eventColors(e).map((c, i) => (
+                        <span key={i} className="h-2 w-2 rounded-full" style={{ backgroundColor: c }} />
+                      ))}
+                    </span>
                     <span className="min-w-0 flex-1 truncate text-sm font-bold">{e.title}</span>
                     <span className="shrink-0 text-xs font-bold text-[var(--dim)] tnum">
-                      {formatTime(e.time)}
+                      {e.allDay ? "All day" : formatTime(e.time ?? "")}
                     </span>
                   </li>
                 ))}
