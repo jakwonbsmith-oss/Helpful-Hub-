@@ -2729,25 +2729,25 @@ function CalendarTab({
             ) : null}
           </div>
         )}
-        <div className="mt-3 flex flex-wrap gap-2">
+        <div className="mt-3 flex flex-col gap-2">
           <button
             type="button"
             onClick={() => setSheet({ kind: "event", date: selectedDay })}
-            className="flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 font-black text-white"
+            className="flex w-full items-center justify-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 font-black text-white"
           >
             <Plus size={18} strokeWidth={3} /> Add Event
           </button>
           <button
             type="button"
             onClick={() => setSheet({ kind: "bill" })}
-            className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 font-black"
+            className="flex w-full items-center justify-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 font-black"
           >
             <Receipt size={16} style={{ color: BILL_TEAL }} /> Add Bill
           </button>
           <button
             type="button"
             onClick={() => setSheet({ kind: "autoTask", date: selectedDay })}
-            className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 font-black"
+            className="flex w-full items-center justify-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 font-black"
           >
             <Wrench size={16} style={{ color: AUTO_AMBER }} /> Add Auto Service
           </button>
