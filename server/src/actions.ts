@@ -430,6 +430,33 @@ function newResetCode(): string {
   crypto.getRandomValues(arr);
   return String(100000 + (arr[0]! % 900000));
 }
+
+/** A verified-email proof stays good for 30 minutes after the code is
+    entered — long enough to finish the sign-up form, short enough that
+    a stale proof can't create an account later. */
+const VERIFIED_EMAIL_TTL_MS = 30 * 60 * 1000;
+/** Throws unless the email has a fresh verified-email proof (see
+    verifyEmailCode). Registration consumes the proof, so it can only
+    ever create one account. */
+async function requireVerifiedEmail(ctx: Ctx, email: string): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.verifiedEmails)
+    .where(eq(schema.verifiedEmails.email, email));
+  const row = rows[0];
+  if (!row || row.verifiedAt.getTime() < Date.now() - VERIFIED_EMAIL_TTL_MS) {
+    throw new Error("Please verify your email first — we sent you a 6-digit code.");
+  }
+}
+/** Consumes a verified-email proof after the account it verified was
+    created. Call only after the account row exists, so a failed
+    sign-up leaves the proof in place and the person can retry without
+    verifying again. */
+async function consumeVerifiedEmail(ctx: Ctx, email: string): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  await db.delete(schema.verifiedEmails).where(eq(schema.verifiedEmails.email, email));
+}
 function normaliseInviteCode(v: string): string {
   return v.trim().toUpperCase().replace(/[\s_]+/g, "-");
 }
@@ -481,6 +508,9 @@ async function createAccountRow(
     invitedByName: string | null;
     householdId: number;
     role: "owner" | "member";
+    /** Set for accounts whose email was verified (a 6-digit code, or
+        Google sign-in). Defaults to 0 — unverified. */
+    emailVerified?: boolean;
   },
 ): Promise<z.infer<typeof authResponse>> {
   const db = ctx.db<typeof schema>();
@@ -504,6 +534,7 @@ async function createAccountRow(
       email,
       passwordHash,
       passwordSalt: salt,
+      emailVerified: args.emailVerified ? 1 : 0,
       role: args.role,
       invitedByName: args.invitedByName,
       lastLoginAt: new Date(),
@@ -805,7 +836,7 @@ export const Actions = {
 
   registerAccount: defineAction({
     description:
-      "Creates a new login account — and a brand-new, empty household for it (name, email, password). The account becomes the owner of its own hub, so nobody else's household is ever visible. To join a hub someone already made, use an invite code instead. Fails if the email already has an account.",
+      "Creates a new login account — and a brand-new, empty household for it (name, email, password). The account becomes the owner of its own hub, so nobody else's household is ever visible. To join a hub someone already made, use an invite code instead. The email must have been verified first with a 6-digit code (see requestEmailVerification) — the proof is consumed when the account is created. Fails if the email already has an account.",
     request: z.object({
       name: z.string().trim().min(2).max(60),
       email: z.string().trim().email().max(200),
@@ -813,10 +844,16 @@ export const Actions = {
     }),
     response: authResponse,
     async handler(ctx, args): Promise<z.infer<typeof authResponse>> {
+      // Email verification first — no proof, no account, and no
+      // household is created for a sign-up that can't finish.
+      const email = normaliseEmail(args.email);
+      await requireVerifiedEmail(ctx, email);
       // Creating an account starts a new household — it never joins
       // anyone else's hub.
       const householdId = await createHousehold(ctx, null);
-      return createAccountRow(ctx, { ...args, invitedByName: null, householdId, role: "owner" });
+      const account = await createAccountRow(ctx, { ...args, invitedByName: null, householdId, role: "owner", emailVerified: true });
+      await consumeVerifiedEmail(ctx, email);
+      return account;
     },
   }),
 
@@ -874,7 +911,7 @@ export const Actions = {
       if (account) {
         await db
           .update(schema.accounts)
-          .set({ lastLoginAt: new Date() })
+          .set({ lastLoginAt: new Date(), emailVerified: 1 })
           .where(eq(schema.accounts.id, account.id));
         ctx.invalidateQueries();
         const sessionToken = await createSession(ctx.db(), account.id);
@@ -888,6 +925,8 @@ export const Actions = {
         invitedByName: null,
         householdId,
         role: "owner",
+        // Google already verified this email address — no code needed.
+        emailVerified: true,
       });
     },
   }),
@@ -899,6 +938,114 @@ export const Actions = {
     response: okResponse,
     async handler(ctx: Ctx): Promise<z.infer<typeof okResponse>> {
       await deleteSession(ctx.db(), ctx.sessionToken);
+      return { ok: true };
+    },
+  }),
+
+  requestEmailVerification: defineAction({
+    description:
+      "Emails a 6-digit verification code to an email that doesn't have an account yet, so sign-up can prove the address is real before the account is created. The code expires in 15 minutes and is single-use. Fails if the email already has an account.",
+    request: z.object({ email: z.string().trim().email().max(200) }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const email = normaliseEmail(args.email);
+      const existing = await db
+        .select()
+        .from(schema.accounts)
+        .where(eq(schema.accounts.email, email));
+      if (existing[0]) {
+        throw new Error("That email already has an account — sign in instead.");
+      }
+      // A fresh code replaces any earlier unused one for this email.
+      await db
+        .update(schema.emailVerificationCodes)
+        .set({ used: 1 })
+        .where(
+          and(
+            eq(schema.emailVerificationCodes.email, email),
+            eq(schema.emailVerificationCodes.used, 0),
+          ),
+        );
+      const code = newResetCode();
+      const codeHash = await sha256Hex(code);
+      await db.insert(schema.emailVerificationCodes).values({
+        email,
+        codeHash,
+        expiresAt: new Date(Date.now() + RESET_CODE_TTL_MS),
+      });
+      // If email sending isn't configured this throws a clear error — the
+      // code row stays, but nothing was sent, so a fresh code is needed
+      // once sending is set up.
+      await sendMail({
+        to: email,
+        subject: "Your Helpful Hub verification code",
+        text: [
+          `Hi,`,
+          ``,
+          `Your Helpful Hub verification code is: ${code}`,
+          ``,
+          `Enter it on the sign-in page within 15 minutes to verify your email address and finish creating your account. If you don't see it, check your spam folder. If you didn't ask for this, just ignore this email — no account has been created.`,
+        ].join("\n"),
+      });
+      return { ok: true };
+    },
+  }),
+
+  verifyEmailCode: defineAction({
+    description:
+      "Checks a 6-digit verification code emailed by requestEmailVerification. The code expires after 15 minutes, is single-use, and dies after 5 wrong attempts. On success the email is marked verified for 30 minutes, so registerAccount or joinWithInvite can create the account.",
+    request: z.object({
+      email: z.string().trim().email().max(200),
+      code: z.string().trim().min(6).max(6),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const email = normaliseEmail(args.email);
+      const code = args.code.trim();
+      const rows = await db
+        .select()
+        .from(schema.emailVerificationCodes)
+        .where(
+          and(
+            eq(schema.emailVerificationCodes.email, email),
+            eq(schema.emailVerificationCodes.used, 0),
+          ),
+        )
+        .orderBy(desc(schema.emailVerificationCodes.id))
+        .limit(1);
+      const record = rows[0];
+      if (!record) {
+        throw new Error("That code isn't valid — check it and try again, or ask for a new code.");
+      }
+      if (record.expiresAt.getTime() < Date.now()) {
+        throw new Error("That code has expired — ask for a new one.");
+      }
+      if (record.attempts >= RESET_CODE_MAX_ATTEMPTS) {
+        throw new Error("Too many wrong tries for that code — ask for a new one.");
+      }
+      const codeHash = await sha256Hex(code);
+      if (codeHash !== record.codeHash) {
+        await db
+          .update(schema.emailVerificationCodes)
+          .set({ attempts: record.attempts + 1 })
+          .where(eq(schema.emailVerificationCodes.id, record.id));
+        throw new Error("That code doesn't match — check it and try again.");
+      }
+      await db.transaction(async (tx) => {
+        await tx
+          .update(schema.emailVerificationCodes)
+          .set({ used: 1 })
+          .where(eq(schema.emailVerificationCodes.id, record.id));
+        await tx
+          .delete(schema.verifiedEmails)
+          .where(eq(schema.verifiedEmails.email, email));
+        await tx.insert(schema.verifiedEmails).values({
+          email,
+          verifiedAt: new Date(),
+        });
+      });
       return { ok: true };
     },
   }),
@@ -1123,7 +1270,7 @@ export const Actions = {
 
   joinWithInvite: defineAction({
     description:
-      "Joins the inviter's household with an invite code: creates the invited person's own login account in that household, marks the invite accepted (recording who joined), and returns the new account so they are signed in. This is what closes the invite loop — once in, they can create invites of their own.",
+      "Joins the inviter's household with an invite code: creates the invited person's own login account in that household, marks the invite accepted (recording who joined), and returns the new account so they are signed in. This is what closes the invite loop — once in, they can create invites of their own. The email must have been verified first with a 6-digit code (see requestEmailVerification) — the proof is consumed when the account is created.",
     request: z.object({
       code: z.string().trim().min(1).max(20),
       name: z.string().trim().min(2).max(60),
@@ -1148,6 +1295,9 @@ export const Actions = {
       if (invite.status === "revoked") {
         throw new Error("That invite was cancelled. Ask the person who invited you for a new code.");
       }
+      // Email verification first — no proof, no account.
+      const email = normaliseEmail(args.email);
+      await requireVerifiedEmail(ctx, email);
       // The new account joins the inviter's household — it never starts
       // a household of its own.
       const account = await createAccountRow(ctx, {
@@ -1157,6 +1307,7 @@ export const Actions = {
         invitedByName: invite.createdByName,
         householdId: invite.householdId,
         role: "member",
+        emailVerified: true,
       });
       await db
         .update(schema.invites)
@@ -1167,6 +1318,7 @@ export const Actions = {
           acceptedAt: new Date(),
         })
         .where(eq(schema.invites.id, invite.id));
+      await consumeVerifiedEmail(ctx, email);
       ctx.invalidateQueries();
       return account;
     },
