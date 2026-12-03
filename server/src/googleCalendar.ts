@@ -547,18 +547,26 @@ export type HubEventRow = {
   id: number;
   title: string;
   date: string;
-  time: string;
+  time: string | null;
+  allDay: boolean;
   notes: string;
   googleEventId: string | null;
 };
 
 function googleEventBody(event: HubEventRow): Record<string, unknown> {
-  const startMs = chicagoWallToUtcMs(event.date, event.time);
   const body: Record<string, unknown> = {
     summary: event.title,
-    start: { dateTime: new Date(startMs).toISOString(), timeZone: HOUSEHOLD_TIME_ZONE },
-    end: { dateTime: new Date(startMs + 60 * 60 * 1000).toISOString(), timeZone: HOUSEHOLD_TIME_ZONE },
   };
+  if (event.allDay || !event.time) {
+    // All-day on Google is a plain date, not a dateTime — and the end
+    // date is exclusive, so it runs to the next day.
+    body.start = { date: event.date };
+    body.end = { date: addDaysKey(event.date, 1) };
+  } else {
+    const startMs = chicagoWallToUtcMs(event.date, event.time);
+    body.start = { dateTime: new Date(startMs).toISOString(), timeZone: HOUSEHOLD_TIME_ZONE };
+    body.end = { dateTime: new Date(startMs + 60 * 60 * 1000).toISOString(), timeZone: HOUSEHOLD_TIME_ZONE };
+  }
   if (event.notes?.trim()) body.description = event.notes.trim().slice(0, 300);
   return body;
 }
