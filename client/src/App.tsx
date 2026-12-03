@@ -5751,10 +5751,6 @@ function BillSheet({
             onChange={(e) => setStartMonth(e.target.value)}
             className={inputCls}
           />
-          <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
-            The bill only shows up on the Hub and Calendar and counts toward
-            totals from {startMonth ? formatMonthLong(startMonth) : "this month"} onward.
-          </p>
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
