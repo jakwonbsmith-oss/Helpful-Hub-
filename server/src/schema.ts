@@ -361,9 +361,10 @@ export const googleCalendarConnections = sqliteTable("google_calendar_connection
     .$defaultFn(() => new Date()),
 });
 
-/** One row per imported Google Calendar event, visible only to the
-    account that connected the calendar. googleEventId is the Google
-    event id (for a recurring series, the per-instance id), so a
+/** One row per imported Google Calendar event, shared with the whole
+    household — every member sees every connected calendar's events,
+    labeled with the name of the account that connected it. googleEventId
+    is the Google event id (for a recurring series, the per-instance id), so a
     re-import upserts instead of duplicating. lastSeenAt marks the last
     import that returned the event — anything not seen is pruned, so
     events deleted on Google disappear from the hub too. All-day events
