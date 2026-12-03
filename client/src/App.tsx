@@ -5615,6 +5615,7 @@ function BillSheet({
   );
   const [shared, setShared] = useState(initial?.shared ?? true);
   const [dueDay, setDueDay] = useState<string>(initial?.dueDay ? String(initial.dueDay) : "");
+  const [reminderTime, setReminderTime] = useState<string>(initial?.reminderTime ?? "09:00");
   const [startMonth, setStartMonth] = useState<string>(
     initial ? billStartMonth(initial) : monthOf(todayKey()),
   );
@@ -5641,8 +5642,12 @@ function BillSheet({
       return;
     }
     const due = dueDay ? Number(dueDay) : null;
-    if (due != null && (!Number.isInteger(due) || due < 1 || due > 31)) {
-      setError("Due day must be between 1 and 31.");
+    if (due == null || !Number.isInteger(due) || due < 1 || due > 31) {
+      setError("Enter a due day from 1 to 31.");
+      return;
+    }
+    if (reminderTime && !/^\d{2}:\d{2}$/.test(reminderTime)) {
+      setError("Pick a reminder time.");
       return;
     }
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(startMonth)) {
@@ -5666,6 +5671,7 @@ function BillSheet({
       memberId: memberId ? Number(memberId) : null,
       shared,
       dueDay: due,
+      reminderTime: reminderTime || null,
       startMonth,
     };
     if (initial) {
@@ -5711,13 +5717,25 @@ function BillSheet({
             />
           </div>
           <div>
-            <label htmlFor="bill-due" className={labelCls}>Due day (optional)</label>
+            <label htmlFor="bill-due" className={labelCls}>Due day</label>
             <input
               id="bill-due"
               inputMode="numeric"
               value={dueDay}
               onChange={(e) => setDueDay(e.target.value)}
               placeholder="1–31"
+              className={inputCls}
+            />
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label htmlFor="bill-reminder-time" className={labelCls}>Reminder time</label>
+            <input
+              id="bill-reminder-time"
+              type="time"
+              value={reminderTime}
+              onChange={(e) => setReminderTime(e.target.value)}
               className={inputCls}
             />
           </div>
@@ -5775,7 +5793,7 @@ function BillSheet({
             <StagedRemindersField value={stagedReminders} onChange={setStagedReminders} />
           )
         ) : (
-          <p className="text-sm font-semibold text-[var(--dim)]">Add a due day above to set reminders for this bill — they ring from 9:00 AM on the due day each month.</p>
+          <p className="text-sm font-semibold text-[var(--dim)]">Add a due day above to set reminders for this bill — they ring on the due day each month at the reminder time.</p>
         )}
         {error ? <p className="text-sm font-bold text-red-400">{error}</p> : null}
         <button type="submit" className="rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-white">
