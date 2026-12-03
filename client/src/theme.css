@@ -20,9 +20,11 @@
   --font-sans: "Nunito", "Segoe UI", system-ui, sans-serif;
 }
 
-/* Helpful Hub is a dark navy blue design: very dark navy backgrounds,
-   near-black navy surfaces, and a bright blue accent. The sun/moon toggle in the
-   top bar switches to a light navy-tinted theme via [data-theme="light"]. */
+/* Helpful Hub themes: dark navy blue by default (very dark navy
+   backgrounds, near-black navy surfaces, bright blue accent) and a light
+   navy-tinted theme via [data-theme="light"] on <html>. Which one shows is
+   the theme setting (System / Dark / Light, see theme.ts); the toggle in
+   the top bar flips between Dark and Light. */
 :root {
   color-scheme: dark;
   --bg: #020814;
@@ -54,6 +56,16 @@
   --accent: #1d4ed8;
   --accent-ink: #ffffff;
 }
+
+/* Light theme: Tailwind's pastel status colors (red-400, teal-400,
+   amber-400…) are readable on dark navy but wash out on white surfaces,
+   so darken them while the light theme is active. These rules are
+   unlayered, so they win over Tailwind's layered utilities. */
+[data-theme="light"] .text-red-400 { color: #dc2626; }
+[data-theme="light"] .text-red-300 { color: #b91c1c; }
+[data-theme="light"] .text-teal-400 { color: #0f766e; }
+[data-theme="light"] .text-teal-300 { color: #0f766e; }
+[data-theme="light"] .text-amber-400 { color: #b45309; }
 
 body {
   font-family: var(--font-sans);
