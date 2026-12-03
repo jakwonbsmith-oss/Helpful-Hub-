@@ -3,6 +3,7 @@ import { CloudSun, Home, ListChecks, Receipt, UtensilsCrossed } from "lucide-rea
 import { api } from "./api";
 import {
 MEAL_SLOTS,
+displayEventsOnDay,
 formatDayShort,
 formatTime,
 money,
@@ -50,10 +51,14 @@ export function Widget() {
   const today = todayKey();
   const data = hub.data;
 
-  const dayEvents = (data?.events ?? [])
-    .filter((e) => e.date === today)
-    // All-day events have no time — they sort first, like everywhere else.
-    .sort((a, b) => (a.time ?? "").localeCompare(b.time ?? ""));
+  // Hub events for today — recurring rules expand into today's
+  // occurrence, like everywhere else (see displayEventsOnDay).
+  const dayEvents = data
+    ? displayEventsOnDay(data, today)
+        .filter((d) => d.source === "hub")
+        .map((d) => d.event)
+        .sort((a, b) => (a.time ?? "").localeCompare(b.time ?? ""))
+    : [];
   const nowTime = new Date();
   const nowStr = `${String(nowTime.getHours()).padStart(2, "0")}:${String(nowTime.getMinutes()).padStart(2, "0")}`;
   const nextEvent =
