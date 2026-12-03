@@ -104,6 +104,7 @@ formatDayShort,
 formatMonthLong,
 formatTime,
 formatWeekRange,
+homeDayKey,
 mondayOf,
 money,
 moneyExact,
@@ -1949,18 +1950,12 @@ function AutoMaintenanceCard({
 
 function HomeTab({
   data,
-  weekStart,
-  selectedDay,
   onSelectDay,
-  onShiftWeek,
   setSheet,
   goTab,
 }: {
   data: HubData;
-  weekStart: string;
-  selectedDay: string;
   onSelectDay: (d: string) => void;
-  onShiftWeek: (dir: number) => void;
   setSheet: (s: Sheet) => void;
   goTab: (t: Tab) => void;
 }) {
@@ -1968,20 +1963,38 @@ function HomeTab({
     api.toggleChore(args),
   );
   const today = todayKey();
-  const isToday = selectedDay === today;
+  // Home Hub day: today until 9:00 PM, then tomorrow. HomeTab remounts
+  // every time the user comes home, so this resets on every visit — the
+  // Home Hub never stays stuck on a day tapped in the calendar. Tapping
+  // a day in the week strip or Week Ahead just peeks at that day.
+  const [viewDay, setViewDay] = useState(() => homeDayKey());
+  const tomorrow = addDays(today, 1);
+  const isCurrent = viewDay === today || viewDay === tomorrow;
+  const scheduleTitle =
+    viewDay === today
+      ? "Today's Schedule"
+      : viewDay === tomorrow
+        ? "Tomorrow's Schedule"
+        : `${dowLong(viewDay)}'s Schedule`;
+  const mealTitle =
+    viewDay === today
+      ? "Today's Meal Plan"
+      : viewDay === tomorrow
+        ? "Tomorrow's Meal Plan"
+        : `${dowLong(viewDay)}'s Meal Plan`;
 
-  const dayEvents = displayEventsOnDay(data, selectedDay);
-  const dayMeals = data.meals.filter((m) => m.date === selectedDay);
-  // Bills due on the selected day, plus — when looking at today — every
-  // overdue unpaid bill carried over from its due date until marked paid.
-  const dayBillOccs: BillOccurrence[] = billsDueOn(data.bills, selectedDay).map((bill) => ({
+  const dayEvents = displayEventsOnDay(data, viewDay);
+  const dayMeals = data.meals.filter((m) => m.date === viewDay);
+  // Bills due on the shown day, plus — when looking at today or tomorrow —
+  // every overdue unpaid bill carried over from its due date until marked paid.
+  const dayBillOccs: BillOccurrence[] = billsDueOn(data.bills, viewDay).map((bill) => ({
     bill,
-    dueKey: selectedDay,
-    monthKey: monthOf(selectedDay),
-    paid: isBillPaid(data.billPayments, bill.id, monthOf(selectedDay)),
-    overdue: selectedDay < today && !isBillPaid(data.billPayments, bill.id, monthOf(selectedDay)),
+    dueKey: viewDay,
+    monthKey: monthOf(viewDay),
+    paid: isBillPaid(data.billPayments, bill.id, monthOf(viewDay)),
+    overdue: viewDay < today && !isBillPaid(data.billPayments, bill.id, monthOf(viewDay)),
   }));
-  const overdueCarry: BillOccurrence[] = isToday
+  const overdueCarry: BillOccurrence[] = isCurrent
     ? unpaidDueOccurrences(data.bills, data.billPayments, today).filter(
         (o) => o.dueKey < today,
       )
@@ -1989,9 +2002,9 @@ function HomeTab({
   // Auto service due on the selected day, plus — when looking at today —
   // every overdue open service carried over until it is checked off.
   const dayAuto = (data.autoTasks ?? [])
-    .filter((t) => t.dueDate === selectedDay)
+    .filter((t) => t.dueDate === viewDay)
     .sort((a, b) => Number(a.done) - Number(b.done) || a.title.localeCompare(b.title));
-  const overdueAutoCarry: AutoTask[] = isToday
+  const overdueAutoCarry: AutoTask[] = isCurrent
     ? (data.autoTasks ?? [])
         .filter((t) => !t.done && t.dueDate < today)
         .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
@@ -2013,7 +2026,7 @@ function HomeTab({
   ].sort((a, b) => a.time.localeCompare(b.time));
 
   const priorityChores = data.chores
-    .filter((c) => !c.done && (c.priority === "high" || c.dueDate <= selectedDay))
+    .filter((c) => !c.done && (c.priority === "high" || c.dueDate <= viewDay))
     .sort((a, b) => {
       if (a.priority !== b.priority) return a.priority === "high" ? -1 : 1;
       return a.dueDate.localeCompare(b.dueDate);
@@ -2036,7 +2049,7 @@ function HomeTab({
   const budget = data.monthlyBudgetCents;
   const pct = budget && budget > 0 ? Math.min(100, Math.round((spent / budget) * 100)) : 0;
 
-  const days = weekKeys(weekStart);
+  const days = weekKeys(mondayOf(viewDay));
   const homeLayout = resolveHomeHubLayout(data.homeHubOrder, data.homeHubHidden);
   const homeHidden = new Set<HomeHubSectionId>(homeLayout.hidden);
   const homeOrder = (id: HomeHubSectionId) => homeLayout.order.indexOf(id);
@@ -2051,7 +2064,7 @@ function HomeTab({
         </p>
         <button
           type="button"
-          onClick={() => setSheet({ kind: "event", date: selectedDay })}
+          onClick={() => setSheet({ kind: "event", date: viewDay })}
           className="mt-3 flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 font-black text-white"
         >
           <Plus size={18} strokeWidth={3} /> Add Event
@@ -2085,22 +2098,25 @@ function HomeTab({
       <div style={{ order: homeOrder("week") }} className={homeHidden.has("week") ? "hidden" : ""}>
         <WeekStrip
           data={data}
-          weekStart={weekStart}
-          selectedDay={selectedDay}
-          onSelectDay={onSelectDay}
-          onShiftWeek={onShiftWeek}
+          weekStart={mondayOf(viewDay)}
+          selectedDay={viewDay}
+          onSelectDay={setViewDay}
+          onShiftWeek={(dir) => setViewDay((prev) => addDays(prev, dir * 7))}
         />
       </div>
 
       <div style={{ order: homeOrder("schedule") }} className={homeHidden.has("schedule") ? "hidden" : ""}>
       <Card
-        title={isToday ? "Today's Schedule" : `${dowLong(selectedDay)}'s Schedule`}
+        title={scheduleTitle}
         actionLabel="Calendar"
-        onAction={() => goTab("calendar")}
+        onAction={() => {
+          onSelectDay(viewDay);
+          goTab("calendar");
+        }}
       >
         {rows.length === 0 && dayBillOccs.length === 0 && overdueCarry.length === 0 && dayAuto.length === 0 && overdueAutoCarry.length === 0 ? (
           <p className="text-[var(--dim)]">
-            Nothing planned for {relativeDayLabel(selectedDay).toLowerCase()} yet — tap
+            Nothing planned for {relativeDayLabel(viewDay).toLowerCase()} yet — tap
             Add Event to put something on the board.
           </p>
         ) : (
@@ -2180,7 +2196,7 @@ function HomeTab({
                 <li key={`m${r.slot}`}>
                   <button
                     type="button"
-                    onClick={() => setSheet({ kind: "meal", date: selectedDay, slot: r.slot })}
+                    onClick={() => setSheet({ kind: "meal", date: viewDay, slot: r.slot })}
                     className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
                   >
                     <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--accent)]" />
@@ -2202,7 +2218,7 @@ function HomeTab({
 
       <div style={{ order: homeOrder("meals") }} className={homeHidden.has("meals") ? "hidden" : ""}>
       <Card
-        title={isToday ? "Today's Meal Plan" : `${dowLong(selectedDay)}'s Meal Plan`}
+        title={mealTitle}
         actionLabel="Planner"
         onAction={() => goTab("meals")}
       >
@@ -2213,7 +2229,7 @@ function HomeTab({
               <li key={slot}>
                 <button
                   type="button"
-                  onClick={() => setSheet({ kind: "meal", date: selectedDay, slot })}
+                  onClick={() => setSheet({ kind: "meal", date: viewDay, slot })}
                   className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
                 >
                   <span className="w-20 shrink-0 font-bold text-[var(--dim)]">{label}</span>
@@ -2295,7 +2311,7 @@ function HomeTab({
               <li key={d}>
                 <button
                   type="button"
-                  onClick={() => onSelectDay(d)}
+                  onClick={() => setViewDay(d)}
                   className="flex w-full items-baseline gap-3 py-2 text-left"
                 >
                   <span
@@ -6723,10 +6739,7 @@ export function App() {
             {tab === "home" && (
               <HomeTab
                 data={data}
-                weekStart={weekStart}
-                selectedDay={selectedDay}
                 onSelectDay={selectDay}
-                onShiftWeek={shiftWeek}
                 setSheet={setSheet}
                 goTab={setTab}
               />
