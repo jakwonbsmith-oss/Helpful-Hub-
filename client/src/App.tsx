@@ -111,6 +111,8 @@ CHORE_RECURRENCE_OPTIONS,
 WEEKDAY_LABELS,
 choreRecurrenceLabel,
 parseRecurrenceDays,
+displayEventsOnDay,
+GOOGLE_EVENT_COLOR,
 HOME_HUB_SECTIONS,
 menuTabsHiddenBySections,
 resolveHomeHubLayout,
@@ -122,6 +124,7 @@ type Bill,
 type BillOccurrence,
 type Chore,
 type Expense,
+type GoogleCalendarEvent,
 type HubData,
 type HubEvent,
 type HubList,
@@ -611,7 +614,7 @@ function WeekStrip({
       </div>
       <div className="grid grid-cols-7 gap-1">
         {days.map((d) => {
-          const dayEvents = data.events.filter((e) => e.date === d);
+          const dayEvents = displayEventsOnDay(data, d);
           const dayMeals = data.meals.filter((m) => m.date === d);
           const openChores = data.chores.filter((c) => !c.done && c.dueDate === d).length;
           const dayBills = billsDueOn(data.bills, d).filter(
@@ -645,7 +648,7 @@ function WeekStrip({
               <span className="flex h-2 items-center gap-0.5">
                 {dayEvents.slice(0, 3).map((e) => (
                   <span
-                    key={e.id}
+                    key={e.key}
                     className="h-1.5 w-1.5 rounded-full"
                     style={{ backgroundColor: e.color }}
                   />
@@ -1420,7 +1423,7 @@ function HomeTab({
   const today = todayKey();
   const isToday = selectedDay === today;
 
-  const dayEvents = data.events.filter((e) => e.date === selectedDay);
+  const dayEvents = displayEventsOnDay(data, selectedDay);
   const dayMeals = data.meals.filter((m) => m.date === selectedDay);
   // Bills due on the selected day, plus — when looking at today — every
   // overdue unpaid bill carried over from its due date until marked paid.
@@ -1448,9 +1451,14 @@ function HomeTab({
     : [];
   type Row =
     | { kind: "event"; time: string; event: HubEvent }
+    | { kind: "googleEvent"; time: string; googleEvent: GoogleCalendarEvent }
     | { kind: "meal"; time: string; slot: MealSlot; dish: string };
   const rows: Row[] = [
-    ...dayEvents.map((event): Row => ({ kind: "event", time: event.time, event })),
+    ...dayEvents.map((d): Row =>
+      d.source === "hub"
+        ? { kind: "event", time: d.time, event: d.event }
+        : { kind: "googleEvent", time: d.time ?? "", googleEvent: d.googleEvent },
+    ),
     ...dayMeals.map((m): Row => {
       const meta = MEAL_SLOTS.find((s) => s.slot === m.slot);
       return { kind: "meal", time: meta?.time ?? "12:00", slot: m.slot, dish: m.dish };
@@ -1603,6 +1611,18 @@ function HomeTab({
                     </span>
                   </button>
                 </li>
+              ) : r.kind === "googleEvent" ? (
+                <li key={`g${r.googleEvent.googleId}`} className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
+                  <span
+                    className="h-2.5 w-2.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: GOOGLE_EVENT_COLOR }}
+                  />
+                  <span className="min-w-0 flex-1 truncate font-bold">{r.googleEvent.title}</span>
+                  <span className="shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-black text-[var(--dim)]">Google</span>
+                  <span className="shrink-0 font-bold text-[var(--dim)] tnum">
+                    {r.googleEvent.allDay ? "All day" : formatTime(r.googleEvent.time ?? "")}
+                  </span>
+                </li>
               ) : (
                 <li key={`m${r.slot}`}>
                   <button
@@ -1709,7 +1729,7 @@ function HomeTab({
       <Card title="The Week Ahead">
         <ul className="flex flex-col divide-y divide-[var(--border)]">
           {days.map((d) => {
-            const evs = data.events.filter((e) => e.date === d);
+            const evs = displayEventsOnDay(data, d);
             const dinner = data.meals.find((m) => m.date === d && m.slot === "dinner");
             const due = data.chores.filter((c) => !c.done && c.dueDate === d).length;
             const dayBillsDue = billsDueOn(data.bills, d).filter(
@@ -1735,7 +1755,7 @@ function HomeTab({
                     {evs.length === 0 && !dinner && due === 0 && dayBillsDue.length === 0 && dayAutoDue.length === 0
                       ? "Nothing planned"
                       : [
-                          ...evs.map((e) => e.title),
+                          ...evs.map((e) => (e.source === "google" ? `${e.title} (Google)` : e.title)),
                           ...(dinner ? [`Dinner: ${dinner.dish}`] : []),
                           ...dayBillsDue.map((b) => `Bill due: ${b.name}`),
                           ...dayAutoDue.map((t) => `Auto due: ${t.title}`),
@@ -1828,7 +1848,7 @@ function CalendarTab({
   const today = todayKey();
   const gridStart = mondayOf(`${monthKey}-01`);
   const cells = Array.from({ length: 42 }, (_, i) => addDays(gridStart, i));
-  const dayEvents = data.events.filter((e) => e.date === selectedDay);
+  const dayEvents = displayEventsOnDay(data, selectedDay);
   const dayMeals = data.meals.filter((m) => m.date === selectedDay);
   const dayChores = data.chores.filter((c) => c.dueDate === selectedDay);
   const dayBillOccs: BillOccurrence[] = billsDueOn(data.bills, selectedDay).map((bill) => ({
@@ -1932,7 +1952,7 @@ function CalendarTab({
         <div className="grid grid-cols-7 gap-1">
           {cells.map((d) => {
             const inMonth = monthOf(d) === monthKey;
-            const evs = data.events.filter((e) => e.date === d);
+            const evs = displayEventsOnDay(data, d);
             const cellBills = billsDueOn(data.bills, d);
             const cellUnpaid = cellBills.filter(
               (b) => !isBillPaid(data.billPayments, b.id, monthOf(d)),
@@ -1966,7 +1986,7 @@ function CalendarTab({
                 <span className="flex h-1.5 gap-0.5">
                   {evs.slice(0, 3).map((e) => (
                     <span
-                      key={e.id}
+                      key={e.key}
                       className="h-1.5 w-1.5 rounded-full"
                       style={{ backgroundColor: selected ? "#ffffff" : e.color }}
                     />
@@ -2083,19 +2103,30 @@ function CalendarTab({
             ) : null}
             {dayEvents.length + dayMeals.length + dayChores.length > 0 ? (
           <ul className="flex flex-col gap-2">
-            {dayEvents.map((e) => (
-              <li key={`e${e.id}`}>
-                <button
-                  type="button"
-                  onClick={() => setSheet({ kind: "event", event: e })}
-                  className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
-                >
-                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: e.color }} />
-                  <span className="min-w-0 flex-1 truncate font-bold">{e.title}</span>
-                  <span className="shrink-0 font-bold text-[var(--dim)] tnum">{formatTime(e.time)}</span>
-                </button>
-              </li>
-            ))}
+            {dayEvents.map((e) =>
+              e.source === "hub" ? (
+                <li key={e.key}>
+                  <button
+                    type="button"
+                    onClick={() => setSheet({ kind: "event", event: e.event })}
+                    className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
+                  >
+                    <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: e.event.color }} />
+                    <span className="min-w-0 flex-1 truncate font-bold">{e.event.title}</span>
+                    <span className="shrink-0 font-bold text-[var(--dim)] tnum">{formatTime(e.event.time)}</span>
+                  </button>
+                </li>
+              ) : (
+                <li key={e.key} className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: GOOGLE_EVENT_COLOR }} />
+                  <span className="min-w-0 flex-1 truncate font-bold">{e.googleEvent.title}</span>
+                  <span className="shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-black text-[var(--dim)]">Google</span>
+                  <span className="shrink-0 font-bold text-[var(--dim)] tnum">
+                    {e.googleEvent.allDay ? "All day" : formatTime(e.googleEvent.time ?? "")}
+                  </span>
+                </li>
+              ),
+            )}
             {dayMeals.map((m) => (
               <li key={`m${m.id}`}>
                 <button
@@ -3217,6 +3248,65 @@ function SettingsTab({
       setPushNote("Couldn't turn push notifications on — try again.");
     }
   };
+  // Google Calendar sync: the caller's own phone calendar. Imported
+  // events are visible only to them — never to the rest of the hub —
+  // and hub events they add are copied to their Google Calendar.
+  const gcal = data.googleCalendar ?? { connected: false, googleEmail: null, lastSyncedAt: null, lastError: null };
+  const [gcalBusy, setGcalBusy] = useState(false);
+  const [gcalNote, setGcalNote] = useState("");
+  const [gcalError, setGcalError] = useState("");
+  const [gcalDisconnectArmed, setGcalDisconnectArmed] = useState(false);
+  const gcalLastSyncedLabel = gcal.lastSyncedAt
+    ? new Date(gcal.lastSyncedAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+    : null;
+  const connectGoogleCalendar = async () => {
+    if (gcalBusy) return;
+    setGcalBusy(true);
+    setGcalError("");
+    setGcalNote("");
+    try {
+      const { url } = await api.getGoogleCalendarAuthUrl({});
+      window.location.href = url;
+    } catch (err) {
+      setGcalBusy(false);
+      setGcalError(err instanceof Error && err.message ? err.message : "Couldn't start the Google connection. Try again.");
+    }
+  };
+  const refreshGoogleCalendar = async () => {
+    if (gcalBusy) return;
+    setGcalBusy(true);
+    setGcalError("");
+    setGcalNote("");
+    try {
+      const res = await api.syncGoogleCalendar({ force: true });
+      setGcalNote(`Synced — ${res.imported} event${res.imported === 1 ? "" : "s"} from Google Calendar.`);
+      await qc.invalidateQueries({ queryKey: ["hub"] });
+    } catch (err) {
+      setGcalError(err instanceof Error && err.message ? err.message : "Couldn't sync with Google Calendar. Try again.");
+    } finally {
+      setGcalBusy(false);
+    }
+  };
+  const disconnectGoogleCalendar = async () => {
+    if (gcalBusy) return;
+    if (!gcalDisconnectArmed) {
+      setGcalDisconnectArmed(true);
+      return;
+    }
+    setGcalBusy(true);
+    setGcalError("");
+    setGcalNote("");
+    try {
+      await api.disconnectGoogleCalendar({});
+      setGcalDisconnectArmed(false);
+      setGcalNote("Google Calendar disconnected — its imported events were removed from the hub.");
+      await qc.invalidateQueries({ queryKey: ["hub"] });
+    } catch (err) {
+      setGcalError(err instanceof Error && err.message ? err.message : "Couldn't disconnect. Try again.");
+    } finally {
+      setGcalBusy(false);
+    }
+  };
   const [deleteArmed, setDeleteArmed] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [deleteError, setDeleteError] = useState("");
@@ -3526,6 +3616,36 @@ function SettingsTab({
           <button type="button" onClick={togglePush} disabled={pushState === "unsupported" || pushState === "busy"} className="shrink-0 rounded-full bg-[var(--surface)] px-4 py-2 font-black disabled:opacity-40">{pushState === "on" ? "On" : "Off"}</button>
         </div>
         <p className="mt-3 text-sm font-semibold text-[var(--dim)]">Reminders ring from the Home Hub — up to 3 per event, chore, bill, or meal. Notifications are on automatically: when a reminder fires, a notification pops up while the hub is open, and anything past due — an unpaid bill, an unfinished chore, or overdue auto service — notifies once a day while it stays past due, even if no reminder was set on it (your browser may ask once to allow them). With push notifications on, those same alerts also reach this phone when the hub is closed. Past-due and due-reminder alerts also show in a Notifications banner at the top of the hub. On iPhone, push only works once Helpful Hub is added to the Home Screen.</p>
+      </section>
+
+      <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+        <h2 className="mb-3 flex items-center gap-2 text-lg font-black"><CalendarDays size={19} className="text-[var(--accent)]" /> Google Calendar</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-3">
+          <div className="min-w-0">
+            <p className="font-black">{gcal.connected ? `Connected — ${gcal.googleEmail}` : "Not connected"}</p>
+            <p className="text-sm font-semibold text-[var(--dim)]">
+              {gcal.connected
+                ? gcalLastSyncedLabel
+                  ? `Last synced ${gcalLastSyncedLabel}`
+                  : "Connected — syncing on the next hub load"
+                : "See your phone calendar events in the hub, and send hub events to your phone."}
+            </p>
+            {gcal.lastError ? <p className="mt-1 text-sm font-bold text-red-400">{gcal.lastError}</p> : null}
+            {gcalNote ? <p className="mt-1 text-sm font-bold text-teal-400">{gcalNote}</p> : null}
+            {gcalError ? <p className="mt-1 text-sm font-bold text-red-400">{gcalError}</p> : null}
+          </div>
+          <div className="flex shrink-0 flex-wrap gap-1">
+            {gcal.connected ? (
+              <>
+                <button type="button" onClick={refreshGoogleCalendar} disabled={gcalBusy} className="flex items-center gap-1.5 rounded-full bg-[var(--surface)] px-4 py-2 font-black disabled:opacity-40"><RefreshCw size={15} /> Refresh</button>
+                <button type="button" onClick={disconnectGoogleCalendar} disabled={gcalBusy} className="rounded-full bg-[var(--surface)] px-4 py-2 font-black text-red-400 disabled:opacity-40">{gcalDisconnectArmed ? "Tap again to disconnect" : "Disconnect"}</button>
+              </>
+            ) : (
+              <button type="button" onClick={connectGoogleCalendar} disabled={gcalBusy} className="rounded-full bg-[var(--accent)] px-4 py-2 font-black text-white disabled:opacity-40">{gcalBusy ? "Opening Google…" : "Connect Google Calendar"}</button>
+            )}
+          </div>
+        </div>
+        <p className="mt-3 text-sm font-semibold text-[var(--dim)]">Your phone events show on the hub calendar and Home Hub with a Google badge, and only you can see them — they are never shared with the rest of the hub. Events you add in the hub are copied to your Google Calendar. Imported events can&apos;t be edited or deleted from the hub; change them in Google Calendar instead, then Refresh here. If you edit a hub event on Google, the hub won&apos;t pick that edit up — the next time you edit it in the hub, the hub&apos;s copy overwrites Google&apos;s.</p>
       </section>
 
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
@@ -4094,6 +4214,10 @@ function EventSheet({
   const [notes, setNotes] = useState(initial?.notes ?? "");
   const [stagedReminders, setStagedReminders] = useState<number[]>([]);
   const [error, setError] = useState("");
+  // The hub save worked but Google refused the mirrored copy — the
+  // sheet stays open on this note instead of closing, so the person
+  // actually sees it (the hub event itself is safe).
+  const [savedNote, setSavedNote] = useState("");
   const qcEvent = useQueryClient();
   const addEvent = useHubMutation((args: Parameters<typeof api.addEvent>[0]) => api.addEvent(args));
   const updateEvent = useHubMutation((args: Parameters<typeof api.updateEvent>[0]) => api.updateEvent(args));
@@ -4118,13 +4242,29 @@ function EventSheet({
       notes: notes.trim(),
     };
     if (initial) {
-      updateEvent.mutate({ id: initial.id, ...payload }, { onSuccess: onClose });
+      try {
+        const res = (await updateEvent.mutateAsync({ id: initial.id, ...payload })) as {
+          ok: boolean;
+          googleSyncError?: string | null;
+        };
+        if (res.googleSyncError) {
+          setSavedNote(`Saved in the hub, but Google didn't get the copy: ${res.googleSyncError}`);
+          return;
+        }
+        onClose();
+      } catch {
+        /* mutation error is surfaced by the global notice */
+      }
     } else {
       try {
-        const res = (await addEvent.mutateAsync(payload)) as { id: number };
+        const res = (await addEvent.mutateAsync(payload)) as { id: number; googleSyncError?: string | null };
         if (stagedReminders.length > 0) {
           await createStagedReminders("event", String(res.id), stagedReminders);
           void qcEvent.invalidateQueries({ queryKey: ["hub"] });
+        }
+        if (res.googleSyncError) {
+          setSavedNote(`Saved in the hub, but Google didn't get the copy: ${res.googleSyncError}`);
+          return;
         }
         onClose();
       } catch {
@@ -4132,6 +4272,24 @@ function EventSheet({
       }
     }
   };
+
+  if (savedNote) {
+    return (
+      <SheetShell title={initial ? "Edit Event" : "Add Event"} onClose={onClose}>
+        <p className="font-bold">{savedNote}</p>
+        <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
+          The hub copy is fine. Check the Google Calendar section in Settings if it keeps happening.
+        </p>
+        <button
+          type="button"
+          onClick={onClose}
+          className="mt-3 w-full rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-white"
+        >
+          Done
+        </button>
+      </SheetShell>
+    );
+  }
 
   return (
     <SheetShell title={initial ? "Edit Event" : "Add Event"} onClose={onClose}>
@@ -4188,7 +4346,26 @@ function EventSheet({
           {initial ? "Save Changes" : "Add Event"}
         </button>
         {initial ? (
-          <DeleteRow label="Delete event" onDelete={() => deleteEvent.mutate({ id: initial.id }, { onSuccess: onClose })} />
+          <DeleteRow
+            label="Delete event"
+            onDelete={() => {
+              void (async () => {
+                try {
+                  const res = (await deleteEvent.mutateAsync({ id: initial.id })) as {
+                    ok: boolean;
+                    googleSyncError?: string | null;
+                  };
+                  if (res.googleSyncError) {
+                    setSavedNote(`Deleted from the hub, but Google still has the copy: ${res.googleSyncError}`);
+                    return;
+                  }
+                  onClose();
+                } catch {
+                  /* mutation error is surfaced by the global notice */
+                }
+              })();
+            }}
+          />
         ) : null}
       </form>
     </SheetShell>
@@ -5323,6 +5500,7 @@ export function App() {
     enabled: !!authUser,
   });
   const data: HubData | undefined = hub.data as ApiResponse<typeof api, "getHub"> | undefined;
+  const qc = useQueryClient();
   // The caller's role, fresh from the server's account list (falling back
   // to the role saved at sign-in). Only owners can hide the Support Us bar.
   const myAccount = (data?.accounts ?? []).find((a) => a.email.toLowerCase() === (authUser?.email ?? "").toLowerCase());
@@ -5349,6 +5527,50 @@ export function App() {
       signOut();
     }
   }, [hub.isError, hub.error]);
+  // Google Calendar connect, landing: the server redirects back here
+  // with ?gcal=connected (or =error). Show a one-time note, refresh
+  // the hub so the imported events appear, and clean the URL.
+  const [gcalNotice, setGcalNotice] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  useEffect(() => {
+    let gcal: string | null = null;
+    try {
+      gcal = new URLSearchParams(window.location.search).get("gcal");
+    } catch {
+      gcal = null;
+    }
+    if (!gcal) return;
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("gcal");
+      window.history.replaceState(null, "", url.toString());
+    } catch {
+      /* the notice still shows — the URL just keeps the param */
+    }
+    if (gcal === "connected") {
+      setGcalNotice({ kind: "ok", text: "Google Calendar connected — your phone events now show on the hub calendar." });
+      void qc.invalidateQueries({ queryKey: ["hub"] });
+    } else {
+      setGcalNotice({ kind: "error", text: "Google Calendar couldn't connect — try again from Settings." });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Google Calendar auto-refresh: when the hub loads and the account's
+  // last import is over 5 minutes old, pull fresh events in. Once per
+  // mount — the server throttles too, and the refresh lands through the
+  // hub invalidation.
+  const gcalAutoSynced = useRef(false);
+  useEffect(() => {
+    if (!data?.googleCalendar?.connected || gcalAutoSynced.current) return;
+    const last = data.googleCalendar.lastSyncedAt;
+    if (last != null && Date.now() - last < 5 * 60 * 1000) return;
+    gcalAutoSynced.current = true;
+    void api
+      .syncGoogleCalendar({})
+      .then(() => qc.invalidateQueries({ queryKey: ["hub"] }))
+      .catch(() => {
+        /* a failed auto-refresh is not fatal — Settings shows the error and Refresh retries it */
+      });
+  }, [data?.googleCalendar?.connected, data?.googleCalendar?.lastSyncedAt]);
   // Show the first-login welcome once per account — after sign-in, and on
   // reload for an account that signed in before this pop-up existed.
   useEffect(() => {
@@ -5792,6 +6014,22 @@ export function App() {
           </div>
         ) : (
           <>
+            {gcalNotice ? (
+              <section
+                aria-label="Google Calendar"
+                className={`mb-4 flex items-start justify-between gap-2 rounded-3xl border bg-[var(--surface)] p-4 ${gcalNotice.kind === "error" ? "border-red-500/50" : "border-teal-500/50"}`}
+              >
+                <p className="font-bold">{gcalNotice.text}</p>
+                <button
+                  type="button"
+                  aria-label="Dismiss"
+                  onClick={() => setGcalNotice(null)}
+                  className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--surface-2)]"
+                >
+                  <X size={16} />
+                </button>
+              </section>
+            ) : null}
             {showNotifBanner ? (
               <section
                 aria-label="Notifications"
