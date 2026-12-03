@@ -5,6 +5,7 @@ import path from "path";
 import * as schema from "./src/schema";
 import { Actions } from "./src/actions";
 import { resolveSession } from "./src/session";
+import { pushConfigured, runPushCheck } from "./src/push";
 
 const client = createClient({
   url: process.env.TURSO_DATABASE_URL!.trim().replace(/^libsql:\/\//, "https://"),
@@ -140,10 +141,57 @@ const PUBLIC_ACTIONS = new Set([
 const port = Number(process.env.PORT || 3000);
 const distDir = path.resolve(process.cwd(), "dist");
 
+/* Web push sweep: every 5 minutes, find reminders that just fired and
+   items that just went past due, and push each once to every subscribed
+   device in the household (see server/src/push.ts). The first sweep runs
+   30 seconds after boot so a deploy doesn't wait a full interval.
+   NOTE: Render's free tier sleeps the server when idle, so the interval
+   only runs while the server is awake. GET /api/push-check below lets an
+   external cron (e.g. cron-job.org, free) ping the same sweep every few
+   minutes to keep pushes flowing — it needs PUSH_CHECK_KEY set. */
+const PUSH_CHECK_MS = 5 * 60 * 1000;
+let pushCheckRunning = false;
+async function scheduledPushCheck(): Promise<void> {
+  if (pushCheckRunning) return;
+  pushCheckRunning = true;
+  try {
+    await runPushCheck(db);
+  } catch (err) {
+    console.error("push check failed:", err);
+  } finally {
+    pushCheckRunning = false;
+  }
+}
+if (pushConfigured()) {
+  setInterval(() => {
+    void scheduledPushCheck();
+  }, PUSH_CHECK_MS);
+  setTimeout(() => {
+    void scheduledPushCheck();
+  }, 30_000);
+}
+
 Bun.serve({
   port,
   async fetch(req) {
     const url = new URL(req.url);
+
+    // External-cron trigger for the same push sweep the interval runs.
+    // Needs ?key=<PUSH_CHECK_KEY>; without the key set on the server the
+    // endpoint answers 503 so it can't be abused to wake/spam the server.
+    if (req.method === "GET" && url.pathname === "/api/push-check") {
+      const key = process.env.PUSH_CHECK_KEY?.trim();
+      const given = url.searchParams.get("key") ?? "";
+      if (!key || given !== key) {
+        return Response.json({ error: "Push check isn't set up." }, { status: 503 });
+      }
+      try {
+        const result = await runPushCheck(db);
+        return Response.json({ result });
+      } catch (err: any) {
+        return Response.json({ error: err?.message || "Push check failed." }, { status: 500 });
+      }
+    }
 
     if (req.method === "POST" && url.pathname === "/api/actions") {
       try {
