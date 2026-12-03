@@ -224,6 +224,7 @@ export const bills = sqliteTable("bills", {
   memberId: integer("member_id"),
   isShared: integer("is_shared").notNull().default(1),
   dueDay: integer("due_day"),
+  reminderTime: text("reminder_time"), // "HH:MM" — when the bill reminder rings on the due day; null = 09:00
   startMonth: text("start_month"), // YYYY-MM — first month the bill counts/shows; null = month it was added
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
