@@ -100,7 +100,7 @@ import { createSession, deleteSession, randomHex, sha256Hex } from "./session";
 import { sendMail } from "./mailer";
 import { pushConfigured } from "./push";
 import * as googleCal from "./googleCalendar";
-import { fetchChicagoNews } from "./news";
+import { fetchLocalNews } from "./news";
 import { fetchQuote, normalizeSymbol, priceToCents } from "./stocks";
 
 const dateStr = z
@@ -164,7 +164,7 @@ const googleCalendarStatusOut = z.object({
   lastSyncedAt: z.number().nullable(),
   lastError: z.string().nullable(),
 });
-/** One Chicago headline: title, the outlet it came from, the article
+/** One local headline: title, the outlet it came from, the article
     link, and the published time as epoch ms (null when unknown). */
 const newsItemOut = z.object({
   title: z.string(),
@@ -173,11 +173,14 @@ const newsItemOut = z.object({
   publishedAtMs: z.number().nullable(),
 });
 /** The news card data — hub-wide, the same headlines for everyone.
-    error is a plain message when the feed couldn't be read, and items
-    is empty then; headlines are never invented. */
+    city is the city the headlines cover (from the saved weather
+    location, Chicago when none is saved); error is a plain message when
+    the feed couldn't be read, and items is empty then; headlines are
+    never invented. */
 const newsOut = z.object({
   items: z.array(newsItemOut),
   error: z.string().nullable(),
+  city: z.string(),
 });
 /** A live (delayed ~15 min) quote for the calling account's picked
     ticker, or nulls + an error when it couldn't be loaded. Prices are
@@ -874,10 +877,10 @@ export const Actions = {
       const tipJarHidden = tipJarHiddenRows[0]?.value?.trim() === "1";
       const contactEmail = contactRows[0]?.value?.trim() ? contactRows[0].value.trim() : null;
       const homeLayout = parseHomeHubLayout(homeLayoutRows[0]?.value);
-      // News (hub-wide) and the caller's stock quote are best-effort: a
-      // failed fetch never fails the whole hub load — the cards show an
-      // honest error instead.
-      const newsResult = await fetchChicagoNews();
+      // News (hub-wide, for the saved weather location) and the caller's
+      // stock quote are best-effort: a failed fetch never fails the whole
+      // hub load — the cards show an honest error instead.
+      const newsResult = await fetchLocalNews(weatherLocation);
       const stockPick = stockPickRows[0];
       let stockQuote: z.infer<typeof stockQuoteOut> | null = null;
       let stockQuoteError: string | null = null;
@@ -1035,7 +1038,7 @@ export const Actions = {
             lastError: conn.lastError ?? null,
           };
         })(),
-        news: { items: newsResult.items, error: newsResult.error },
+        news: { items: newsResult.items, error: newsResult.error, city: newsResult.city },
         stock: {
           symbol: stockPick?.symbol ?? null,
           quote: stockQuote,
