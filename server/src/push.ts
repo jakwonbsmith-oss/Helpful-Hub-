@@ -517,7 +517,8 @@ async function checkStockPriceAlerts(
 export type HubAddItem =
   | { kind: "event"; itemId: number; title: string; date: string; time: string }
   | { kind: "bill"; itemId: number; title: string; amountCents: number; dueDay: number | null; startMonth: string | null }
-  | { kind: "auto"; itemId: number; title: string; vehicleName: string | null; dueDate: string };
+  | { kind: "auto"; itemId: number; title: string; vehicleName: string | null; dueDate: string }
+  | { kind: "chore"; itemId: number; title: string; dueDate: string };
 
 export async function notifyHubAdd(
   db: any,
@@ -561,11 +562,15 @@ export async function notifyHubAdd(
       );
       if (nextDue) body += ` · due ${formatDueDay(nextDue)}`;
       tag = `hub-add-bill-${item.itemId}`;
-    } else {
+    } else if (item.kind === "auto") {
       title = `${actorName} scheduled auto service`;
       body = item.vehicleName ? `${item.title} — ${item.vehicleName}` : item.title;
       body += ` · due ${formatDueDay(item.dueDate)}`;
       tag = `hub-add-auto-${item.itemId}`;
+    } else {
+      title = `${actorName} added a chore`;
+      body = `${item.title} · due ${formatDueDay(item.dueDate)}`;
+      tag = `hub-add-chore-${item.itemId}`;
     }
 
     const subs = await db
