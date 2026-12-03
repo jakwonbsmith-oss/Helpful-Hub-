@@ -1,10 +1,30 @@
 import { z } from "zod";
-type Ctx = { db: <T>() => any; invalidateQueries: () => void; tool: { weather: (q: string, opts?: any) => Promise<any> } };
+/* The caller, resolved from the session token by server/index.ts.
+   householdId is null only for the public actions (sign-up / sign-in /
+   invite check / join), which don't act on hub data. Data actions must
+   go through hid(ctx) — it throws when there is no household, so a
+   request without a valid session can never read or write hub data,
+   and every query is scoped to the caller's household only. */
+type Ctx = {
+  db: <T>() => any;
+  invalidateQueries: () => void;
+  tool: { weather: (q: string, opts?: any) => Promise<any> };
+  householdId: number | null;
+  accountId: number | null;
+  sessionToken: string | null;
+};
+function hid(ctx: Ctx): number {
+  if (ctx.householdId == null) {
+    throw new Error("Please sign in again — your session expired or wasn't recognised.");
+  }
+  return ctx.householdId;
+}
 type ActionsModule = Record<string, any>;
 const defineAction = <T>(def: T): T => def;
 
 import { and, asc, eq } from "drizzle-orm";
 import * as schema from "./schema";
+import { createSession, deleteSession, randomHex } from "./session";
 
 const dateStr = z
   .string()
@@ -299,10 +319,14 @@ function parseHomeHubLayout(raw: string | undefined): {
 /* ------------------------- Accounts & invites ------------------------- */
 /* Multiple people can log in: each person has their own account (name,
    email, salted password hash) stored on the server, and every account
-   opens the same shared household hub. The invite loop: a signed-in
-   person creates an invite code, shares it, and the invited person
-   joins with that code and their own new login — then they can invite
-   the next person. Passwords are never stored in plain text. */
+   belongs to one household. Creating an account starts a brand-new,
+   empty household with that account as its owner; joining with an
+   invite code attaches the account to the inviter's household instead.
+   A signed-in device holds a session token (see server/src/session.ts)
+   and only ever sees its own household's hub. The invite loop: a
+   signed-in person creates an invite code, shares it, and the invited
+   person joins with that code and their own new login — then they can
+   invite the next person. Passwords are never stored in plain text. */
 
 const accountOut = z.object({
   id: z.number(),
@@ -328,6 +352,9 @@ const authResponse = z.object({
   name: z.string(),
   email: z.string(),
   role: z.enum(["owner", "member"]),
+  /** Session token for this device — sent as `Authorization: Bearer`
+      with every later call. The client stores it with the signed-in user. */
+  sessionToken: z.string(),
 });
 const inviteCheckResponse = z.object({
   valid: z.boolean(),
@@ -341,11 +368,6 @@ const createInviteResponse = z.object({ id: z.number(), code: z.string() });
 
 function normaliseEmail(v: string): string {
   return v.trim().toLowerCase();
-}
-function randomHex(bytes: number): string {
-  const arr = new Uint8Array(bytes);
-  crypto.getRandomValues(arr);
-  return [...arr].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 async function hashPassword(password: string, salt: string): Promise<string> {
   const buf = await crypto.subtle.digest(
@@ -376,9 +398,43 @@ function toAccountOut(a: AccountRow): z.infer<typeof accountOut> {
     lastLoginAtMs: a.lastLoginAt ? a.lastLoginAt.getTime() : null,
   };
 }
+async function createHousehold(ctx: Ctx, name: string | null): Promise<number> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .insert(schema.households)
+    .values({ name })
+    .returning({ id: schema.households.id });
+  const row = rows[0];
+  if (!row) throw new Error("That household couldn't be created. Try again.");
+  return row.id;
+}
+
+/** The display name of one household (its `household_name` setting),
+    or null when it hasn't been named. */
+async function householdNameFor(db: any, householdId: number): Promise<string | null> {
+  const nameRows = await db
+    .select()
+    .from(schema.settings)
+    .where(
+      and(
+        eq(schema.settings.householdId, householdId),
+        eq(schema.settings.key, "household_name"),
+      ),
+    );
+  const value = nameRows[0]?.value?.trim();
+  return value ? value : null;
+}
+
 async function createAccountRow(
   ctx: Ctx,
-  args: { name: string; email: string; password: string; invitedByName: string | null },
+  args: {
+    name: string;
+    email: string;
+    password: string;
+    invitedByName: string | null;
+    householdId: number;
+    role: "owner" | "member";
+  },
 ): Promise<z.infer<typeof authResponse>> {
   const db = ctx.db<typeof schema>();
   const email = normaliseEmail(args.email);
@@ -391,18 +447,17 @@ async function createAccountRow(
       "An account with that email already exists — sign in with it instead, or use a different email.",
     );
   }
-  const all = await db.select({ id: schema.accounts.id }).from(schema.accounts);
-  const role: "owner" | "member" = all.length === 0 ? "owner" : "member";
   const salt = randomHex(16);
   const passwordHash = await hashPassword(args.password, salt);
   const rows = await db
     .insert(schema.accounts)
     .values({
+      householdId: args.householdId,
       name: args.name.trim(),
       email,
       passwordHash,
       passwordSalt: salt,
-      role,
+      role: args.role,
       invitedByName: args.invitedByName,
       lastLoginAt: new Date(),
     })
@@ -410,7 +465,8 @@ async function createAccountRow(
   const row = rows[0];
   if (!row) throw new Error("That account couldn't be created. Try again.");
   ctx.invalidateQueries();
-  return { id: row.id, name: row.name, email: row.email, role: row.role };
+  const sessionToken = await createSession(ctx.db<typeof schema>(), row.id);
+  return { id: row.id, name: row.name, email: row.email, role: row.role, sessionToken };
 }
 
 const hubResponse = z.object({
@@ -466,19 +522,57 @@ const weatherResponse = z.object({
   error: z.string().nullable(),
 });
 
+/** Throws unless the row with this id belongs to the caller's household.
+    Used before creating or re-linking a child row (list item, auto task,
+    bill payment, member link) so a caller can't attach anything to
+    another household's list, vehicle, bill, or family member by id. */
+async function requireRowInHousehold(
+  ctx: Ctx,
+  table: any,
+  id: number,
+  label: string,
+): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select({ id: table.id })
+    .from(table)
+    .where(and(eq(table.householdId, hid(ctx)), eq(table.id, id)));
+  if (!rows[0]) throw new Error(`${label} doesn't exist in this household.`);
+}
+
 async function deleteRemindersFor(ctx: Ctx, itemType: string, itemKey: string) {
   const db = ctx.db<typeof schema>();
+  const h = hid(ctx);
   const rows = await db
     .select()
     .from(schema.reminders)
-    .where(and(eq(schema.reminders.itemType, itemType), eq(schema.reminders.itemKey, itemKey)));
+    .where(
+      and(
+        eq(schema.reminders.householdId, h),
+        eq(schema.reminders.itemType, itemType),
+        eq(schema.reminders.itemKey, itemKey),
+      ),
+    );
   for (const r of rows) {
-    await db.delete(schema.reminderDismissals).where(eq(schema.reminderDismissals.reminderId, r.id));
+    await db
+      .delete(schema.reminderDismissals)
+      .where(
+        and(
+          eq(schema.reminderDismissals.householdId, h),
+          eq(schema.reminderDismissals.reminderId, r.id),
+        ),
+      );
   }
   if (rows.length > 0) {
     await db
       .delete(schema.reminders)
-      .where(and(eq(schema.reminders.itemType, itemType), eq(schema.reminders.itemKey, itemKey)));
+      .where(
+        and(
+          eq(schema.reminders.householdId, h),
+          eq(schema.reminders.itemType, itemType),
+          eq(schema.reminders.itemKey, itemKey),
+        ),
+      );
   }
 }
 
@@ -495,29 +589,29 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const [members, events, meals, chores, lists, items, expenses, budget, caps, bills, payments, weatherLoc, reminderRows, dismissalRows, vehicleRows, autoTaskRows, householdNameRows, homeLayoutRows, tipJarRows, contactRows, tipJarHiddenRows, accountRows, inviteRows] =
         await Promise.all([
-          db.select().from(schema.familyMembers).orderBy(asc(schema.familyMembers.id)),
-          db.select().from(schema.events).orderBy(asc(schema.events.date), asc(schema.events.time)),
-          db.select().from(schema.mealPlans).orderBy(asc(schema.mealPlans.date)),
-          db.select().from(schema.chores).orderBy(asc(schema.chores.dueDate), asc(schema.chores.id)),
-          db.select().from(schema.lists).orderBy(asc(schema.lists.id)),
-          db.select().from(schema.listItems).orderBy(asc(schema.listItems.id)),
-          db.select().from(schema.expenses).orderBy(asc(schema.expenses.date), asc(schema.expenses.id)),
-          db.select().from(schema.settings).where(eq(schema.settings.key, "monthly_budget_cents")),
-          db.select().from(schema.categoryCaps).orderBy(asc(schema.categoryCaps.category)),
-          db.select().from(schema.bills).orderBy(asc(schema.bills.id)),
-          db.select().from(schema.billPayments).orderBy(asc(schema.billPayments.id)),
-          db.select().from(schema.settings).where(eq(schema.settings.key, "weather_location")),
-          db.select().from(schema.reminders).orderBy(asc(schema.reminders.id)),
-          db.select().from(schema.reminderDismissals).orderBy(asc(schema.reminderDismissals.id)),
-          db.select().from(schema.vehicles).orderBy(asc(schema.vehicles.id)),
-          db.select().from(schema.autoTasks).orderBy(asc(schema.autoTasks.dueDate), asc(schema.autoTasks.id)),
-          db.select().from(schema.settings).where(eq(schema.settings.key, "household_name")),
-          db.select().from(schema.settings).where(eq(schema.settings.key, "home_hub_layout")),
-          db.select().from(schema.settings).where(eq(schema.settings.key, "tip_jar_url")),
-          db.select().from(schema.settings).where(eq(schema.settings.key, "contact_email")),
-          db.select().from(schema.settings).where(eq(schema.settings.key, "tip_jar_hidden")),
-          db.select().from(schema.accounts).orderBy(asc(schema.accounts.id)),
-          db.select().from(schema.invites).orderBy(asc(schema.invites.id)),
+          db.select().from(schema.familyMembers).where(eq(schema.familyMembers.householdId, hid(ctx))).orderBy(asc(schema.familyMembers.id)),
+          db.select().from(schema.events).where(eq(schema.events.householdId, hid(ctx))).orderBy(asc(schema.events.date), asc(schema.events.time)),
+          db.select().from(schema.mealPlans).where(eq(schema.mealPlans.householdId, hid(ctx))).orderBy(asc(schema.mealPlans.date)),
+          db.select().from(schema.chores).where(eq(schema.chores.householdId, hid(ctx))).orderBy(asc(schema.chores.dueDate), asc(schema.chores.id)),
+          db.select().from(schema.lists).where(eq(schema.lists.householdId, hid(ctx))).orderBy(asc(schema.lists.id)),
+          db.select().from(schema.listItems).where(eq(schema.listItems.householdId, hid(ctx))).orderBy(asc(schema.listItems.id)),
+          db.select().from(schema.expenses).where(eq(schema.expenses.householdId, hid(ctx))).orderBy(asc(schema.expenses.date), asc(schema.expenses.id)),
+          db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "monthly_budget_cents"))),
+          db.select().from(schema.categoryCaps).where(eq(schema.categoryCaps.householdId, hid(ctx))).orderBy(asc(schema.categoryCaps.category)),
+          db.select().from(schema.bills).where(eq(schema.bills.householdId, hid(ctx))).orderBy(asc(schema.bills.id)),
+          db.select().from(schema.billPayments).where(eq(schema.billPayments.householdId, hid(ctx))).orderBy(asc(schema.billPayments.id)),
+          db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "weather_location"))),
+          db.select().from(schema.reminders).where(eq(schema.reminders.householdId, hid(ctx))).orderBy(asc(schema.reminders.id)),
+          db.select().from(schema.reminderDismissals).where(eq(schema.reminderDismissals.householdId, hid(ctx))).orderBy(asc(schema.reminderDismissals.id)),
+          db.select().from(schema.vehicles).where(eq(schema.vehicles.householdId, hid(ctx))).orderBy(asc(schema.vehicles.id)),
+          db.select().from(schema.autoTasks).where(eq(schema.autoTasks.householdId, hid(ctx))).orderBy(asc(schema.autoTasks.dueDate), asc(schema.autoTasks.id)),
+          db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "household_name"))),
+          db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "home_hub_layout"))),
+          db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "tip_jar_url"))),
+          db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "contact_email"))),
+          db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "tip_jar_hidden"))),
+          db.select().from(schema.accounts).where(eq(schema.accounts.householdId, hid(ctx))).orderBy(asc(schema.accounts.id)),
+          db.select().from(schema.invites).where(eq(schema.invites.householdId, hid(ctx))).orderBy(asc(schema.invites.id)),
         ]);
       const budgetRow = budget[0];
       const parsed = budgetRow ? Number.parseInt(budgetRow.value, 10) : NaN;
@@ -644,7 +738,7 @@ export const Actions = {
 
   registerAccount: defineAction({
     description:
-      "Creates a new login account for the hub (name, email, password). Each person gets their own account and password; every account opens the same shared household hub. The first account created becomes the owner. Fails if the email already has an account.",
+      "Creates a new login account — and a brand-new, empty household for it (name, email, password). The account becomes the owner of its own hub, so nobody else's household is ever visible. To join a hub someone already made, use an invite code instead. Fails if the email already has an account.",
     request: z.object({
       name: z.string().trim().min(2).max(60),
       email: z.string().trim().email().max(200),
@@ -652,7 +746,10 @@ export const Actions = {
     }),
     response: authResponse,
     async handler(ctx, args): Promise<z.infer<typeof authResponse>> {
-      return createAccountRow(ctx, { ...args, invitedByName: null });
+      // Creating an account starts a new household — it never joins
+      // anyone else's hub.
+      const householdId = await createHousehold(ctx, null);
+      return createAccountRow(ctx, { ...args, invitedByName: null, householdId, role: "owner" });
     },
   }),
 
@@ -686,13 +783,14 @@ export const Actions = {
         .set({ lastLoginAt: new Date() })
         .where(eq(schema.accounts.id, account.id));
       ctx.invalidateQueries();
-      return { id: account.id, name: account.name, email: account.email, role: account.role };
+      const sessionToken = await createSession(ctx.db(), account.id);
+      return { id: account.id, name: account.name, email: account.email, role: account.role, sessionToken };
     },
   }),
 
   googleAccount: defineAction({
     description:
-      "Finds the account for a Google sign-in email, creating one (with an unusable random password) the first time, and returns it. Used by the Continue with Google button so that sign-in is a real server account too.",
+      "Finds the account for a Google sign-in email, creating one (with an unusable random password) the first time — a first-time Google sign-in starts a brand-new household owned by that account — and returns it with a session token. Used by the Continue with Google button so that sign-in is a real server account too.",
     request: z.object({
       name: z.string().trim().min(1).max(60),
       email: z.string().trim().email().max(200),
@@ -712,20 +810,35 @@ export const Actions = {
           .set({ lastLoginAt: new Date() })
           .where(eq(schema.accounts.id, account.id));
         ctx.invalidateQueries();
-        return { id: account.id, name: account.name, email: account.email, role: account.role };
+        const sessionToken = await createSession(ctx.db(), account.id);
+        return { id: account.id, name: account.name, email: account.email, role: account.role, sessionToken };
       }
+      const householdId = await createHousehold(ctx, null);
       return createAccountRow(ctx, {
         name: args.name,
         email,
         password: randomHex(24),
         invitedByName: null,
+        householdId,
+        role: "owner",
       });
+    },
+  }),
+
+  logoutAccount: defineAction({
+    description:
+      "Signs out the current session so its token can't be used again. The account and its household stay exactly as they are.",
+    request: z.object({}),
+    response: okResponse,
+    async handler(ctx: Ctx): Promise<z.infer<typeof okResponse>> {
+      await deleteSession(ctx.db(), ctx.sessionToken);
+      return { ok: true };
     },
   }),
 
   createInvite: defineAction({
     description:
-      "Creates an invite into the hub for the invite loop: returns a shareable invite code (like HUB-K7M2QX). The signed-in person shares the code however they like; the invited person enters it on the sign-in page and creates their own login. Optionally addressed to one person's name/email.",
+      "Creates an invite into the caller's own household for the invite loop: returns a shareable invite code (like HUB-K7M2QX). The signed-in person shares the code however they like; the invited person enters it on the sign-in page and creates their own login in that household. Optionally addressed to one person's name/email.",
     request: z.object({
       createdByName: z.string().trim().min(1).max(60),
       createdByEmail: z.string().trim().email().max(200),
@@ -750,6 +863,7 @@ export const Actions = {
       const rows = await db
         .insert(schema.invites)
         .values({
+          householdId: hid(ctx),
           code,
           createdByName: args.createdByName,
           createdByEmail: normaliseEmail(args.createdByEmail),
@@ -777,21 +891,19 @@ export const Actions = {
         .from(schema.invites)
         .where(eq(schema.invites.code, code));
       const invite = rows[0];
-      const nameRows = await db
-        .select()
-        .from(schema.settings)
-        .where(eq(schema.settings.key, "household_name"));
-      const householdName = nameRows[0]?.value?.trim() ? nameRows[0].value.trim() : null;
       if (!invite) {
         return {
           valid: false,
           inviterName: null,
-          householdName,
+          householdName: null,
           inviteeName: null,
           inviteeEmail: null,
           message: "That invite code wasn't found. Check the code and try again — codes look like HUB-K7M2QX.",
         };
       }
+      // The household name comes from the inviter's household, so the
+      // Join form greets the person with the right hub.
+      const householdName = await householdNameFor(db, invite.householdId);
       if (invite.status === "accepted") {
         return {
           valid: false,
@@ -825,7 +937,7 @@ export const Actions = {
 
   joinWithInvite: defineAction({
     description:
-      "Joins the hub with an invite code: creates the invited person's own login account, marks the invite accepted (recording who joined), and returns the new account so they are signed in. This is what closes the invite loop — once in, they can create invites of their own.",
+      "Joins the inviter's household with an invite code: creates the invited person's own login account in that household, marks the invite accepted (recording who joined), and returns the new account so they are signed in. This is what closes the invite loop — once in, they can create invites of their own.",
     request: z.object({
       code: z.string().trim().min(1).max(20),
       name: z.string().trim().min(2).max(60),
@@ -850,11 +962,15 @@ export const Actions = {
       if (invite.status === "revoked") {
         throw new Error("That invite was cancelled. Ask the person who invited you for a new code.");
       }
+      // The new account joins the inviter's household — it never starts
+      // a household of its own.
       const account = await createAccountRow(ctx, {
         name: args.name,
         email: args.email,
         password: args.password,
         invitedByName: invite.createdByName,
+        householdId: invite.householdId,
+        role: "member",
       });
       await db
         .update(schema.invites)
@@ -880,7 +996,13 @@ export const Actions = {
       await db
         .update(schema.invites)
         .set({ status: "revoked" })
-        .where(and(eq(schema.invites.id, args.id), eq(schema.invites.status, "pending")));
+        .where(
+          and(
+            eq(schema.invites.id, args.id),
+            eq(schema.invites.status, "pending"),
+            eq(schema.invites.householdId, hid(ctx)),
+          ),
+        );
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -888,16 +1010,23 @@ export const Actions = {
 
   removeAccount: defineAction({
     description:
-      "Removes one person's login account so they can no longer sign in. Only the login is removed — the shared hub and everything in it (bills, chores, meals, events) stay exactly as they are. The owner account cannot be removed while it is the only account left.",
+      "Removes one person's login account so they can no longer sign in. Only the login is removed — the household's hub and everything in it (bills, chores, meals, events) stay exactly as they are. The owner account cannot be removed while it is the only account left in the household.",
     request: z.object({ id: z.number().int().positive() }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
-      const all = await db.select({ id: schema.accounts.id }).from(schema.accounts);
+      const all = await db
+        .select({ id: schema.accounts.id })
+        .from(schema.accounts)
+        .where(eq(schema.accounts.householdId, hid(ctx)));
       if (all.length <= 1 && all[0]?.id === args.id) {
         throw new Error("This is the only login left — add another person's login before removing it, so the hub always has a way in.");
       }
-      await db.delete(schema.accounts).where(eq(schema.accounts.id, args.id));
+      // A removed login's sessions stop working immediately.
+      await db.delete(schema.sessions).where(eq(schema.sessions.accountId, args.id));
+      await db
+        .delete(schema.accounts)
+        .where(and(eq(schema.accounts.id, args.id), eq(schema.accounts.householdId, hid(ctx))));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -918,7 +1047,7 @@ export const Actions = {
         .select()
         .from(schema.reminders)
         .where(
-          and(eq(schema.reminders.itemType, args.itemType), eq(schema.reminders.itemKey, args.itemKey)),
+          and(eq(schema.reminders.householdId, hid(ctx)), eq(schema.reminders.itemType, args.itemType), eq(schema.reminders.itemKey, args.itemKey)),
         );
       if (existing.length >= 3) {
         throw new Error("This item already has 3 reminders — the maximum. Remove one to add another.");
@@ -928,7 +1057,7 @@ export const Actions = {
       }
       const rows = await db
         .insert(schema.reminders)
-        .values({ itemType: args.itemType, itemKey: args.itemKey, offsetMinutes: args.offsetMinutes })
+        .values({ householdId: hid(ctx), itemType: args.itemType, itemKey: args.itemKey, offsetMinutes: args.offsetMinutes })
         .returning({ id: schema.reminders.id });
       const row = rows[0];
       if (!row) throw new Error("addReminder: insert returned no rows");
@@ -943,8 +1072,8 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
-      await db.delete(schema.reminderDismissals).where(eq(schema.reminderDismissals.reminderId, args.id));
-      await db.delete(schema.reminders).where(eq(schema.reminders.id, args.id));
+      await db.delete(schema.reminderDismissals).where(and(eq(schema.reminderDismissals.householdId, hid(ctx)), eq(schema.reminderDismissals.reminderId, args.id)));
+      await db.delete(schema.reminders).where(and(eq(schema.reminders.householdId, hid(ctx)), eq(schema.reminders.id, args.id)));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -964,7 +1093,7 @@ export const Actions = {
         .select()
         .from(schema.reminderDismissals)
         .where(
-          and(
+          and(eq(schema.reminderDismissals.householdId, hid(ctx)), 
             eq(schema.reminderDismissals.reminderId, args.reminderId),
             eq(schema.reminderDismissals.occurrenceKey, args.occurrenceKey),
           ),
@@ -972,7 +1101,7 @@ export const Actions = {
       if (!existing[0]) {
         await db
           .insert(schema.reminderDismissals)
-          .values({ reminderId: args.reminderId, occurrenceKey: args.occurrenceKey });
+          .values({ householdId: hid(ctx), reminderId: args.reminderId, occurrenceKey: args.occurrenceKey });
       }
       ctx.invalidateQueries();
       return { ok: true };
@@ -989,16 +1118,16 @@ export const Actions = {
       const existing = await db
         .select()
         .from(schema.settings)
-        .where(eq(schema.settings.key, "weather_location"));
+        .where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "weather_location")));
       if (existing[0]) {
         await db
           .update(schema.settings)
           .set({ value: args.location })
-          .where(eq(schema.settings.key, "weather_location"));
+          .where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "weather_location")));
       } else {
         await db
           .insert(schema.settings)
-          .values({ key: "weather_location", value: args.location });
+          .values({ householdId: hid(ctx), key: "weather_location", value: args.location });
       }
       ctx.invalidateQueries();
       return { ok: true };
@@ -1011,7 +1140,7 @@ export const Actions = {
     response: okResponse,
     async handler(ctx): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
-      await db.delete(schema.settings).where(eq(schema.settings.key, "weather_location"));
+      await db.delete(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "weather_location")));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -1045,7 +1174,7 @@ export const Actions = {
       const rows = await db
         .select()
         .from(schema.settings)
-        .where(eq(schema.settings.key, "weather_location"));
+        .where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "weather_location")));
       const saved = rows[0]?.value?.trim() ?? "";
       if (!saved) return empty;
       // Coordinate string from automatic detection, e.g. "38.8977, -77.0365"
@@ -1172,7 +1301,7 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const rows = await db
         .insert(schema.familyMembers)
-        .values({ name: args.name, color: args.color })
+        .values({ householdId: hid(ctx), name: args.name, color: args.color })
         .returning({ id: schema.familyMembers.id });
       const row = rows[0];
       if (!row) throw new Error("addMember: insert returned no rows");
@@ -1194,7 +1323,7 @@ export const Actions = {
       await db
         .update(schema.familyMembers)
         .set({ name: args.name, color: args.color })
-        .where(eq(schema.familyMembers.id, args.id));
+        .where(and(eq(schema.familyMembers.householdId, hid(ctx)), eq(schema.familyMembers.id, args.id)));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -1206,7 +1335,7 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
-      await db.delete(schema.familyMembers).where(eq(schema.familyMembers.id, args.id));
+      await db.delete(schema.familyMembers).where(and(eq(schema.familyMembers.householdId, hid(ctx)), eq(schema.familyMembers.id, args.id)));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -1225,9 +1354,13 @@ export const Actions = {
     response: idResponse,
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
+      if (args.memberId != null) {
+        await requireRowInHousehold(ctx, schema.familyMembers, args.memberId, "That family member");
+      }
       const rows = await db
         .insert(schema.events)
         .values({
+          householdId: hid(ctx),
           title: args.title,
           date: args.date,
           time: args.time,
@@ -1257,6 +1390,9 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
+      if (args.memberId != null) {
+        await requireRowInHousehold(ctx, schema.familyMembers, args.memberId, "That family member");
+      }
       await db
         .update(schema.events)
         .set({
@@ -1267,7 +1403,7 @@ export const Actions = {
           memberId: args.memberId,
           notes: args.notes,
         })
-        .where(eq(schema.events.id, args.id));
+        .where(and(eq(schema.events.householdId, hid(ctx)), eq(schema.events.id, args.id)));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -1280,7 +1416,7 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
       await deleteRemindersFor(ctx, "event", String(args.id));
-      await db.delete(schema.events).where(eq(schema.events.id, args.id));
+      await db.delete(schema.events).where(and(eq(schema.events.householdId, hid(ctx)), eq(schema.events.id, args.id)));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -1299,15 +1435,15 @@ export const Actions = {
       const existing = await db
         .select()
         .from(schema.mealPlans)
-        .where(eq(schema.mealPlans.date, args.date));
+        .where(and(eq(schema.mealPlans.householdId, hid(ctx)), eq(schema.mealPlans.date, args.date)));
       const match = existing.find((m) => m.slot === args.slot);
       if (match) {
         await db
           .update(schema.mealPlans)
           .set({ dish: args.dish })
-          .where(eq(schema.mealPlans.id, match.id));
+          .where(and(eq(schema.mealPlans.householdId, hid(ctx)), eq(schema.mealPlans.id, match.id)));
       } else {
-        await db.insert(schema.mealPlans).values({ date: args.date, slot: args.slot, dish: args.dish });
+        await db.insert(schema.mealPlans).values({ householdId: hid(ctx), date: args.date, slot: args.slot, dish: args.dish });
       }
       ctx.invalidateQueries();
       return { ok: true };
@@ -1323,11 +1459,11 @@ export const Actions = {
       const existing = await db
         .select()
         .from(schema.mealPlans)
-        .where(eq(schema.mealPlans.date, args.date));
+        .where(and(eq(schema.mealPlans.householdId, hid(ctx)), eq(schema.mealPlans.date, args.date)));
       const match = existing.find((m) => m.slot === args.slot);
       if (match) {
         await deleteRemindersFor(ctx, "meal", `${args.date}:${args.slot}`);
-        await db.delete(schema.mealPlans).where(eq(schema.mealPlans.id, match.id));
+        await db.delete(schema.mealPlans).where(and(eq(schema.mealPlans.householdId, hid(ctx)), eq(schema.mealPlans.id, match.id)));
       }
       ctx.invalidateQueries();
       return { ok: true };
@@ -1349,10 +1485,14 @@ export const Actions = {
     response: idResponse,
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
+      if (args.memberId != null) {
+        await requireRowInHousehold(ctx, schema.familyMembers, args.memberId, "That family member");
+      }
       const rec = normaliseRecurrence(args);
       const rows = await db
         .insert(schema.chores)
         .values({
+          householdId: hid(ctx),
           title: args.title,
           assigneeMemberId: args.assigneeMemberId,
           dueDate: args.dueDate,
@@ -1384,6 +1524,9 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
+      if (args.memberId != null) {
+        await requireRowInHousehold(ctx, schema.familyMembers, args.memberId, "That family member");
+      }
       const rec = normaliseRecurrence(args);
       await db
         .update(schema.chores)
@@ -1396,7 +1539,7 @@ export const Actions = {
           recurrenceDays: rec.recurrenceDays,
           recurrenceIntervalDays: rec.recurrenceIntervalDays,
         })
-        .where(eq(schema.chores.id, args.id));
+        .where(and(eq(schema.chores.householdId, hid(ctx)), eq(schema.chores.id, args.id)));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -1409,12 +1552,12 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
-      const rows = await db.select().from(schema.chores).where(eq(schema.chores.id, args.id));
+      const rows = await db.select().from(schema.chores).where(and(eq(schema.chores.householdId, hid(ctx)), eq(schema.chores.id, args.id)));
       const chore = rows[0];
       await db
         .update(schema.chores)
         .set({ done: args.done ? 1 : 0 })
-        .where(eq(schema.chores.id, args.id));
+        .where(and(eq(schema.chores.householdId, hid(ctx)), eq(schema.chores.id, args.id)));
       // Recurring: checking this occurrence off schedules the next one.
       if (args.done && chore && chore.done !== 1 && chore.recurrence !== "none") {
         const nextDue = nextRecurringDueKey(
@@ -1423,7 +1566,7 @@ export const Actions = {
           chore.recurrenceDays ?? null,
           chore.recurrenceIntervalDays ?? null,
         );
-        const existing = await db.select().from(schema.chores);
+        const existing = await db.select().from(schema.chores).where(eq(schema.chores.householdId, hid(ctx)));
         const alreadyScheduled = existing.some(
           (c) =>
             c.done === 0 &&
@@ -1436,6 +1579,7 @@ export const Actions = {
           const inserted = await db
             .insert(schema.chores)
             .values({
+              householdId: hid(ctx),
               title: chore.title,
               assigneeMemberId: chore.assigneeMemberId ?? null,
               dueDate: nextDue,
@@ -1452,13 +1596,14 @@ export const Actions = {
               .select()
               .from(schema.reminders)
               .where(
-                and(
+                and(eq(schema.reminders.householdId, hid(ctx)), 
                   eq(schema.reminders.itemType, "chore"),
                   eq(schema.reminders.itemKey, String(chore.id)),
                 ),
               );
             for (const r of rems) {
               await db.insert(schema.reminders).values({
+                householdId: hid(ctx),
                 itemType: "chore",
                 itemKey: String(newRow.id),
                 offsetMinutes: r.offsetMinutes,
@@ -1479,7 +1624,7 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
       await deleteRemindersFor(ctx, "chore", String(args.id));
-      await db.delete(schema.chores).where(eq(schema.chores.id, args.id));
+      await db.delete(schema.chores).where(and(eq(schema.chores.householdId, hid(ctx)), eq(schema.chores.id, args.id)));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -1493,7 +1638,7 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const rows = await db
         .insert(schema.lists)
-        .values({ name: args.name })
+        .values({ householdId: hid(ctx), name: args.name })
         .returning({ id: schema.lists.id });
       const row = rows[0];
       if (!row) throw new Error("addList: insert returned no rows");
@@ -1508,8 +1653,8 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
-      await db.delete(schema.listItems).where(eq(schema.listItems.listId, args.id));
-      await db.delete(schema.lists).where(eq(schema.lists.id, args.id));
+      await db.delete(schema.listItems).where(and(eq(schema.listItems.householdId, hid(ctx)), eq(schema.listItems.listId, args.id)));
+      await db.delete(schema.lists).where(and(eq(schema.lists.householdId, hid(ctx)), eq(schema.lists.id, args.id)));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -1524,9 +1669,10 @@ export const Actions = {
     response: idResponse,
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
+      await requireRowInHousehold(ctx, schema.lists, args.listId, "That list");
       const rows = await db
         .insert(schema.listItems)
-        .values({ listId: args.listId, text: args.text })
+        .values({ householdId: hid(ctx), listId: args.listId, text: args.text })
         .returning({ id: schema.listItems.id });
       const row = rows[0];
       if (!row) throw new Error("addListItem: insert returned no rows");
@@ -1544,7 +1690,7 @@ export const Actions = {
       await db
         .update(schema.listItems)
         .set({ done: args.done ? 1 : 0 })
-        .where(eq(schema.listItems.id, args.id));
+        .where(and(eq(schema.listItems.householdId, hid(ctx)), eq(schema.listItems.id, args.id)));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -1556,7 +1702,7 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
-      await db.delete(schema.listItems).where(eq(schema.listItems.id, args.id));
+      await db.delete(schema.listItems).where(and(eq(schema.listItems.householdId, hid(ctx)), eq(schema.listItems.id, args.id)));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -1575,9 +1721,13 @@ export const Actions = {
     response: idResponse,
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
+      if (args.memberId != null) {
+        await requireRowInHousehold(ctx, schema.familyMembers, args.memberId, "That family member");
+      }
       const rows = await db
         .insert(schema.expenses)
         .values({
+          householdId: hid(ctx),
           label: args.label,
           amountCents: args.amountCents,
           category: args.category,
@@ -1607,6 +1757,9 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
+      if (args.memberId != null) {
+        await requireRowInHousehold(ctx, schema.familyMembers, args.memberId, "That family member");
+      }
       await db
         .update(schema.expenses)
         .set({
@@ -1617,7 +1770,7 @@ export const Actions = {
           memberId: args.memberId,
           isShared: args.shared ? 1 : 0,
         })
-        .where(eq(schema.expenses.id, args.id));
+        .where(and(eq(schema.expenses.householdId, hid(ctx)), eq(schema.expenses.id, args.id)));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -1629,7 +1782,7 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
-      await db.delete(schema.expenses).where(eq(schema.expenses.id, args.id));
+      await db.delete(schema.expenses).where(and(eq(schema.expenses.householdId, hid(ctx)), eq(schema.expenses.id, args.id)));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -1647,16 +1800,16 @@ export const Actions = {
       const existing = await db
         .select()
         .from(schema.categoryCaps)
-        .where(eq(schema.categoryCaps.category, args.category));
+        .where(and(eq(schema.categoryCaps.householdId, hid(ctx)), eq(schema.categoryCaps.category, args.category)));
       if (existing[0]) {
         await db
           .update(schema.categoryCaps)
           .set({ capCents: args.capCents })
-          .where(eq(schema.categoryCaps.category, args.category));
+          .where(and(eq(schema.categoryCaps.householdId, hid(ctx)), eq(schema.categoryCaps.category, args.category)));
       } else {
         await db
           .insert(schema.categoryCaps)
-          .values({ category: args.category, capCents: args.capCents });
+          .values({ householdId: hid(ctx), category: args.category, capCents: args.capCents });
       }
       ctx.invalidateQueries();
       return { ok: true };
@@ -1671,7 +1824,7 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       await db
         .delete(schema.categoryCaps)
-        .where(eq(schema.categoryCaps.category, args.category));
+        .where(and(eq(schema.categoryCaps.householdId, hid(ctx)), eq(schema.categoryCaps.category, args.category)));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -1691,9 +1844,13 @@ export const Actions = {
     response: idResponse,
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
+      if (args.memberId != null) {
+        await requireRowInHousehold(ctx, schema.familyMembers, args.memberId, "That family member");
+      }
       const rows = await db
         .insert(schema.bills)
         .values({
+          householdId: hid(ctx),
           name: args.name,
           amountCents: args.amountCents,
           category: args.category,
@@ -1725,6 +1882,9 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
+      if (args.memberId != null) {
+        await requireRowInHousehold(ctx, schema.familyMembers, args.memberId, "That family member");
+      }
       // Past months aren't allowed for a new starting month, but a bill
       // that already started keeps its original starting month when other
       // fields are edited.
@@ -1732,7 +1892,7 @@ export const Actions = {
         const existing = await db
           .select()
           .from(schema.bills)
-          .where(eq(schema.bills.id, args.id));
+          .where(and(eq(schema.bills.householdId, hid(ctx)), eq(schema.bills.id, args.id)));
         const bill = existing[0];
         const originalStart = bill
           ? (bill.startMonth ??
@@ -1755,7 +1915,7 @@ export const Actions = {
           dueDay: args.dueDay,
           startMonth: args.startMonth,
         })
-        .where(eq(schema.bills.id, args.id));
+        .where(and(eq(schema.bills.householdId, hid(ctx)), eq(schema.bills.id, args.id)));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -1768,8 +1928,8 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
       await deleteRemindersFor(ctx, "bill", String(args.id));
-      await db.delete(schema.billPayments).where(eq(schema.billPayments.billId, args.id));
-      await db.delete(schema.bills).where(eq(schema.bills.id, args.id));
+      await db.delete(schema.billPayments).where(and(eq(schema.billPayments.householdId, hid(ctx)), eq(schema.billPayments.billId, args.id)));
+      await db.delete(schema.bills).where(and(eq(schema.bills.householdId, hid(ctx)), eq(schema.bills.id, args.id)));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -1785,11 +1945,12 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
+      await requireRowInHousehold(ctx, schema.bills, args.billId, "That bill");
       const existing = await db
         .select()
         .from(schema.billPayments)
         .where(
-          and(
+          and(eq(schema.billPayments.householdId, hid(ctx)), 
             eq(schema.billPayments.billId, args.billId),
             eq(schema.billPayments.monthKey, args.monthKey),
           ),
@@ -1797,7 +1958,7 @@ export const Actions = {
       if (!existing[0]) {
         await db
           .insert(schema.billPayments)
-          .values({ billId: args.billId, monthKey: args.monthKey });
+          .values({ householdId: hid(ctx), billId: args.billId, monthKey: args.monthKey });
       }
       ctx.invalidateQueries();
       return { ok: true };
@@ -1814,10 +1975,11 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
+      await requireRowInHousehold(ctx, schema.bills, args.billId, "That bill");
       await db
         .delete(schema.billPayments)
         .where(
-          and(
+          and(eq(schema.billPayments.householdId, hid(ctx)), 
             eq(schema.billPayments.billId, args.billId),
             eq(schema.billPayments.monthKey, args.monthKey),
           ),
@@ -1836,16 +1998,16 @@ export const Actions = {
       const existing = await db
         .select()
         .from(schema.settings)
-        .where(eq(schema.settings.key, "monthly_budget_cents"));
+        .where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "monthly_budget_cents")));
       if (existing[0]) {
         await db
           .update(schema.settings)
           .set({ value: String(args.amountCents) })
-          .where(eq(schema.settings.key, "monthly_budget_cents"));
+          .where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "monthly_budget_cents")));
       } else {
         await db
           .insert(schema.settings)
-          .values({ key: "monthly_budget_cents", value: String(args.amountCents) });
+          .values({ householdId: hid(ctx), key: "monthly_budget_cents", value: String(args.amountCents) });
       }
       ctx.invalidateQueries();
       return { ok: true };
@@ -1858,11 +2020,11 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
-      const existing = await db.select().from(schema.settings).where(eq(schema.settings.key, "household_name"));
+      const existing = await db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "household_name")));
       if (existing[0]) {
-        await db.update(schema.settings).set({ value: args.name }).where(eq(schema.settings.key, "household_name"));
+        await db.update(schema.settings).set({ value: args.name }).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "household_name")));
       } else {
-        await db.insert(schema.settings).values({ key: "household_name", value: args.name });
+        await db.insert(schema.settings).values({ householdId: hid(ctx), key: "household_name", value: args.name });
       }
       ctx.invalidateQueries();
       return { ok: true };
@@ -1888,20 +2050,20 @@ export const Actions = {
           throw new Error("Tip links must start with https://");
         }
       }
-      const existing = await db.select().from(schema.settings).where(eq(schema.settings.key, "tip_jar_url"));
+      const existing = await db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "tip_jar_url")));
       if (!value) {
         if (existing[0]) {
-          await db.delete(schema.settings).where(eq(schema.settings.key, "tip_jar_url"));
+          await db.delete(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "tip_jar_url")));
         }
       } else if (existing[0]) {
-        await db.update(schema.settings).set({ value }).where(eq(schema.settings.key, "tip_jar_url"));
+        await db.update(schema.settings).set({ value }).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "tip_jar_url")));
       } else {
-        await db.insert(schema.settings).values({ key: "tip_jar_url", value });
+        await db.insert(schema.settings).values({ householdId: hid(ctx), key: "tip_jar_url", value });
       }
       // Saving a tip link brings the Support Us bar back at the top if it
       // had been removed with its X.
       if (value) {
-        await db.delete(schema.settings).where(eq(schema.settings.key, "tip_jar_hidden"));
+        await db.delete(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "tip_jar_hidden")));
       }
       ctx.invalidateQueries();
       return { ok: true };
@@ -1916,13 +2078,13 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
       if (!args.hidden) {
-        await db.delete(schema.settings).where(eq(schema.settings.key, "tip_jar_hidden"));
+        await db.delete(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "tip_jar_hidden")));
       } else {
-        const existing = await db.select().from(schema.settings).where(eq(schema.settings.key, "tip_jar_hidden"));
+        const existing = await db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "tip_jar_hidden")));
         if (existing[0]) {
-          await db.update(schema.settings).set({ value: "1" }).where(eq(schema.settings.key, "tip_jar_hidden"));
+          await db.update(schema.settings).set({ value: "1" }).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "tip_jar_hidden")));
         } else {
-          await db.insert(schema.settings).values({ key: "tip_jar_hidden", value: "1" });
+          await db.insert(schema.settings).values({ householdId: hid(ctx), key: "tip_jar_hidden", value: "1" });
         }
       }
       ctx.invalidateQueries();
@@ -1941,15 +2103,15 @@ export const Actions = {
       if (value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
         throw new Error("That doesn't look like a valid email address. Check it and try again.");
       }
-      const existing = await db.select().from(schema.settings).where(eq(schema.settings.key, "contact_email"));
+      const existing = await db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "contact_email")));
       if (!value) {
         if (existing[0]) {
-          await db.delete(schema.settings).where(eq(schema.settings.key, "contact_email"));
+          await db.delete(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "contact_email")));
         }
       } else if (existing[0]) {
-        await db.update(schema.settings).set({ value }).where(eq(schema.settings.key, "contact_email"));
+        await db.update(schema.settings).set({ value }).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "contact_email")));
       } else {
-        await db.insert(schema.settings).values({ key: "contact_email", value });
+        await db.insert(schema.settings).values({ householdId: hid(ctx), key: "contact_email", value });
       }
       ctx.invalidateQueries();
       return { ok: true };
@@ -1984,14 +2146,14 @@ export const Actions = {
       const existing = await db
         .select()
         .from(schema.settings)
-        .where(eq(schema.settings.key, "home_hub_layout"));
+        .where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "home_hub_layout")));
       if (existing[0]) {
         await db
           .update(schema.settings)
           .set({ value })
-          .where(eq(schema.settings.key, "home_hub_layout"));
+          .where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "home_hub_layout")));
       } else {
-        await db.insert(schema.settings).values({ key: "home_hub_layout", value });
+        await db.insert(schema.settings).values({ householdId: hid(ctx), key: "home_hub_layout", value });
       }
       ctx.invalidateQueries();
       return { ok: true };
@@ -2005,7 +2167,7 @@ export const Actions = {
     response: okResponse,
     async handler(ctx): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
-      await db.delete(schema.settings).where(eq(schema.settings.key, "home_hub_layout"));
+      await db.delete(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "home_hub_layout")));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -2025,6 +2187,7 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const rows = await db.insert(schema.vehicles).values({
+        householdId: hid(ctx),
         name: args.name, year: args.year, make: args.make, model: args.model, mileage: args.mileage, notes: args.notes,
       }).returning({ id: schema.vehicles.id });
       const row = rows[0];
@@ -2050,7 +2213,7 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       await db.update(schema.vehicles).set({
         name: args.name, year: args.year, make: args.make, model: args.model, mileage: args.mileage, notes: args.notes,
-      }).where(eq(schema.vehicles.id, args.id));
+      }).where(and(eq(schema.vehicles.householdId, hid(ctx)), eq(schema.vehicles.id, args.id)));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -2062,8 +2225,8 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
-      await db.delete(schema.autoTasks).where(eq(schema.autoTasks.vehicleId, args.id));
-      await db.delete(schema.vehicles).where(eq(schema.vehicles.id, args.id));
+      await db.delete(schema.autoTasks).where(and(eq(schema.autoTasks.householdId, hid(ctx)), eq(schema.autoTasks.vehicleId, args.id)));
+      await db.delete(schema.vehicles).where(and(eq(schema.vehicles.householdId, hid(ctx)), eq(schema.vehicles.id, args.id)));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -2082,7 +2245,9 @@ export const Actions = {
     response: idResponse,
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
+      await requireRowInHousehold(ctx, schema.vehicles, args.vehicleId, "That vehicle");
       const rows = await db.insert(schema.autoTasks).values({
+        householdId: hid(ctx),
         vehicleId: args.vehicleId, title: args.title, dueDate: args.dueDate, dueMileage: args.dueMileage, costCents: args.costCents, notes: args.notes,
       }).returning({ id: schema.autoTasks.id });
       const row = rows[0];
@@ -2106,9 +2271,10 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
+      await requireRowInHousehold(ctx, schema.vehicles, args.vehicleId, "That vehicle");
       await db.update(schema.autoTasks).set({
         vehicleId: args.vehicleId, title: args.title, dueDate: args.dueDate, dueMileage: args.dueMileage, costCents: args.costCents, notes: args.notes,
-      }).where(eq(schema.autoTasks.id, args.id));
+      }).where(and(eq(schema.autoTasks.householdId, hid(ctx)), eq(schema.autoTasks.id, args.id)));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -2123,7 +2289,7 @@ export const Actions = {
       await db.update(schema.autoTasks).set({
         done: args.done ? 1 : 0,
         completedDate: args.done ? (args.completedDate ?? todayKeyServer()) : null,
-      }).where(eq(schema.autoTasks.id, args.id));
+      }).where(and(eq(schema.autoTasks.householdId, hid(ctx)), eq(schema.autoTasks.id, args.id)));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -2135,7 +2301,7 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
-      await db.delete(schema.autoTasks).where(eq(schema.autoTasks.id, args.id));
+      await db.delete(schema.autoTasks).where(and(eq(schema.autoTasks.householdId, hid(ctx)), eq(schema.autoTasks.id, args.id)));
       ctx.invalidateQueries();
       return { ok: true };
     },
