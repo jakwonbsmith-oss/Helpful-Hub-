@@ -57,7 +57,7 @@ async function requireAppOwner(ctx: Ctx): Promise<void> {
 type ActionsModule = Record<string, any>;
 const defineAction = <T>(def: T): T => def;
 
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import * as schema from "./schema";
 import { createSession, deleteSession, randomHex } from "./session";
 
@@ -499,6 +499,16 @@ async function createAccountRow(
     .returning();
   const row = rows[0];
   if (!row) throw new Error("That account couldn't be created. Try again.");
+  // An owner account created in a hub with no creator yet IS the hub's
+  // creator (registerAccount and first-time Google sign-in both create
+  // the household first, then its owner account). Join-with-invite
+  // accounts are members, so they never touch this.
+  if (args.role === "owner") {
+    await db
+      .update(schema.households)
+      .set({ createdByAccountId: row.id })
+      .where(and(eq(schema.households.id, args.householdId), isNull(schema.households.createdByAccountId)));
+  }
   ctx.invalidateQueries();
   const sessionToken = await createSession(ctx.db<typeof schema>(), row.id);
   return { id: row.id, name: row.name, email: row.email, role: row.role, sessionToken };
@@ -524,6 +534,9 @@ const hubResponse = z.object({
   autoTasks: z.array(autoTaskOut),
   householdName: z.string().nullable(),
   householdId: z.number(),
+  /** Account id of the person who created this hub (null when unknown —
+      only the creator may delete the hub; see deleteHousehold). */
+  creatorAccountId: z.number().nullable(),
   tipJarUrl: z.string().nullable(),
   tipJarHidden: z.boolean(),
   contactEmail: z.string().nullable(),
@@ -623,7 +636,7 @@ export const Actions = {
     response: hubResponse,
     async handler(ctx): Promise<z.infer<typeof hubResponse>> {
       const db = ctx.db<typeof schema>();
-      const [members, events, meals, chores, lists, items, expenses, budget, caps, bills, payments, weatherLoc, reminderRows, dismissalRows, vehicleRows, autoTaskRows, householdNameRows, homeLayoutRows, tipJarRows, contactRows, tipJarHiddenRows, accountRows, inviteRows] =
+      const [members, events, meals, chores, lists, items, expenses, budget, caps, bills, payments, weatherLoc, reminderRows, dismissalRows, vehicleRows, autoTaskRows, householdNameRows, homeLayoutRows, tipJarRows, contactRows, tipJarHiddenRows, accountRows, inviteRows, householdRows] =
         await Promise.all([
           db.select().from(schema.familyMembers).where(eq(schema.familyMembers.householdId, hid(ctx))).orderBy(asc(schema.familyMembers.id)),
           db.select().from(schema.events).where(eq(schema.events.householdId, hid(ctx))).orderBy(asc(schema.events.date), asc(schema.events.time)),
@@ -651,6 +664,7 @@ export const Actions = {
           db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "tip_jar_hidden"))),
           db.select().from(schema.accounts).where(eq(schema.accounts.householdId, hid(ctx))).orderBy(asc(schema.accounts.id)),
           db.select().from(schema.invites).where(eq(schema.invites.householdId, hid(ctx))).orderBy(asc(schema.invites.id)),
+          db.select().from(schema.households).where(eq(schema.households.id, hid(ctx))),
         ]);
       const budgetRow = budget[0];
       const parsed = budgetRow ? Number.parseInt(budgetRow.value, 10) : NaN;
@@ -758,6 +772,7 @@ export const Actions = {
         })),
         householdName,
         householdId: hid(ctx),
+        creatorAccountId: householdRows[0]?.createdByAccountId ?? null,
         tipJarUrl,
         tipJarHidden,
         contactEmail,
@@ -1079,7 +1094,7 @@ export const Actions = {
 
   deleteHousehold: defineAction({
     description:
-      "Deletes the caller's entire household — every bill, chore, meal, list, event, vehicle, budget record, setting, invite, and login in the hub, plus the household itself. Any signed-in member of the household may do this; the warning and type-to-confirm in Settings are the protection, not a role check. A caller can only ever delete their own household (the one their session belongs to), never another household. Deleting household 1 also removes the global tip jar link and contact email that every hub shows.",
+      "Deletes the caller's entire household — every bill, chore, meal, list, event, vehicle, budget record, setting, invite, and login in the hub, plus the household itself. Only the person who CREATED the hub may do this. A caller can only ever delete their own household (the one their session belongs to), never another household. Deleting household 1 also removes the global tip jar link and contact email that every hub shows.",
     request: z.object({}),
     response: okResponse,
     async handler(ctx): Promise<z.infer<typeof okResponse>> {
@@ -1091,6 +1106,29 @@ export const Actions = {
         .select({ id: schema.accounts.id })
         .from(schema.accounts)
         .where(eq(schema.accounts.householdId, householdId));
+      // Creator-only gate: the caller's account id must be the household's
+      // recorded creator. Fallback — if no creator was ever recorded for
+      // this hub, or the creator's account is no longer in the hub (it
+      // was removed via removeAccount), any remaining OWNER of the hub
+      // may delete instead, so a hub can never become undeletable.
+      const householdRows = await db
+        .select()
+        .from(schema.households)
+        .where(eq(schema.households.id, householdId));
+      const creatorId = householdRows[0]?.createdByAccountId ?? null;
+      const creatorStillExists =
+        creatorId != null && accountRows.some((a) => a.id === creatorId);
+      const callerIsCreator = ctx.accountId != null && ctx.accountId === creatorId;
+      if (!callerIsCreator) {
+        const callerRows = await db
+          .select()
+          .from(schema.accounts)
+          .where(eq(schema.accounts.id, ctx.accountId ?? -1));
+        const caller = callerRows[0];
+        if (!caller || caller.role !== "owner" || creatorStillExists) {
+          throw new Error("Only the hub creator can delete this hub.");
+        }
+      }
       // One transaction (supported by the drizzle/libsql client, including
       // the HTTP client production uses), so the hub is either fully
       // deleted or fully kept — never half-gone. Child rows first, then
