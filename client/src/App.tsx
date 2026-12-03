@@ -4812,7 +4812,7 @@ function EventSheet({
           </div>
           <div>
             <label htmlFor="ev-time" className={labelCls}>Time</label>
-            <input id="ev-time" type="time" value={time} disabled={allDay} onChange={(e) => setTime(e.target.value)} className={inputCls} />
+            <input id="ev-time" type="time" value={time} disabled={allDay} onChange={(e) => setTime(e.target.value)} className={`${inputCls} disabled:opacity-50`} />
             <label className="mt-1.5 flex cursor-pointer items-center gap-2 text-sm font-bold">
               <input type="checkbox" checked={allDay} onChange={(e) => setAllDay(e.target.checked)} />
               All day
