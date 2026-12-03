@@ -1,4 +1,4 @@
-import { and, eq, lt } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, lt } from "drizzle-orm";
 import * as schema from "./schema";
 import { randomHex } from "./session";
 
@@ -476,10 +476,38 @@ function mapGoogleEvent(item: GoogleApiEvent): {
   return null;
 }
 
+/** Google event ids of hub events in this account's household that were
+    mirrored to Google (events.googleEventId). An imported row with one
+    of these ids is the hub's own mirror — the hub event already displays
+    it, so importing it again would show the same event twice, once with
+    a "(Google)" badge. Exact match on the stored id; hub events never
+    recur, so mirrored Google events always carry the plain stored id. */
+async function loadMirroredGoogleEventIds(db: any, accountId: number): Promise<Set<string>> {
+  const accountRows = await db
+    .select({ householdId: schema.accounts.householdId })
+    .from(schema.accounts)
+    .where(eq(schema.accounts.id, accountId));
+  const householdId = accountRows[0]?.householdId;
+  if (householdId == null) return new Set();
+  const rows = await db
+    .select({ googleEventId: schema.events.googleEventId })
+    .from(schema.events)
+    .where(and(eq(schema.events.householdId, householdId), isNotNull(schema.events.googleEventId)));
+  return new Set(
+    rows
+      .map((r: any) => r.googleEventId)
+      .filter((id: any): id is string => typeof id === "string" && id.length > 0),
+  );
+}
+
 /** Imports the account's primary-calendar events (past 7 days through
     the next 90 days) into google_calendar_events, replacing the
     previous import wholesale — a re-import can never duplicate, and
-    events deleted on Google disappear from the hub. Throttled to one
+    events deleted on Google disappear from the hub. Google events that
+    are mirrors of hub events in this household are skipped (and any
+    already-stored copies are removed): the hub event already displays
+    them. Real Google events — created in Google, never mirrored by the
+    hub — have no matching hub event and still import. Throttled to one
     import per 5 minutes unless `force` is set (manual Refresh). */
 export async function importGoogleEvents(
   db: any,
@@ -494,6 +522,20 @@ export async function importGoogleEvents(
     ? new Date(connection.lastSyncedAt).getTime()
     : 0;
   if (!opts?.force && Date.now() - lastSyncedMs < SYNC_THROTTLE_MS) {
+    // Even when throttled, drop any already-stored mirrors of hub events,
+    // so a duplicate the user sees now goes away on the next hub load
+    // without waiting for the next full import or a manual Refresh.
+    const mirroredIds = await loadMirroredGoogleEventIds(db, accountId);
+    if (mirroredIds.size > 0) {
+      await db
+        .delete(schema.googleCalendarEvents)
+        .where(
+          and(
+            eq(schema.googleCalendarEvents.accountId, accountId),
+            inArray(schema.googleCalendarEvents.googleEventId, [...mirroredIds]),
+          ),
+        );
+    }
     const existing = await db
       .select({ id: schema.googleCalendarEvents.id })
       .from(schema.googleCalendarEvents)
@@ -512,6 +554,13 @@ export async function importGoogleEvents(
     throw err;
   }
   const mapped = items.map(mapGoogleEvent).filter((m): m is NonNullable<typeof m> => m !== null);
+  // Skip the hub's own mirrors: a Google event whose id matches a hub
+  // event's googleEventId in this household is already displayed as the
+  // hub event. Real Google events (created in Google, never mirrored by
+  // the hub) have no matching hub event and still import.
+  const mirroredIds = await loadMirroredGoogleEventIds(db, accountId);
+  const filtered =
+    mirroredIds.size > 0 ? mapped.filter((m) => !mirroredIds.has(m.googleEventId)) : mapped;
   const now = new Date();
   const previous = await db
     .select({ id: schema.googleCalendarEvents.id })
@@ -519,7 +568,7 @@ export async function importGoogleEvents(
     .where(eq(schema.googleCalendarEvents.accountId, accountId));
   await db.transaction(async (tx: any) => {
     await tx.delete(schema.googleCalendarEvents).where(eq(schema.googleCalendarEvents.accountId, accountId));
-    for (const m of mapped) {
+    for (const m of filtered) {
       await tx.insert(schema.googleCalendarEvents).values({
         accountId,
         googleEventId: m.googleEventId,
@@ -538,7 +587,7 @@ export async function importGoogleEvents(
     .update(schema.googleCalendarConnections)
     .set({ lastSyncedAt: now, lastError: null, updatedAt: now })
     .where(eq(schema.googleCalendarConnections.accountId, accountId));
-  return { imported: mapped.length, removed: Math.max(0, previous.length - mapped.length), lastSyncedAt: now };
+  return { imported: filtered.length, removed: Math.max(0, previous.length - filtered.length), lastSyncedAt: now };
 }
 
 /* ------------------------- Hub -> Google (mirror) ------------------------- */
