@@ -1,10 +1,13 @@
 /* ------------------------- Stock quotes ------------------------- */
-/* One stock price per account, from Yahoo Finance's chart API — free,
-   no API key, no account. Prices are delayed ~15 minutes (Yahoo's
-   regular-market data), and the card says so. Quotes are cached 60
-   seconds per symbol so the hub and the push sweep don't hammer the
-   API. Nothing is ever invented: an unknown ticker or a failed fetch
-   throws an honest error, never a made-up price. */
+/* One stock price per watched ticker, from Yahoo Finance's chart API
+   — free, no API key, no account. Prices are delayed ~15 minutes
+   (Yahoo's regular-market data), and the card says so. Quotes are
+   cached 60 seconds per symbol so the hub and the push sweep don't
+   hammer the API. Nothing is ever invented: an unknown ticker or a
+   failed fetch throws an honest error, never a made-up price. */
+
+/** How many tickers one account can watch at once. */
+export const MAX_WATCHED_STOCKS = 5;
 
 const YAHOO_BASE = "https://query1.finance.yahoo.com/v8/finance/chart/";
 const QUOTE_CACHE_MS = 60 * 1000;
