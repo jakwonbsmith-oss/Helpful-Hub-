@@ -12,6 +12,10 @@ type Ctx = {
   householdId: number | null;
   accountId: number | null;
   sessionToken: string | null;
+  /** Test-only override for the push send function used by the
+      hub-add notifications; production leaves it unset and the real
+      web-push send is used. */
+  pushSend?: (sub: PushSubscriptionRow, payload: PushPayload) => Promise<void>;
 };
 function hid(ctx: Ctx): number {
   if (ctx.householdId == null) {
@@ -91,6 +95,24 @@ async function requireHubCreator(ctx: Ctx, errorMessage: string): Promise<void> 
     }
   }
 }
+/** After an event, bill, or auto service is added, tell every OTHER
+    person in the hub by push (the actor never gets one about their own
+    add). Strictly best effort — notifyHubAdd never throws, so a push
+    failure can never lose the item that was just added. */
+async function notifyHouseholdOfAdd(ctx: Ctx, item: HubAddItem): Promise<void> {
+  try {
+    await notifyHubAdd(
+      ctx.db<typeof schema>(),
+      hid(ctx),
+      ctx.accountId,
+      item,
+      ctx.pushSend ? { send: ctx.pushSend } : undefined,
+    );
+  } catch (err) {
+    console.error("hub-add push failed:", err);
+  }
+}
+
 type ActionsModule = Record<string, any>;
 const defineAction = <T>(def: T): T => def;
 
@@ -98,7 +120,7 @@ import { and, asc, desc, eq, isNull } from "drizzle-orm";
 import * as schema from "./schema";
 import { createSession, deleteSession, randomHex, sha256Hex } from "./session";
 import { sendMail } from "./mailer";
-import { pushConfigured } from "./push";
+import { notifyHubAdd, pushConfigured, type HubAddItem, type PushPayload, type PushSubscriptionRow } from "./push";
 import * as googleCal from "./googleCalendar";
 import { fetchLocalNews } from "./news";
 import { verifyGoogleIdToken } from "./googleSignIn";
@@ -2323,6 +2345,13 @@ export const Actions = {
         }, "create");
         googleSyncError = mirrored?.error ?? null;
       }
+      await notifyHouseholdOfAdd(ctx, {
+        kind: "event",
+        itemId: row.id,
+        title: args.title,
+        date: args.date,
+        time: args.time,
+      });
       return { id: row.id, googleSyncError };
     },
   }),
@@ -2848,6 +2877,14 @@ export const Actions = {
       const row = rows[0];
       if (!row) throw new Error("addBill: insert returned no rows");
       ctx.invalidateQueries();
+      await notifyHouseholdOfAdd(ctx, {
+        kind: "bill",
+        itemId: row.id,
+        title: args.name,
+        amountCents: args.amountCents,
+        dueDay: args.dueDay,
+        startMonth: args.startMonth,
+      });
       return { id: row.id };
     },
   }),
@@ -3243,6 +3280,17 @@ export const Actions = {
       const row = rows[0];
       if (!row) throw new Error("addAutoTask: insert returned no rows");
       ctx.invalidateQueries();
+      const vehicleRows = await db
+        .select()
+        .from(schema.vehicles)
+        .where(eq(schema.vehicles.id, args.vehicleId));
+      await notifyHouseholdOfAdd(ctx, {
+        kind: "auto",
+        itemId: row.id,
+        title: args.title,
+        vehicleName: vehicleRows[0]?.name ?? null,
+        dueDate: args.dueDate,
+      });
       return { id: row.id };
     },
   }),
