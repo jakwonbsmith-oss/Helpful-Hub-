@@ -399,16 +399,21 @@ export const googleCalendarOauthStates = sqliteTable("google_calendar_oauth_stat
   expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
 });
 
-/** One row per account's chosen stock ticker — each person picks their
-    own stock to watch on the Home Hub. The symbol is stored uppercased
-    (e.g. "AAPL"); the price itself is fetched live, never stored. */
-export const stockPicks = sqliteTable("stock_picks", {
-  accountId: integer("account_id").primaryKey(),
-  symbol: text("symbol").notNull(),
-  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
-    .notNull()
-    .$defaultFn(() => new Date()),
-});
+/** One row per watched stock ticker — each person watches up to 5
+    tickers on the Home Hub (see MAX_WATCHED_STOCKS in stocks.ts). The
+    symbol is stored uppercased (e.g. "AAPL"); the price itself is
+    fetched live, never stored. */
+export const stockPicks = sqliteTable(
+  "stock_picks",
+  {
+    accountId: integer("account_id").notNull(),
+    symbol: text("symbol").notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (t) => [primaryKey({ columns: [t.accountId, t.symbol] })],
+);
 
 /** One row per stock price reminder ("tell me when AAPL hits $200").
     direction is "above" or "below". fired is set the first time the
