@@ -1,47 +1,195 @@
-/* Weather for the Home Hub, via Open-Meteo (no key needed).
+/* Weather for the Home Hub, via the National Weather Service
+ * (api.weather.gov) — free, no API key, no per-IP daily quota.
  *
- * BUG, Dec 3 2026: the weather card showed a dash for the current
- * temperature and "Partly cloudy with a high of 0°F". Cause: Open-Meteo
- * returns an error payload ({"error":true,"reason":"Daily API request
- * limit exceeded..."}) when its per-IP daily quota is exhausted, and the
- * old code never checked for it — it read `current`/`daily` off the error
- * payload (both undefined) and filled the gaps with fake defaults:
- * `?? 0` made the high 0°F and `?? 1` made the weather code "Partly
- * cloudy". Rules now enforced here:
- *   - an error payload (or a non-OK response) throws a user-facing error
- *     instead of returning fabricated weather;
+ * HISTORY: the app used Open-Meteo until Dec 3 2026. That day the card
+ * showed a dash for the current temperature and "Partly cloudy with a
+ * high of 0°F": Open-Meteo returns an error payload when its per-IP
+ * daily quota is exhausted, and the old code never checked for it —
+ * `?? 0` made the high 0°F and `?? 1` made the weather code
+ * "Partly cloudy". The fix then was honest errors + no fake values +
+ * a 30-minute cache. But Render's egress IPs are shared, so the quota
+ * kept getting exhausted and the card kept showing an error instead of
+ * weather. weather.gov has no such quota, so the source was switched.
+ * Rules carried over from that fix and still enforced here:
+ *   - an error response throws a user-facing error instead of
+ *     returning fabricated weather;
  *   - a missing value is always null, never a fake 0°F or a guessed
  *     description — summaries are built only from values that exist;
- *   - successful responses are cached 30 minutes per location, so every
- *     hub load doesn't burn the shared-IP daily quota (Render's egress
- *     IPs are shared, which is how the quota gets exhausted).
+ *   - successful responses are cached 30 minutes per location.
+ * weather.gov covers the US only. A location outside the US gets an
+ * honest error, never fake data. Place-name lookups use Nominatim
+ * (OpenStreetMap) geocoding; coordinates skip it entirely.
  */
 
-export function weatherCodeToDesc(code: number): string {
-  if (code === 0) return "Clear sky";
-  if (code <= 3) return "Partly cloudy";
-  if (code <= 48) return "Foggy";
-  if (code <= 57) return "Drizzle";
-  if (code <= 67) return "Rain";
-  if (code <= 77) return "Snow";
-  if (code <= 82) return "Rain showers";
-  if (code <= 86) return "Snow showers";
-  return "Thunderstorm";
-}
+const NWS_USER_AGENT =
+  "Helpful Hub (helpful-hub.onrender.com, contact helpfulhub.support@gmail.com)";
+const NWS_BASE = "https://api.weather.gov";
+const GENERIC_ERROR =
+  "Weather couldn't be loaded right now. Check the location or try Refresh.";
 
 /** A finite number, or null when the value is missing/not a number. */
 function num(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
-/** The reason from an Open-Meteo error payload, or null when the body is
- *  not an error payload. */
-export function openMeteoErrorReason(w: any): string | null {
-  if (!w || typeof w !== "object") return null;
-  if (w.error === true && typeof w.reason === "string" && w.reason.trim()) {
-    return w.reason.trim();
+function cToF(c: number): number {
+  return (c * 9) / 5 + 32;
+}
+
+function kmhToMph(kmh: number): number {
+  return kmh * 0.621371;
+}
+
+function isNonEmptyString(v: unknown): v is string {
+  return typeof v === "string" && v.trim().length > 0;
+}
+
+/** An HTTP error from weather.gov, carrying the status for callers that
+ *  need to tell a 404 (outside the US) from any other failure. */
+class NwsHttpError extends Error {
+  status: number;
+  constructor(status: number, detail?: string | null) {
+    super(detail ?? GENERIC_ERROR);
+    this.status = status;
   }
-  return null;
+}
+
+/** GET a weather.gov JSON body with the required User-Agent. Throws a
+ *  user-facing Error (never returns a partial body) on network failure
+ *  or a non-OK response. */
+async function nwsGet(url: string): Promise<any> {
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      headers: {
+        "User-Agent": NWS_USER_AGENT,
+        Accept: "application/geo+json",
+      },
+    });
+  } catch {
+    throw new Error(GENERIC_ERROR);
+  }
+  let body: any = null;
+  try {
+    body = await res.json();
+  } catch {
+    /* non-JSON error body — fall through to the status check */
+  }
+  if (!res.ok) {
+    const detail = isNonEmptyString(body?.detail)
+      ? body.detail.trim()
+      : isNonEmptyString(body?.title)
+        ? body.title.trim()
+        : null;
+    throw new NwsHttpError(res.status, detail);
+  }
+  return body;
+}
+
+/** Resolve a typed place name to coordinates via Nominatim. Returns null
+ *  when the name can't be resolved (caller returns the empty result). */
+async function geocodePlace(name: string): Promise<{
+  lat: number;
+  lon: number;
+  displayName: string;
+} | null> {
+  let res: Response;
+  try {
+    res = await fetch(
+      `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=1&q=${encodeURIComponent(name)}`,
+      { headers: { "User-Agent": NWS_USER_AGENT } },
+    );
+  } catch {
+    return null;
+  }
+  if (!res.ok) return null;
+  let hits: any;
+  try {
+    hits = await res.json();
+  } catch {
+    return null;
+  }
+  const hit = hits?.[0];
+  if (!hit) return null;
+  const lat = Number(hit.lat);
+  const lon = Number(hit.lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  const addr = hit.address ?? {};
+  const city =
+    addr.city ?? addr.town ?? addr.village ?? addr.municipality ?? addr.county ?? null;
+  const region = addr.state ?? addr.country ?? null;
+  const displayName =
+    city && region
+      ? `${city}, ${region}`
+      : isNonEmptyString(hit.display_name)
+        ? hit.display_name.split(",").slice(0, 2).join(",").trim()
+        : name;
+  return { lat, lon, displayName };
+}
+
+/** The forecast + observation-station URLs for a point. Throws an
+ *  honest US-only message when the point has no NWS coverage. */
+async function getPoint(
+  lat: number,
+  lon: number,
+): Promise<{ forecastUrl: string; stationsUrl: string }> {
+  let body: any;
+  try {
+    body = await nwsGet(`${NWS_BASE}/points/${lat.toFixed(4)},${lon.toFixed(4)}`);
+  } catch (e) {
+    if (e instanceof NwsHttpError && e.status === 404) {
+      throw new Error(
+        "That location isn't covered by the National Weather Service — weather is available for US locations only. Try a nearby US city instead.",
+      );
+    }
+    throw e;
+  }
+  const props = body?.properties ?? {};
+  if (!isNonEmptyString(props.forecast) || !isNonEmptyString(props.observationStations)) {
+    throw new Error(
+      "That location isn't covered by the National Weather Service — weather is available for US locations only. Try a nearby US city instead.",
+    );
+  }
+  return { forecastUrl: props.forecast, stationsUrl: props.observationStations };
+}
+
+/** The daily forecast periods for a forecast URL. Throws on failure —
+ *  the forecast is essential, unlike the current observation. */
+async function getForecastPeriods(forecastUrl: string): Promise<any[]> {
+  const body = await nwsGet(forecastUrl);
+  const periods = body?.properties?.periods;
+  if (!Array.isArray(periods) || periods.length === 0) {
+    throw new Error(GENERIC_ERROR);
+  }
+  return periods;
+}
+
+/** The latest observation at the nearest station, or null when it can't
+ *  be reached — best effort only; the forecast alone is still usable. */
+async function getLatestObservation(stationsUrl: string): Promise<any | null> {
+  try {
+    const stations = await nwsGet(stationsUrl);
+    const stationId = stations?.features?.[0]?.properties?.stationIdentifier;
+    if (!isNonEmptyString(stationId)) return null;
+    const obs = await nwsGet(`${NWS_BASE}/stations/${stationId}/observations/latest`);
+    return obs?.properties ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** A forecast period's temperature in °F (weather.gov serves US units,
+ *  but convert if a period ever comes back in °C). */
+function periodTempF(period: any): number | null {
+  const t = num(period?.temperature);
+  if (t == null) return null;
+  return period?.temperatureUnit === "C" ? cToF(t) : t;
+}
+
+/** An observation value in °C converted to °F. */
+function obsTempF(value: unknown): number | null {
+  const c = num(value);
+  return c == null ? null : cToF(c);
 }
 
 export type WeatherContent = {
@@ -69,49 +217,74 @@ export type WeatherContent = {
   sources: { title: string; url: string }[];
 };
 
-/** Shape a parsed Open-Meteo forecast body into the content getWeather
- *  returns. Never invents a value: anything missing stays null, and the
- *  summary strings are built only from values that actually exist. */
-export function buildWeatherContent(w: any, resolvedName: string): WeatherContent {
-  const cur = w?.current ?? null;
-  const daily = w?.daily ?? null;
-  const code = num(cur?.weather_code);
-  const desc = code == null ? null : weatherCodeToDesc(code);
-  const temp = num(cur?.temperature_2m);
-  const dayCode = num(daily?.weather_code?.[0]);
-  const dayDesc = dayCode == null ? null : weatherCodeToDesc(dayCode);
-  const dayHigh = num(daily?.temperature_2m_max?.[0]);
-  const dayLow = num(daily?.temperature_2m_min?.[0]);
-  const dayPrecip = num(daily?.precipitation_probability_max?.[0]);
+/** Shape weather.gov forecast periods + an optional latest observation
+ *  into the content getWeather returns. Never invents a value: anything
+ *  missing stays null, and the summary strings are built only from
+ *  values that actually exist. */
+export function buildWeatherContent(
+  forecastPeriods: any[],
+  obs: any | null,
+  resolvedName: string,
+): WeatherContent {
+  const dayPeriod = forecastPeriods.find((p) => p?.isDaytime === true) ?? null;
+  const nightPeriod = forecastPeriods.find((p) => p?.isDaytime === false) ?? null;
+  const high = dayPeriod ? periodTempF(dayPeriod) : null;
+  const low = nightPeriod ? periodTempF(nightPeriod) : null;
+  const dayDesc = isNonEmptyString(dayPeriod?.shortForecast)
+    ? dayPeriod.shortForecast.trim()
+    : null;
+  const dayPrecip = num(dayPeriod?.probabilityOfPrecipitation?.value);
+  const dayWindParts = [dayPeriod?.windSpeed, dayPeriod?.windDirection].filter(
+    (s) => isNonEmptyString(s),
+  );
+  const dayWind = dayWindParts.length > 0 ? dayWindParts.join(" ") : null;
+  const date =
+    typeof (dayPeriod ?? forecastPeriods[0])?.startTime === "string"
+      ? (dayPeriod ?? forecastPeriods[0]).startTime.slice(0, 10)
+      : null;
+
+  const obsTemp = obs ? obsTempF(obs?.temperature?.value) : null;
+  const obsFeels = obs
+    ? (obsTempF(obs?.windChill?.value) ?? obsTempF(obs?.heatIndex?.value))
+    : null;
+  const obsDesc = isNonEmptyString(obs?.textDescription)
+    ? obs.textDescription.trim()
+    : null;
+  const desc = obsDesc ?? dayDesc;
+  const humidity = obs ? num(obs?.relativeHumidity?.value) : null;
+  const obsWindKmh = obs ? num(obs?.windSpeed?.value) : null;
+  const wind =
+    obsWindKmh != null ? `${Math.round(kmhToMph(obsWindKmh))} mph` : dayWind;
+
   const daySummary =
-    dayDesc != null && dayHigh != null
-      ? `${dayDesc} with a high of ${Math.round(dayHigh)}°F`
-      : (dayDesc ?? (dayHigh != null ? `High of ${Math.round(dayHigh)}°F` : null));
+    dayDesc != null && high != null
+      ? `${dayDesc} with a high of ${Math.round(high)}°F`
+      : (dayDesc ?? (high != null ? `High of ${Math.round(high)}°F` : null));
   return {
     location: resolvedName,
-    summary: desc != null && temp != null ? `${desc}, ${Math.round(temp)}°F` : desc,
+    summary: desc != null && obsTemp != null ? `${desc}, ${Math.round(obsTemp)}°F` : desc,
     conditions: {
-      temperature: temp,
+      temperature: obsTemp,
       unit: "°F",
       description: desc,
-      feels_like: num(cur?.apparent_temperature),
-      high: dayHigh,
-      low: dayLow,
-      humidity_percent: num(cur?.relative_humidity_2m),
+      feels_like: obsFeels,
+      high,
+      low,
+      humidity_percent: humidity,
       precipitation_chance: dayPrecip,
-      wind: num(cur?.wind_speed_10m) != null ? `${Math.round(cur.wind_speed_10m)} mph` : null,
+      wind,
     },
     forecast_days: [
       {
-        date: typeof daily?.time?.[0] === "string" ? daily.time[0] : null,
+        date,
         summary: daySummary,
-        high: dayHigh,
-        low: dayLow,
+        high,
+        low,
         precipitation_chance: dayPrecip,
       },
     ],
     alerts: [],
-    sources: [{ title: "Open-Meteo", url: "https://open-meteo.com" }],
+    sources: [{ title: "National Weather Service", url: "https://www.weather.gov" }],
   };
 }
 
@@ -132,18 +305,13 @@ export async function fetchWeather(
   let resolvedName = query.replace(/^weather in\s+/i, "").trim();
 
   if (lat == null || lon == null) {
-    const geoHost = ["geocoding-api", "open-meteo", "com"].join(".");
-    const geoRes = await fetch(
-      `https://${geoHost}/v1/search?name=${encodeURIComponent(resolvedName)}&count=1&language=en&format=json`,
-    );
-    const geo = (await geoRes.json()) as any;
-    const hit = geo?.results?.[0];
-    if (!hit) {
+    const geo = await geocodePlace(resolvedName);
+    if (!geo) {
       return { content: { location: resolvedName, conditions: null, forecast_days: [] } };
     }
-    lat = hit.latitude;
-    lon = hit.longitude;
-    resolvedName = [hit.name, hit.admin1].filter(Boolean).join(", ");
+    lat = geo.lat;
+    lon = geo.lon;
+    resolvedName = geo.displayName;
   }
 
   const cacheKey = `${lat.toFixed(3)},${lon.toFixed(3)}`;
@@ -152,33 +320,10 @@ export async function fetchWeather(
     return { content: { ...cached.content, location: resolvedName } };
   }
 
-  const weatherHost = ["api", "open-meteo", "com"].join(".");
-  const url =
-    `https://${weatherHost}/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=1`;
-  let wRes: Response;
-  try {
-    wRes = await fetch(url);
-  } catch {
-    throw new Error("Weather couldn't be loaded right now. Check the location or try Refresh.");
-  }
-  let w: any;
-  try {
-    w = await wRes.json();
-  } catch {
-    throw new Error("Weather couldn't be loaded right now. Check the location or try Refresh.");
-  }
-  const reason = openMeteoErrorReason(w);
-  if (!wRes.ok || reason != null) {
-    if (reason != null && /limit/i.test(reason)) {
-      throw new Error(
-        "Open-Meteo's daily request limit was reached, so today's weather isn't available right now. Try Refresh later.",
-      );
-    }
-    throw new Error(
-      reason ?? "Weather couldn't be loaded right now. Check the location or try Refresh.",
-    );
-  }
-  const content = buildWeatherContent(w, resolvedName);
+  const point = await getPoint(lat, lon);
+  const periods = await getForecastPeriods(point.forecastUrl);
+  const obs = await getLatestObservation(point.stationsUrl);
+  const content = buildWeatherContent(periods, obs, resolvedName);
   if (weatherCache.size > 100) {
     const now = Date.now();
     for (const [k, v] of weatherCache) {
