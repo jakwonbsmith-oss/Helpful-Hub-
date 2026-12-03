@@ -19,6 +19,24 @@ function hid(ctx: Ctx): number {
   }
   return ctx.householdId;
 }
+/** Throws unless the caller is an owner of the household. Owner-only
+    settings (tip jar, contact email) and removing logins go through
+    this — the server is the real enforcement, so a member calling the
+    action directly gets the same error as in the UI. */
+async function requireOwner(ctx: Ctx): Promise<void> {
+  if (ctx.accountId == null) {
+    throw new Error("Please sign in again — your session expired or wasn't recognised.");
+  }
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.accounts)
+    .where(eq(schema.accounts.id, ctx.accountId));
+  const account = rows[0];
+  if (!account || account.role !== "owner") {
+    throw new Error("Only the hub owner can change this.");
+  }
+}
 type ActionsModule = Record<string, any>;
 const defineAction = <T>(def: T): T => def;
 
@@ -1010,17 +1028,22 @@ export const Actions = {
 
   removeAccount: defineAction({
     description:
-      "Removes one person's login account so they can no longer sign in. Only the login is removed — the household's hub and everything in it (bills, chores, meals, events) stay exactly as they are. The owner account cannot be removed while it is the only account left in the household.",
+      "Removes one person's login account so they can no longer sign in. Only the login is removed — the household's hub and everything in it (bills, chores, meals, events) stay exactly as they are. Only a hub owner can remove logins, and the last owner login cannot be removed, so the hub always keeps an owner.",
     request: z.object({ id: z.number().int().positive() }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireOwner(ctx);
       const db = ctx.db<typeof schema>();
       const all = await db
-        .select({ id: schema.accounts.id })
+        .select({ id: schema.accounts.id, role: schema.accounts.role })
         .from(schema.accounts)
         .where(eq(schema.accounts.householdId, hid(ctx)));
       if (all.length <= 1 && all[0]?.id === args.id) {
         throw new Error("This is the only login left — add another person's login before removing it, so the hub always has a way in.");
+      }
+      const target = all.find((a) => a.id === args.id);
+      if (target?.role === "owner" && all.filter((a) => a.role === "owner").length <= 1) {
+        throw new Error("This is the only owner login left — the hub always needs an owner, so make another login an owner before removing this one.");
       }
       // A removed login's sessions stop working immediately.
       await db.delete(schema.sessions).where(eq(schema.sessions.accountId, args.id));
@@ -2033,10 +2056,11 @@ export const Actions = {
 
   setTipJarUrl: defineAction({
     description:
-      "Sets the tip jar link shown in Settings — the household's own tip page (Cash App, Venmo, PayPal, Ko-fi, or similar) that the Leave a tip button opens. An empty string removes the tip jar link.",
+      "Sets the tip jar link shown in Settings — the household's own tip page (Cash App, Venmo, PayPal, Ko-fi, or similar) that the Leave a tip button opens. An empty string removes the tip jar link. Only the hub owner can change it.",
     request: z.object({ url: z.string().trim().max(500) }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireOwner(ctx);
       const db = ctx.db<typeof schema>();
       const value = args.url;
       if (value) {
@@ -2072,10 +2096,11 @@ export const Actions = {
 
   setTipJarHidden: defineAction({
     description:
-      "Shows or hides the Support Us (tip jar) bar at the top of the app. Hiding it with the X at the top only removes that top bar — the tip link stays saved in Settings and the bar can be shown again there.",
+      "Shows or hides the Support Us (tip jar) bar at the top of the app. Hiding it with the X at the top only removes that top bar — the tip link stays saved in Settings and the bar can be shown again there. Only the hub owner can change it.",
     request: z.object({ hidden: z.boolean() }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireOwner(ctx);
       const db = ctx.db<typeof schema>();
       if (!args.hidden) {
         await db.delete(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "tip_jar_hidden")));
@@ -2094,10 +2119,11 @@ export const Actions = {
 
   setContactEmail: defineAction({
     description:
-      "Sets the Contact Us email shown at the top of Helpful Hub — the household's own contact address that the Contact Us / Email us button opens (mailto:). An empty string removes it. No email is invented or prefilled; the household supplies its own address.",
+      "Sets the Contact Us email shown at the top of Helpful Hub — the household's own contact address that the Contact Us / Email us button opens (mailto:). An empty string removes it. No email is invented or prefilled; the household supplies its own address. Only the hub owner can change it.",
     request: z.object({ contactEmail: z.string().trim().max(200) }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireOwner(ctx);
       const db = ctx.db<typeof schema>();
       const value = args.contactEmail;
       if (value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
