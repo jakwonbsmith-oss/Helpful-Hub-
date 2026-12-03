@@ -1223,16 +1223,18 @@ function NewsCard({ data }: { data: HubData }) {
   );
 }
 
-/** My Stock — the calling account's own picked ticker, its price, and
-    price reminders. Each person picks their own stock; the price is
-    delayed ~15 minutes and never invented. Up to 3 reminders per
-    account, like every other reminder in the hub. */
+/** My Stocks — the calling account's watched tickers (up to 5), each
+    with its price, plus price reminders. Each person picks their own
+    stocks; the price is delayed ~15 minutes and never invented. Up to
+    3 reminders per account in total, like every other reminder in the
+    hub. */
 function StockCard({ data }: { data: HubData }) {
   const qc = useQueryClient();
   const stock = data.stock;
-  const [editing, setEditing] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [symbolDraft, setSymbolDraft] = useState("");
   const [symbolError, setSymbolError] = useState("");
+  const [alertFor, setAlertFor] = useState<string | null>(null);
   const [priceDraft, setPriceDraft] = useState("");
   const [direction, setDirection] = useState<"above" | "below">("above");
   const [alertError, setAlertError] = useState("");
@@ -1240,28 +1242,27 @@ function StockCard({ data }: { data: HubData }) {
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: ["hub"] });
   };
-  const setSymbol = useMutation({
-    mutationFn: async (args: { symbol: string }) => await api.setStockSymbol(args),
+  const addSymbol = useMutation({
+    mutationFn: async (args: { symbol: string }) => await api.addStockSymbol(args),
     onSuccess: () => {
-      setEditing(false);
+      setAdding(false);
       setSymbolDraft("");
       setSymbolError("");
       invalidate();
     },
     onError: (e) => setSymbolError(e.message || "That stock couldn't be saved. Try again."),
   });
-  const clearSymbol = useMutation({
-    mutationFn: async () => await api.clearStockSymbol({}),
+  const removeSymbol = useMutation({
+    mutationFn: async (args: { symbol: string }) => await api.removeStockSymbol(args),
     onSuccess: () => {
-      setEditing(false);
-      setSymbolDraft("");
       invalidate();
     },
   });
   const addAlert = useMutation({
-    mutationFn: async (args: { targetPrice: number; direction: "above" | "below" }) =>
+    mutationFn: async (args: { symbol: string; targetPrice: number; direction: "above" | "below" }) =>
       await api.addStockAlert(args),
     onSuccess: () => {
+      setAlertFor(null);
       setPriceDraft("");
       setAlertError("");
       invalidate();
@@ -1280,9 +1281,9 @@ function StockCard({ data }: { data: HubData }) {
       return;
     }
     setSymbolError("");
-    setSymbol.mutate({ symbol: symbolDraft.trim() });
+    addSymbol.mutate({ symbol: symbolDraft.trim() });
   };
-  const submitAlert = (e: FormEvent) => {
+  const submitAlert = (symbol: string) => (e: FormEvent) => {
     e.preventDefault();
     const price = Number(priceDraft);
     if (!Number.isFinite(price) || price <= 0) {
@@ -1290,36 +1291,37 @@ function StockCard({ data }: { data: HubData }) {
       return;
     }
     setAlertError("");
-    addAlert.mutate({ targetPrice: price, direction });
+    addAlert.mutate({ symbol, targetPrice: price, direction });
   };
 
-  const quote = stock.quote;
+  const watched = stock.watched;
   const unfired = stock.alerts.filter((a) => !a.fired);
   const fired = stock.alerts.filter((a) => a.fired);
-  const showForm = !stock.symbol || editing;
+  const showAddForm = watched.length === 0 || adding;
 
   return (
-    <section aria-label="My Stock" className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+    <section aria-label="My Stocks" className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
       <div className="mb-3 flex items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 text-lg font-black">
-          <TrendingUp size={19} className="text-[var(--accent)]" /> My Stock
+          <TrendingUp size={19} className="text-[var(--accent)]" /> My Stocks
+          <span className="text-sm font-bold text-[var(--dim)]">({watched.length}/5)</span>
         </h2>
-        {stock.symbol && !editing ? (
+        {watched.length > 0 && watched.length < 5 && !adding ? (
           <button
             type="button"
             onClick={() => {
               setSymbolDraft("");
               setSymbolError("");
-              setEditing(true);
+              setAdding(true);
             }}
             className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-sm font-bold"
           >
-            <Pencil size={14} /> Change stock
+            <Plus size={14} /> Add a stock
           </button>
         ) : null}
       </div>
 
-      {showForm ? (
+      {showAddForm ? (
         <form onSubmit={submitSymbol} className="flex flex-col gap-2">
           <p className="text-sm font-semibold text-[var(--dim)]">
             Pick a stock to watch — type its ticker, like AAPL or TSLA. Everyone in the hub
@@ -1328,7 +1330,7 @@ function StockCard({ data }: { data: HubData }) {
           <div className="flex gap-2">
             <label htmlFor="stock-symbol" className="sr-only">Stock ticker</label>
             <input
-              {...FIELDS.setStockSymbol.symbol}
+              {...FIELDS.addStockSymbol.symbol}
               id="stock-symbol"
               value={symbolDraft}
               onChange={(e) => setSymbolDraft(e.target.value.toUpperCase())}
@@ -1338,21 +1340,21 @@ function StockCard({ data }: { data: HubData }) {
             />
             <button
               type="submit"
-              disabled={setSymbol.isPending}
+              disabled={addSymbol.isPending}
               className="shrink-0 rounded-xl bg-[var(--accent)] px-4 font-black text-white disabled:opacity-60"
             >
               Save
             </button>
           </div>
           {symbolError ? <p className="text-sm font-bold text-red-400">{symbolError}</p> : null}
-          {setSymbol.isError && !symbolError ? (
+          {addSymbol.isError && !symbolError ? (
             <p className="text-sm font-bold text-red-400">That stock couldn&apos;t be saved. Try again.</p>
           ) : null}
-          {stock.symbol ? (
+          {watched.length > 0 ? (
             <button
               type="button"
               onClick={() => {
-                setEditing(false);
+                setAdding(false);
                 setSymbolDraft("");
                 setSymbolError("");
               }}
@@ -1362,157 +1364,201 @@ function StockCard({ data }: { data: HubData }) {
             </button>
           ) : null}
         </form>
-      ) : (
+      ) : null}
+      {watched.length > 0 ? (
         <div className="flex flex-col gap-3">
-          {stock.quoteError ? (
-            <p className="text-sm font-bold text-red-400">{stock.quoteError}</p>
-          ) : quote && quote.price != null ? (
-            <div>
-              <p className="text-sm font-bold text-[var(--dim)]">
-                {quote.name ? `${quote.name} · ` : ""}
-                {quote.symbol}
-              </p>
-              <p className="mt-1 text-3xl font-black tnum">
-                ${quote.price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </p>
-              {quote.change != null && quote.changePercent != null ? (
-                <p
-                  className={`mt-1 flex items-center gap-1 text-sm font-black tnum ${
-                    quote.change >= 0 ? "text-teal-400" : "text-red-400"
-                  }`}
-                >
-                  {quote.change >= 0 ? <TrendingUp size={15} /> : <TrendingDown size={15} />}
-                  {quote.change >= 0 ? "+" : ""}
-                  {quote.change.toFixed(2)} ({quote.changePercent >= 0 ? "+" : ""}
-                  {quote.changePercent.toFixed(2)}% today)
-                </p>
-              ) : null}
-              <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
-                Prices delayed ~15 min · Yahoo Finance
-              </p>
-            </div>
-          ) : (
-            <p className="text-[var(--dim)]">No price right now — try Refresh on the news card or reload the hub.</p>
-          )}
-
-          <div>
-            <p className="mb-2 flex items-center gap-1.5 font-black">
-              <BellRing size={16} className="text-[var(--accent)]" /> Price reminders
-              <span className="text-sm font-bold text-[var(--dim)]">({unfired.length}/3)</span>
-            </p>
-            {unfired.length === 0 && fired.length === 0 ? (
-              <p className="text-sm font-semibold text-[var(--dim)]">
-                No reminders yet — set a price below and the hub will notify you once when{" "}
-                {stock.symbol} reaches it.
-              </p>
-            ) : null}
-            {unfired.length > 0 ? (
-              <ul className="flex flex-col gap-2">
-                {unfired.map((a) => (
-                  <li
-                    key={a.id}
-                    className="flex items-center gap-2 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5"
-                  >
-                    <span className="min-w-0 flex-1 truncate font-bold">
-                      Alert me when {a.symbol} goes {a.direction === "above" ? "above" : "below"} $
-                      {a.targetPrice.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label={`Remove reminder for $${a.targetPrice}`}
-                      disabled={removeAlert.isPending}
-                      onClick={() => removeAlert.mutate({ id: a.id })}
-                      className="shrink-0 rounded-full bg-[var(--surface)] px-2.5 py-1.5 text-sm font-black text-red-400 disabled:opacity-50"
-                    >
-                      <X size={15} />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            {fired.length > 0 ? (
-              <ul className="mt-2 flex flex-col gap-2">
-                {fired.map((a) => (
-                  <li
-                    key={a.id}
-                    className="flex items-center gap-2 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 opacity-70"
-                  >
-                    <Check size={15} className="shrink-0 text-teal-400" />
-                    <span className="min-w-0 flex-1 truncate font-bold">
-                      {a.symbol} {a.direction === "above" ? "hit" : "fell to"} $
-                      {a.targetPrice.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label={`Remove fired reminder for $${a.targetPrice}`}
-                      disabled={removeAlert.isPending}
-                      onClick={() => removeAlert.mutate({ id: a.id })}
-                      className="shrink-0 rounded-full bg-[var(--surface)] px-2.5 py-1.5 text-sm font-black text-red-400 disabled:opacity-50"
-                    >
-                      <X size={15} />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            {unfired.length < 3 ? (
-              <form onSubmit={submitAlert} className="mt-2 flex flex-col gap-2">
-                <div className="flex gap-2">
-                  <label htmlFor="stock-alert-price" className="sr-only">Target price</label>
-                  <input
-                    {...FIELDS.addStockAlert.targetPrice}
-                    id="stock-alert-price"
-                    type="number"
-                    inputMode="decimal"
-                    step="0.01"
-                    min="0.01"
-                    value={priceDraft}
-                    onChange={(e) => setPriceDraft(e.target.value)}
-                    placeholder="Target price — e.g. 200"
-                    className={inputCls}
-                  />
-                  <div className="flex shrink-0 gap-1 rounded-full bg-[var(--surface-2)] p-1" role="group" aria-label="Alert direction">
-                    {(["above", "below"] as const).map((d) => (
-                      <button
-                        key={d}
-                        type="button"
-                        aria-pressed={direction === d}
-                        onClick={() => setDirection(d)}
-                        className={`rounded-full px-3 py-1.5 text-sm font-black ${
-                          direction === d ? "bg-[var(--accent)] text-white" : ""
-                        }`}
-                      >
-                        {d === "above" ? "Above" : "Below"}
-                      </button>
-                    ))}
+          {watched.map((w) => {
+            const q = w.quote;
+            const rowUnfired = unfired.filter((a) => a.symbol === w.symbol);
+            return (
+              <div key={w.symbol} className="rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    {w.quoteError ? (
+                      <p className="text-sm font-bold text-red-400">{w.quoteError}</p>
+                    ) : q && q.price != null ? (
+                      <>
+                        <p className="text-sm font-bold text-[var(--dim)]">
+                          {q.name ? `${q.name} · ` : ""}
+                          {q.symbol}
+                        </p>
+                        <p className="mt-1 text-3xl font-black tnum">
+                          ${q.price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </p>
+                        {q.change != null && q.changePercent != null ? (
+                          <p
+                            className={`mt-1 flex items-center gap-1 text-sm font-black tnum ${
+                              q.change >= 0 ? "text-teal-400" : "text-red-400"
+                            }`}
+                          >
+                            {q.change >= 0 ? <TrendingUp size={15} /> : <TrendingDown size={15} />}
+                            {q.change >= 0 ? "+" : ""}
+                            {q.change.toFixed(2)} ({q.changePercent >= 0 ? "+" : ""}
+                            {q.changePercent.toFixed(2)}% today)
+                          </p>
+                        ) : null}
+                      </>
+                    ) : (
+                      <p className="text-[var(--dim)]">No price right now — try Refresh on the news card or reload the hub.</p>
+                    )}
                   </div>
                   <button
-                    type="submit"
-                    disabled={addAlert.isPending}
-                    className="shrink-0 rounded-xl bg-[var(--accent)] px-4 font-black text-white disabled:opacity-60"
+                    type="button"
+                    aria-label={`Stop watching ${w.symbol}`}
+                    disabled={removeSymbol.isPending}
+                    onClick={() => {
+                      setAlertFor(null);
+                      removeSymbol.mutate({ symbol: w.symbol });
+                    }}
+                    className="shrink-0 rounded-full bg-[var(--surface)] px-2.5 py-1.5 text-sm font-black text-red-400 disabled:opacity-50"
                   >
-                    Add
+                    <X size={15} />
                   </button>
                 </div>
-                {alertError ? <p className="text-sm font-bold text-red-400">{alertError}</p> : null}
-              </form>
-            ) : (
-              <p className="mt-2 text-sm font-semibold text-[var(--dim)]">
-                You have 3 price reminders — remove one to add another.
-              </p>
-            )}
-          </div>
 
-          <button
-            type="button"
-            disabled={clearSymbol.isPending}
-            onClick={() => clearSymbol.mutate()}
-            className="self-start rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-sm font-bold text-red-400 disabled:opacity-50"
-          >
-            Stop watching {stock.symbol}
-          </button>
+                <div className="mt-2">
+                  <p className="mb-2 flex items-center gap-1.5 font-black">
+                    <BellRing size={16} className="text-[var(--accent)]" /> Price reminders
+                    <span className="text-sm font-bold text-[var(--dim)]">({unfired.length}/3)</span>
+                  </p>
+                  {rowUnfired.length === 0 ? (
+                    <p className="text-sm font-semibold text-[var(--dim)]">
+                      No reminders yet — set a price below and the hub will notify you once when{" "}
+                      {w.symbol} reaches it.
+                    </p>
+                  ) : (
+                    <ul className="flex flex-col gap-2">
+                      {rowUnfired.map((a) => (
+                        <li
+                          key={a.id}
+                          className="flex items-center gap-2 rounded-2xl bg-[var(--surface)] px-3 py-2.5"
+                        >
+                          <span className="min-w-0 flex-1 truncate font-bold">
+                            Alert me when {a.symbol} goes {a.direction === "above" ? "above" : "below"} $
+                            {a.targetPrice.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Remove reminder for $${a.targetPrice}`}
+                            disabled={removeAlert.isPending}
+                            onClick={() => removeAlert.mutate({ id: a.id })}
+                            className="shrink-0 rounded-full bg-[var(--surface-2)] px-2.5 py-1.5 text-sm font-black text-red-400 disabled:opacity-50"
+                          >
+                            <X size={15} />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {unfired.length < 3 ? (
+                    alertFor === w.symbol ? (
+                      <form onSubmit={submitAlert(w.symbol)} className="mt-2 flex flex-col gap-2">
+                        <div className="flex gap-2">
+                          <label htmlFor={`stock-alert-price-${w.symbol}`} className="sr-only">Target price</label>
+                          <input
+                            {...FIELDS.addStockAlert.targetPrice}
+                            id={`stock-alert-price-${w.symbol}`}
+                            type="number"
+                            inputMode="decimal"
+                            step="0.01"
+                            min="0.01"
+                            value={priceDraft}
+                            onChange={(e) => setPriceDraft(e.target.value)}
+                            placeholder="Target price — e.g. 200"
+                            className={inputCls}
+                          />
+                          <div className="flex shrink-0 gap-1 rounded-full bg-[var(--surface)] p-1" role="group" aria-label="Alert direction">
+                            {(["above", "below"] as const).map((d) => (
+                              <button
+                                key={d}
+                                type="button"
+                                aria-pressed={direction === d}
+                                onClick={() => setDirection(d)}
+                                className={`rounded-full px-3 py-1.5 text-sm font-black ${
+                                  direction === d ? "bg-[var(--accent)] text-white" : ""
+                                }`}
+                              >
+                                {d === "above" ? "Above" : "Below"}
+                              </button>
+                            ))}
+                          </div>
+                          <button
+                            type="submit"
+                            disabled={addAlert.isPending}
+                            className="shrink-0 rounded-xl bg-[var(--accent)] px-4 font-black text-white disabled:opacity-60"
+                          >
+                            Add
+                          </button>
+                        </div>
+                        {alertError ? <p className="text-sm font-bold text-red-400">{alertError}</p> : null}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAlertFor(null);
+                            setPriceDraft("");
+                            setAlertError("");
+                          }}
+                          className="self-start rounded-full bg-[var(--surface)] px-3 py-1.5 text-sm font-bold"
+                        >
+                          Cancel
+                        </button>
+                      </form>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAlertFor(w.symbol);
+                          setPriceDraft("");
+                          setAlertError("");
+                        }}
+                        className="mt-2 rounded-full bg-[var(--surface)] px-3 py-1.5 text-sm font-bold"
+                      >
+                        Add a price reminder
+                      </button>
+                    )
+                  ) : (
+                    <p className="mt-2 text-sm font-semibold text-[var(--dim)]">
+                      You have 3 price reminders — remove one to add another.
+                    </p>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          <p className="text-xs font-semibold text-[var(--dim)]">Prices delayed ~15 min · Yahoo Finance</p>
+          {watched.length >= 5 ? (
+            <p className="text-sm font-semibold text-[var(--dim)]">
+              You&apos;re watching 5 stocks — remove one to add another.
+            </p>
+          ) : null}
         </div>
-      )}
+      ) : null}
+
+      {fired.length > 0 ? (
+        <ul className="mt-3 flex flex-col gap-2">
+          {fired.map((a) => (
+            <li
+              key={a.id}
+              className="flex items-center gap-2 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 opacity-70"
+            >
+              <Check size={15} className="shrink-0 text-teal-400" />
+              <span className="min-w-0 flex-1 truncate font-bold">
+                {a.symbol} {a.direction === "above" ? "hit" : "fell to"} $
+                {a.targetPrice.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </span>
+              <button
+                type="button"
+                aria-label={`Remove fired reminder for $${a.targetPrice}`}
+                disabled={removeAlert.isPending}
+                onClick={() => removeAlert.mutate({ id: a.id })}
+                className="shrink-0 rounded-full bg-[var(--surface)] px-2.5 py-1.5 text-sm font-black text-red-400 disabled:opacity-50"
+              >
+                <X size={15} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </section>
   );
 }
