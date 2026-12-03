@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
-import { Eye, EyeOff, Moon, Sun, Ticket, User, X } from "lucide-react";
+import { Eye, EyeOff, Home, Moon, Sun, Ticket, User, X } from "lucide-react";
 import { FIELDS } from "./fields";
 
 import type { Actions } from "../../server/src/actions";
@@ -489,7 +489,9 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
   return (
     <div className="mx-auto flex min-h-screen w-full max-w-md flex-col px-4 pt-safe pb-10">
       <div className="flex items-center gap-3 py-3">
-        <img src="/logo-mark.png" alt="Helpful Hub logo" className="h-10 w-10 shrink-0 rounded-xl object-cover" />
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[var(--accent)] text-white">
+          <Home size={22} />
+        </span>
         <span className="text-lg font-black">Helpful Hub</span>
         <button
           type="button"
