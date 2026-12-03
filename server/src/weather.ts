@@ -17,8 +17,11 @@
  *     description — summaries are built only from values that exist;
  *   - successful responses are cached 30 minutes per location.
  * weather.gov covers the US only. A location outside the US gets an
- * honest error, never fake data. Place-name lookups use Nominatim
- * (OpenStreetMap) geocoding; coordinates skip it entirely.
+ * honest error, never fake data. Place-name lookups first check a
+ * small built-in table of well-known US cities below — Nominatim
+ * refuses or fails requests from Render's shared IPs, so common places
+ * resolve with zero geocoder calls. Unknown names still go through
+ * Nominatim; coordinates skip geocoding entirely.
  */
 
 const NWS_USER_AGENT =
@@ -84,6 +87,125 @@ async function nwsGet(url: string): Promise<any> {
     throw new NwsHttpError(res.status, detail);
   }
   return body;
+}
+
+/** Well-known US cities, checked before Nominatim so common places
+ *  never depend on the geocoder at all. Key is the lowercase city
+ *  name; entry is [lat, lon, "City, State"]. Aliases (e.g. "nyc",
+ *  "st louis") map to the same entry. */
+const KNOWN_CITIES: [string, number, number, string][] = [
+  ["chicago", 41.8781, -87.6298, "Chicago, Illinois"],
+  ["new york", 40.7128, -74.006, "New York, New York"],
+  ["new york city", 40.7128, -74.006, "New York, New York"],
+  ["nyc", 40.7128, -74.006, "New York, New York"],
+  ["los angeles", 34.0522, -118.2437, "Los Angeles, California"],
+  ["houston", 29.7604, -95.3698, "Houston, Texas"],
+  ["phoenix", 33.4484, -112.074, "Phoenix, Arizona"],
+  ["philadelphia", 39.9526, -75.1652, "Philadelphia, Pennsylvania"],
+  ["san antonio", 29.4241, -98.4936, "San Antonio, Texas"],
+  ["san diego", 32.7157, -117.1611, "San Diego, California"],
+  ["dallas", 32.7767, -96.797, "Dallas, Texas"],
+  ["san jose", 37.3382, -121.8863, "San Jose, California"],
+  ["austin", 30.2672, -97.7431, "Austin, Texas"],
+  ["milwaukee", 43.0389, -87.9065, "Milwaukee, Wisconsin"],
+  ["indianapolis", 39.7684, -86.1581, "Indianapolis, Indiana"],
+  ["detroit", 42.3314, -83.0458, "Detroit, Michigan"],
+  ["minneapolis", 44.9778, -93.265, "Minneapolis, Minnesota"],
+  ["st. louis", 38.627, -90.1994, "St. Louis, Missouri"],
+  ["st louis", 38.627, -90.1994, "St. Louis, Missouri"],
+  ["saint louis", 38.627, -90.1994, "St. Louis, Missouri"],
+  ["atlanta", 33.749, -84.388, "Atlanta, Georgia"],
+  ["miami", 25.7617, -80.1918, "Miami, Florida"],
+  ["seattle", 47.6062, -122.3321, "Seattle, Washington"],
+  ["denver", 39.7392, -104.9903, "Denver, Colorado"],
+  ["boston", 42.3601, -71.0589, "Boston, Massachusetts"],
+  ["san francisco", 37.7749, -122.4194, "San Francisco, California"],
+  ["portland", 45.5152, -122.6784, "Portland, Oregon"],
+  ["las vegas", 36.1699, -115.1398, "Las Vegas, Nevada"],
+  ["nashville", 36.1627, -86.7816, "Nashville, Tennessee"],
+  ["charlotte", 35.2271, -80.8431, "Charlotte, North Carolina"],
+  ["columbus", 39.9612, -82.9988, "Columbus, Ohio"],
+  ["baltimore", 39.2904, -76.6122, "Baltimore, Maryland"],
+  ["cleveland", 41.4993, -81.6944, "Cleveland, Ohio"],
+  ["kansas city", 39.0997, -94.5786, "Kansas City, Missouri"],
+  ["sacramento", 38.5816, -121.4944, "Sacramento, California"],
+  ["pittsburgh", 40.4406, -79.9959, "Pittsburgh, Pennsylvania"],
+  ["cincinnati", 39.1031, -84.512, "Cincinnati, Ohio"],
+  ["orlando", 28.5383, -81.3792, "Orlando, Florida"],
+  ["tampa", 27.9506, -82.4572, "Tampa, Florida"],
+  ["new orleans", 29.9511, -90.0715, "New Orleans, Louisiana"],
+  ["salt lake city", 40.7608, -111.891, "Salt Lake City, Utah"],
+  ["oklahoma city", 35.4676, -97.5164, "Oklahoma City, Oklahoma"],
+  ["memphis", 35.1495, -90.049, "Memphis, Tennessee"],
+  ["st. paul", 44.9537, -93.09, "St. Paul, Minnesota"],
+  ["st paul", 44.9537, -93.09, "St. Paul, Minnesota"],
+  ["saint paul", 44.9537, -93.09, "St. Paul, Minnesota"],
+  ["fort worth", 32.7555, -97.3308, "Fort Worth, Texas"],
+  ["raleigh", 35.7796, -78.6382, "Raleigh, North Carolina"],
+  ["washington", 38.9072, -77.0369, "Washington, District of Columbia"],
+  ["washington dc", 38.9072, -77.0369, "Washington, District of Columbia"],
+  ["jacksonville", 30.3322, -81.6557, "Jacksonville, Florida"],
+  ["fresno", 36.7378, -119.7871, "Fresno, California"],
+  ["long beach", 33.7701, -118.1937, "Long Beach, California"],
+  ["omaha", 41.2565, -95.9345, "Omaha, Nebraska"],
+  ["albuquerque", 35.0844, -106.6504, "Albuquerque, New Mexico"],
+  ["tucson", 32.2217, -110.9265, "Tucson, Arizona"],
+  ["el paso", 31.7619, -106.485, "El Paso, Texas"],
+  ["honolulu", 21.3069, -157.8583, "Honolulu, Hawaii"],
+  ["anchorage", 61.2181, -149.9003, "Anchorage, Alaska"],
+  ["boise", 43.615, -116.2023, "Boise, Idaho"],
+  ["reno", 39.5296, -119.8138, "Reno, Nevada"],
+  ["des moines", 41.5868, -93.625, "Des Moines, Iowa"],
+  ["little rock", 34.7465, -92.2896, "Little Rock, Arkansas"],
+  ["birmingham", 33.5207, -86.8025, "Birmingham, Alabama"],
+  ["providence", 41.824, -71.4128, "Providence, Rhode Island"],
+  ["buffalo", 42.8864, -78.8784, "Buffalo, New York"],
+  ["hartford", 41.7658, -72.6734, "Hartford, Connecticut"],
+  ["newark", 40.7357, -74.1724, "Newark, New Jersey"],
+  ["louisville", 38.2527, -85.7585, "Louisville, Kentucky"],
+  ["richmond", 37.5407, -77.436, "Richmond, Virginia"],
+  ["spokane", 47.6587, -117.426, "Spokane, Washington"],
+  ["knoxville", 35.9606, -83.9207, "Knoxville, Tennessee"],
+  ["chattanooga", 35.0456, -85.3097, "Chattanooga, Tennessee"],
+  ["savannah", 32.0809, -81.0912, "Savannah, Georgia"],
+  ["charleston", 32.7765, -79.9311, "Charleston, South Carolina"],
+  ["madison", 43.0731, -89.4012, "Madison, Wisconsin"],
+  ["grand rapids", 42.9634, -85.6681, "Grand Rapids, Michigan"],
+  ["colorado springs", 38.8339, -104.8214, "Colorado Springs, Colorado"],
+  ["aurora", 39.7294, -104.8319, "Aurora, Colorado"],
+  ["stockton", 37.9577, -121.2908, "Stockton, California"],
+  ["riverside", 33.9533, -117.3962, "Riverside, California"],
+  ["santa ana", 33.7455, -117.8677, "Santa Ana, California"],
+  ["anaheim", 33.8366, -117.9143, "Anaheim, California"],
+  ["corpus christi", 27.8006, -97.3964, "Corpus Christi, Texas"],
+  ["lubbock", 33.5779, -101.8552, "Lubbock, Texas"],
+  ["plano", 33.0198, -96.6989, "Plano, Texas"],
+  ["wichita", 37.6872, -97.3301, "Wichita, Kansas"],
+  ["tulsa", 36.154, -95.9928, "Tulsa, Oklahoma"],
+  ["arlington", 32.7357, -97.1081, "Arlington, Texas"],
+  ["bakersfield", 35.3733, -119.0187, "Bakersfield, California"],
+  ["oakland", 37.8044, -122.2711, "Oakland, California"],
+  ["mesa", 33.4152, -111.8315, "Mesa, Arizona"],
+  ["virginia beach", 36.8529, -75.978, "Virginia Beach, Virginia"],
+];
+const KNOWN_CITY_MAP = new Map(
+  KNOWN_CITIES.map(([key, lat, lon, displayName]) => [
+    key,
+    { lat, lon, displayName },
+  ]),
+);
+
+/** Look a typed place name up in the built-in table. Matches the city
+ *  part before any comma, case-insensitively ("Chicago", "chicago"
+ *  and "Chicago, IL" all hit). Returns null for unknown names. */
+function lookupKnownCity(name: string): {
+  lat: number;
+  lon: number;
+  displayName: string;
+} | null {
+  const key = name.split(",")[0].trim().toLowerCase().replace(/\s+/g, " ");
+  if (!key) return null;
+  return KNOWN_CITY_MAP.get(key) ?? null;
 }
 
 /** Resolve a typed place name to coordinates via Nominatim. Returns null
@@ -305,13 +427,20 @@ export async function fetchWeather(
   let resolvedName = query.replace(/^weather in\s+/i, "").trim();
 
   if (lat == null || lon == null) {
-    const geo = await geocodePlace(resolvedName);
-    if (!geo) {
-      return { content: { location: resolvedName, conditions: null, forecast_days: [] } };
+    const known = lookupKnownCity(resolvedName);
+    if (known) {
+      lat = known.lat;
+      lon = known.lon;
+      resolvedName = known.displayName;
+    } else {
+      const geo = await geocodePlace(resolvedName);
+      if (!geo) {
+        return { content: { location: resolvedName, conditions: null, forecast_days: [] } };
+      }
+      lat = geo.lat;
+      lon = geo.lon;
+      resolvedName = geo.displayName;
     }
-    lat = geo.lat;
-    lon = geo.lon;
-    resolvedName = geo.displayName;
   }
 
   const cacheKey = `${lat.toFixed(3)},${lon.toFixed(3)}`;
