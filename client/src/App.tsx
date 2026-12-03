@@ -3694,7 +3694,7 @@ function InviteManager({
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
             <label htmlFor={`${idPrefix}-name`} className={labelCls}>Their name (optional)</label>
-            <input {...FIELDS.createInvite.inviteeName} id={`${idPrefix}-name`} value={inviteForName} onChange={(e) => setInviteForName(e.target.value)} placeholder="e.g. Joi" className={inputCls} />
+            <input {...FIELDS.createInvite.inviteeName} id={`${idPrefix}-name`} value={inviteForName} onChange={(e) => setInviteForName(e.target.value)} placeholder="e.g. John" className={inputCls} />
           </div>
           <div>
             <label htmlFor={`${idPrefix}-email`} className={labelCls}>Their email (optional)</label>
@@ -5134,6 +5134,7 @@ export function App() {
   const signIn = (user: AuthUser) => {
     let loginCount = 1;
     let ratingDone = false;
+    let welcomeSeen = false;
     try {
       localStorage.setItem("hearth-auth-user", JSON.stringify(user));
       const key = ratingKey(user);
@@ -5141,11 +5142,17 @@ export function App() {
       loginCount = (Number.isFinite(prev) ? prev : 0) + 1;
       localStorage.setItem(`${key}-login-count`, String(loginCount));
       ratingDone = localStorage.getItem(`${key}-done`) === "1";
+      welcomeSeen = localStorage.getItem(`${welcomeKey(user)}-seen`) === "1";
     } catch {
       /* storage unavailable — the hub still opens for this session */
     }
     setAuthUser(user);
-    if (loginCount >= 3 && !ratingDone) {
+    // The welcome pop-up takes this login when it hasn't been seen yet —
+    // the rating question waits for a later login so two pop-ups never
+    // stack on top of each other.
+    if (!welcomeSeen) {
+      setRatingPrompt("hidden");
+    } else if (loginCount >= 3 && !ratingDone) {
       setRatingStars(0);
       setRatingError("");
       setRatingPrompt("ask");
@@ -5176,6 +5183,21 @@ export function App() {
     }
     setRatingPrompt("thanks");
   };
+  // First-login welcome pop-up: after a person's first sign-in, show a
+  // short "Welcome to Helpful Hub" how-to once. Like the rating pop-up,
+  // the "seen" flag is per account, so a new person signing in on a
+  // shared device gets their own welcome.
+  const [welcomePrompt, setWelcomePrompt] = useState(false);
+  const welcomeKey = (u: AuthUser | null | undefined) =>
+    u ? `hearth-welcome-${u.id != null ? u.id : u.email}` : "hearth-welcome";
+  const dismissWelcome = () => {
+    try {
+      localStorage.setItem(`${welcomeKey(authUser)}-seen`, "1");
+    } catch {
+      /* storage unavailable */
+    }
+    setWelcomePrompt(false);
+  };
   const signOut = () => {
     // Tell the server this session is done, so its token stops working.
     // The token is still in storage at this point, so the call carries it.
@@ -5193,6 +5215,7 @@ export function App() {
     setQuickOpen(false);
     setMenuOpen(false);
     setRatingPrompt("hidden");
+    setWelcomePrompt(false);
   };
 
   const hub = useQuery({
@@ -5213,6 +5236,16 @@ export function App() {
       signOut();
     }
   }, [hub.isError, hub.error]);
+  // Show the first-login welcome once per account — after sign-in, and on
+  // reload for an account that signed in before this pop-up existed.
+  useEffect(() => {
+    if (!authUser) return;
+    try {
+      if (localStorage.getItem(`${welcomeKey(authUser)}-seen`) !== "1") setWelcomePrompt(true);
+    } catch {
+      /* storage unavailable — the welcome just won't show */
+    }
+  }, [authUser]);
   const qcTop = useQueryClient();
   const hideSupportBar = useMutation({
     mutationFn: async () => await api.setTipJarHidden({ hidden: true }),
@@ -5836,6 +5869,39 @@ export function App() {
                 </div>
               </>
             )}
+          </div>
+        </div>
+      ) : null}
+
+      {welcomePrompt ? (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-labelledby="welcome-popup-title">
+          <div className="w-full max-w-sm rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-xl">
+            <h2 id="welcome-popup-title" className="text-xl font-black">Welcome to Helpful Hub</h2>
+            <p className="mt-1 font-black text-[var(--accent)]">Your life in one place</p>
+            <p className="mt-2 font-semibold text-[var(--dim)]">
+              Here&apos;s the quick tour — it only takes a minute:
+            </p>
+            <ul className="mt-3 flex flex-col gap-3 font-semibold">
+              <li className="flex items-start gap-2.5">
+                <Home size={18} className="mt-0.5 shrink-0 text-[var(--accent)]" />
+                <span>Your hub is shared — everyone you invite sees the same bills, calendar, lists, and chores.</span>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <Menu size={18} className="mt-0.5 shrink-0 text-[var(--accent)]" />
+                <span>Tap the menu at the top left to jump between Home Hub, Calendar, Lists, Chores, Meals, Budget, and Family.</span>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <Plus size={18} className="mt-0.5 shrink-0 text-[var(--accent)]" />
+                <span>Add bills in Budget, chores in Chores, and meals in Meals — they&apos;ll show up on your Home Hub and Calendar.</span>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <UserPlus size={18} className="mt-0.5 shrink-0 text-[var(--accent)]" />
+                <span>Invite your household from Settings → People &amp; Invites with an invite code.</span>
+              </li>
+            </ul>
+            <button type="button" onClick={dismissWelcome} className="mt-5 w-full rounded-xl bg-[var(--accent)] px-4 py-3 font-black text-white">
+              Get started
+            </button>
           </div>
         </div>
       ) : null}
