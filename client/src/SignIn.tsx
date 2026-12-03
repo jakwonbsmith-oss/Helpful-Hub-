@@ -656,11 +656,11 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
             <p className="mt-1 font-semibold text-[var(--dim)]">
               {creating
                 ? "Create your own login and start a brand-new hub for your household — your bills, calendar, lists, and everything else start empty. If someone already invited you to their hub, join with an invite code instead."
-                : "Sign in with your own login to open your hub — everyone in your household signs in with their own email and password, and you all see the same saved hub."}
+                : "Sign in with your own login to open your hub. Everyone in your household signs in with their own email and password, and you all see the same saved hub."}
             </p>
             {!creating ? (
               <p className="mt-2 font-semibold text-[var(--dim)]">
-                Bills, calendar, chores, meals, lists, budget, and family — everything your household runs on, together in one hub.
+                Bills, calendar, chores, meals, lists, budget, and family. Everything your household runs on, together in one hub.
               </p>
             ) : null}
 
