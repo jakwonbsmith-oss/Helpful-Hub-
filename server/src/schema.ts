@@ -106,6 +106,17 @@ export const events = sqliteTable("events", {
   /** Google Calendar event id of this hub event's mirrored copy on the
       connected account's primary calendar, if it was mirrored. */
   googleEventId: text("google_event_id"),
+  /** Repeat rule: none | daily | weekly | biweekly | monthly. A rule is
+      stored once on its start date and expands into virtual occurrences
+      on the client (see displayEventsOnDay); editing or deleting the
+      event always edits or deletes the whole series. */
+  repeatPattern: text("repeat_pattern", {
+    enum: ["none", "daily", "weekly", "biweekly", "monthly"],
+  })
+    .notNull()
+    .default("none"),
+  /** Last date the rule repeats on (YYYY-MM-DD), or null for forever. */
+  repeatUntil: text("repeat_until"),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
