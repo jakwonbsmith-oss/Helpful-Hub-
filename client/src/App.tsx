@@ -3138,6 +3138,11 @@ function SettingsTab({
   // Delete hub danger zone (bottom of Settings, visible to everyone):
   // two-step confirm — arm it, then type the hub's name to enable the
   // final delete. The name falls back to DELETE when the hub was never named.
+  // Only the hub CREATOR may delete it (the server enforces this too):
+  // the creator is the account id getHub returns. When it's unknown
+  // (older hubs), fall back to owners, mirroring the server's fallback.
+  const isCreator =
+    data.creatorAccountId != null ? myAccount?.id === data.creatorAccountId : isOwner;
   const [deleteArmed, setDeleteArmed] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [deleteError, setDeleteError] = useState("");
@@ -3472,7 +3477,11 @@ function SettingsTab({
         {!deleteArmed ? (
           <>
             <p className="text-sm font-semibold text-[var(--dim)]">Permanently delete this entire hub — everything in it, for everyone in it. This can&apos;t be undone.</p>
-            <button type="button" onClick={() => { setDeleteArmed(true); setDeleteError(""); setDeleteConfirmText(""); }} className="mt-3 rounded-xl bg-red-600 px-4 py-2.5 font-black text-white">Delete hub…</button>
+            {isCreator ? (
+              <button type="button" onClick={() => { setDeleteArmed(true); setDeleteError(""); setDeleteConfirmText(""); }} className="mt-3 rounded-xl bg-red-600 px-4 py-2.5 font-black text-white">Delete hub…</button>
+            ) : (
+              <p className="mt-3 text-sm font-semibold text-[var(--dim)]">Only the hub creator can delete this hub.</p>
+            )}
           </>
         ) : (
           <>
