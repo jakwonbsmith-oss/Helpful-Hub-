@@ -501,7 +501,9 @@ export function reminderOccurrences(data: HubData, now = new Date()): ReminderOc
   for (const r of data.reminders) {
     if (r.itemType === "event") {
       const ev = data.events.find((e) => String(e.id) === r.itemKey);
-      if (ev) push(r, ev.title, "Event", localDateTime(ev.date, ev.time), ev.date);
+      // All-day events have no time — the reminder fires at 09:00, the
+      // same fixed morning time the push sweep uses.
+      if (ev) push(r, ev.title, "Event", localDateTime(ev.date, ev.allDay || !ev.time ? "09:00" : ev.time), ev.date);
     } else if (r.itemType === "chore") {
       const ch = data.chores.find((c) => String(c.id) === r.itemKey);
       if (ch && !ch.done) push(r, ch.title, "Chore", localDateTime(ch.dueDate, "09:00"), ch.dueDate);
@@ -565,8 +567,8 @@ export function googleEventCoversDay(g: GoogleCalendarEvent, day: string): boole
 }
 
 export type DisplayEvent =
-  | { source: "hub"; key: string; title: string; date: string; time: string; color: string; allDay: false; event: HubEvent }
-  | { source: "google"; key: string; title: string; date: string; time: string | null; color: string; allDay: boolean; googleEvent: GoogleCalendarEvent };
+  | { source: "hub"; key: string; title: string; date: string; time: string | null; colors: string[]; allDay: boolean; event: HubEvent }
+  | { source: "google"; key: string; title: string; date: string; time: string | null; colors: string[]; allDay: boolean; googleEvent: GoogleCalendarEvent };
 
 /** Hub + imported Google events for one day, all-day first then by
     time. Used everywhere events are DISPLAYED; editing, per-member
@@ -574,16 +576,24 @@ export type DisplayEvent =
 export function displayEventsOnDay(data: HubData, day: string): DisplayEvent[] {
   const hub: DisplayEvent[] = data.events
     .filter((e) => e.date === day)
-    .map((event) => ({
-      source: "hub" as const,
-      key: `hub-${event.id}`,
-      title: event.title,
-      date: event.date,
-      time: event.time,
-      color: event.color,
-      allDay: false as const,
-      event,
-    }));
+    .map((event) => {
+      // The color comes from the attendees — each person in their own
+      // color, in member order — or the household color when nobody is
+      // checked (whole household) or every checked person is gone.
+      const attendeeColors = data.members
+        .filter((m) => event.attendeeIds.includes(m.id))
+        .map((m) => m.color);
+      return {
+        source: "hub" as const,
+        key: `hub-${event.id}`,
+        title: event.title,
+        date: event.date,
+        time: event.time,
+        colors: attendeeColors.length > 0 ? attendeeColors : [data.householdColor],
+        allDay: event.allDay,
+        event,
+      };
+    });
   const google: DisplayEvent[] = (data.googleEvents ?? [])
     .filter((g) => googleEventCoversDay(g, day))
     .map((googleEvent) => ({
@@ -592,7 +602,7 @@ export function displayEventsOnDay(data: HubData, day: string): DisplayEvent[] {
       title: googleEvent.title,
       date: googleEvent.date,
       time: googleEvent.time,
-      color: GOOGLE_EVENT_COLOR,
+      colors: [GOOGLE_EVENT_COLOR],
       allDay: googleEvent.allDay,
       googleEvent,
     }));
