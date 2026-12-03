@@ -1,53 +1,59 @@
-import nodemailer from "nodemailer";
+/* Sending mail from the app owner's Gmail address (helpfulhub.support@gmail.com)
+   through SendGrid's HTTP API, so password-reset codes can reach people by
+   email. SMTP does NOT work from this host: both Gmail SMTP ports (465 and
+   587) time out connecting from Render, so mail goes over plain HTTPS
+   instead. Credentials come from environment variables only — never from
+   the repo: SENDGRID_API_KEY is a SendGrid API key (Mail Send permission),
+   and the from address must be a SendGrid-verified sender — see
+   SENDGRID_FROM, which defaults to helpfulhub.support@gmail.com. If the key
+   isn't set, sending fails with a clear error instead of crashing the
+   server — and the key is never logged. */
 
-/* Sending mail from the app owner's Gmail account (helpfulhub.support@gmail.com)
-   through Gmail SMTP, so password-reset codes can reach people by email.
-   Credentials come from environment variables only — never from the repo:
-   SMTP_USER is the Gmail address, SMTP_APP_PASSWORD is the 16-letter Gmail
-   app password (made in that Google account's Security settings; the account
-   needs 2-Step Verification on). App passwords are shown in groups of four
-   letters, so spaces are stripped before use. Port 587 with STARTTLS (not
-   465): the direct-TLS port hung from this host, so the connection now goes
-   over 587. Timeouts are short on purpose — if the mail server can't be
-   reached, the request fails fast with a clear error instead of hanging the
-   sign-in page for minutes. If the variables aren't set, sending fails with
-   a clear error instead of crashing the server — and the password is never
-   logged. */
+const SENDGRID_API_URL = "https://api.sendgrid.com/v3/mail/send";
+const SEND_TIMEOUT_MS = 15000;
 
 export function mailConfigured(): boolean {
-  return Boolean(process.env.SMTP_USER?.trim() && process.env.SMTP_APP_PASSWORD?.trim());
+  return Boolean(process.env.SENDGRID_API_KEY?.trim());
 }
 
-let transporter: ReturnType<typeof nodemailer.createTransport> | null = null;
-
-function getTransporter() {
-  if (!mailConfigured()) {
-    throw new Error("Email sending isn't set up yet — the app owner needs to add the Gmail sending details first.");
-  }
-  if (!transporter) {
-    transporter = nodemailer.createTransport({
-      host: "smtp.gmail.com",
-      port: 587,
-      secure: false,
-      requireTLS: true,
-      connectionTimeout: 10000,
-      greetingTimeout: 10000,
-      socketTimeout: 20000,
-      auth: {
-        user: process.env.SMTP_USER!.trim(),
-        pass: process.env.SMTP_APP_PASSWORD!.trim().replace(/\s+/g, ""),
-      },
-    });
-  }
-  return transporter;
+function fromAddress(): string {
+  return (process.env.SENDGRID_FROM || "helpfulhub.support@gmail.com").trim();
 }
 
 export async function sendMail(args: { to: string; subject: string; text: string }): Promise<void> {
-  const transporter = getTransporter();
-  await transporter.sendMail({
-    from: process.env.SMTP_USER!.trim(),
-    to: args.to,
-    subject: args.subject,
-    text: args.text,
-  });
+  const apiKey = process.env.SENDGRID_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error("Email sending isn't set up yet — the app owner needs to add the email sending details first.");
+  }
+  let res: Response;
+  try {
+    res = await fetch(SENDGRID_API_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        personalizations: [{ to: [{ email: args.to }] }],
+        from: { email: fromAddress() },
+        subject: args.subject,
+        content: [{ type: "text/plain", value: args.text }],
+      }),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+    });
+  } catch (err: any) {
+    throw new Error(`Couldn't reach the email service — try again in a moment. (${err?.name || "send failed"})`);
+  }
+  if (!res.ok) {
+    let detail = "";
+    try {
+      const data = (await res.json()) as { errors?: { message?: string }[] };
+      detail = data?.errors?.map((e) => e.message).filter(Boolean).join("; ") ?? "";
+    } catch {
+      // Non-JSON error body — leave detail empty.
+    }
+    throw new Error(
+      `The email service couldn't send the code (status ${res.status})${detail ? `: ${detail}` : ". Try again in a moment."}`,
+    );
+  }
 }
