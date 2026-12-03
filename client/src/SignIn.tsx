@@ -570,7 +570,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
                     id="join-name"
                     type="text"
                     autoComplete="name"
-                    placeholder="e.g. Joi Smith"
+                    placeholder="e.g. John Smith"
                     value={joinName}
                     onChange={(e) => setJoinName(e.target.value)}
                     className={inputCls}
