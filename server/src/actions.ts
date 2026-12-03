@@ -1930,8 +1930,8 @@ export const Actions = {
         };
       } catch (e) {
         // fetchWeather throws a user-facing message for known weather
-        // failures (e.g. Open-Meteo's daily limit) — show that instead of
-        // the generic line.
+        // failures (e.g. the weather service being unreachable) — show
+        // that instead of the generic line.
         return {
           ...empty,
           savedLocation: saved,
