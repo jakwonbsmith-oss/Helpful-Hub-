@@ -27,6 +27,7 @@ Car,
 Check,
 ChevronLeft,
 ChevronRight,
+  ChevronDown,
 Cloud,
 CloudLightning,
 CloudRain,
@@ -1163,6 +1164,8 @@ function timeAgo(ms: number | null): string {
 function NewsCard({ data }: { data: HubData }) {
   const qc = useQueryClient();
   const news = data.news;
+  const [expanded, setExpanded] = useState(false);
+  const shown = expanded ? news.items : news.items.slice(0, 3);
   return (
     <section aria-label="Chicago News" className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
       <div className="mb-3 flex items-center justify-between gap-2">
@@ -1182,24 +1185,36 @@ function NewsCard({ data }: { data: HubData }) {
       ) : news.items.length === 0 ? (
         <p className="text-[var(--dim)]">No headlines right now — try Refresh.</p>
       ) : (
-        <ul className="flex flex-col gap-2">
-          {news.items.map((item) => (
-            <li key={item.link}>
-              <a
-                href={item.link}
-                target="_blank"
-                rel="noreferrer"
-                className="block rounded-2xl bg-[var(--surface-2)] px-3 py-2.5"
-              >
-                <span className="block font-bold">{item.title}</span>
-                <span className="mt-0.5 block text-sm font-semibold text-[var(--dim)]">
-                  {item.source}
-                  {timeAgo(item.publishedAtMs) ? ` · ${timeAgo(item.publishedAtMs)}` : ""}
-                </span>
-              </a>
-            </li>
-          ))}
-        </ul>
+        <>
+          <ul className="flex flex-col gap-2">
+            {shown.map((item) => (
+              <li key={item.link}>
+                <a
+                  href={item.link}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="block rounded-2xl bg-[var(--surface-2)] px-3 py-2.5"
+                >
+                  <span className="block font-bold">{item.title}</span>
+                  <span className="mt-0.5 block text-sm font-semibold text-[var(--dim)]">
+                    {item.source}
+                    {timeAgo(item.publishedAtMs) ? ` · ${timeAgo(item.publishedAtMs)}` : ""}
+                  </span>
+                </a>
+              </li>
+            ))}
+          </ul>
+          {news.items.length > 3 && (
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              className="mt-2 flex w-full items-center justify-center gap-1 rounded-full bg-[var(--surface-2)] px-3 py-2 text-sm font-bold"
+            >
+              <ChevronDown size={15} className={expanded ? "rotate-180" : ""} />
+              {expanded ? "Show less" : `See more (${news.items.length - 3} more)`}
+            </button>
+          )}
+        </>
       )}
       <p className="mt-3 text-xs font-semibold text-[var(--dim)]">Headlines via Google News</p>
     </section>
