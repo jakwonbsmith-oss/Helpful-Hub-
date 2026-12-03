@@ -309,6 +309,32 @@ export const invites = sqliteTable("invites", {
   acceptedAt: integer("accepted_at", { mode: "timestamp_ms" }),
 });
 
+/** One row per web-push subscription (a browser/device that asked for
+    push notifications). endpoint is unique: re-subscribing the same
+    browser replaces its old row. The p256dh/auth keys are the browser's
+    public encryption keys for that subscription — never secrets. */
+export const pushSubscriptions = sqliteTable("push_subscriptions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  accountId: integer("account_id").notNull(),
+  endpoint: text("endpoint").notNull(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+/** One row per push already sent for a due item, so the periodic
+    checker never pushes the same item twice. */
+export const pushDeliveries = sqliteTable("push_deliveries", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  householdId: integer("household_id").notNull(),
+  itemKey: text("item_key").notNull(),
+  sentAt: integer("sent_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 /** Per-household key/value settings (monthly budget, weather location,
     household name, home hub layout, tip jar, contact email, ...). The
     key is unique within a household, not globally. */
