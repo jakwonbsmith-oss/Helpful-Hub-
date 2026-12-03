@@ -395,7 +395,9 @@ export function collectDuePushItems(rows: HubRows, now: Date = new Date()): DueP
       if (!occ) continue;
       title = `Bill due: ${bill.name}`;
       kindLabel = "Bill";
-      consider(occ.dueKey, timeToMinutes("09:00"), occ.monthKey);
+      // The bill rings at its own reminder time (09:00 for bills saved
+      // before the time picker existed).
+      consider(occ.dueKey, timeToMinutes(bill.reminderTime ?? "09:00"), occ.monthKey);
     } else {
       continue;
     }
