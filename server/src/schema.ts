@@ -445,3 +445,23 @@ export const settings = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.householdId, t.key] })],
 );
+
+/** Hub News: one row per change in the hub (added / edited / deleted /
+    checked off) for events, bills, chores, meals, lists, and auto
+    services. actorName is snapshotted at write time so the card reads
+    right even if the account is later renamed or removed. Only the last
+    ~50 rows per household are kept (the app prunes older ones on write). */
+export const hubActivity = sqliteTable("hub_activity", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  householdId: integer("household_id").notNull(),
+  accountId: integer("account_id"),
+  actorName: text("actor_name").notNull(),
+  verb: text("verb", { enum: ["added", "edited", "deleted", "checked off"] }).notNull(),
+  itemType: text("item_type", {
+    enum: ["event", "bill", "chore", "meal", "list", "auto service"],
+  }).notNull(),
+  itemTitle: text("item_title").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
