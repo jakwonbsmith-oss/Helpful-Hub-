@@ -89,6 +89,9 @@ export const events = sqliteTable("events", {
   color: text("color").notNull(),
   memberId: integer("member_id"),
   notes: text("notes").notNull().default(""),
+  /** Google Calendar event id of this hub event's mirrored copy on the
+      connected account's primary calendar, if it was mirrored. */
+  googleEventId: text("google_event_id"),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
@@ -333,6 +336,66 @@ export const pushDeliveries = sqliteTable("push_deliveries", {
   sentAt: integer("sent_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
+});
+
+/** One row per account that connected Google Calendar: that account's
+    Google OAuth tokens for their own primary calendar. Tokens are
+    server-side only — they are never sent to the client and never
+    logged. Access tokens expire after an hour and are refreshed with
+    the stored refresh token; when Google says the grant is revoked the
+    tokens are cleared and the account must reconnect. */
+export const googleCalendarConnections = sqliteTable("google_calendar_connections", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  accountId: integer("account_id").notNull(),
+  googleEmail: text("google_email").notNull(),
+  accessToken: text("access_token").notNull(),
+  refreshToken: text("refresh_token").notNull(),
+  tokenExpiresAt: integer("token_expires_at", { mode: "timestamp_ms" }).notNull(),
+  lastSyncedAt: integer("last_synced_at", { mode: "timestamp_ms" }),
+  lastError: text("last_error"),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+/** One row per imported Google Calendar event, visible only to the
+    account that connected the calendar. googleEventId is the Google
+    event id (for a recurring series, the per-instance id), so a
+    re-import upserts instead of duplicating. lastSeenAt marks the last
+    import that returned the event — anything not seen is pruned, so
+    events deleted on Google disappear from the hub too. All-day events
+    have time null and allDay 1; endDate is Google's exclusive end date
+    for all-day events, so a multi-day event covers date .. endDate - 1. */
+export const googleCalendarEvents = sqliteTable("google_calendar_events", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  accountId: integer("account_id").notNull(),
+  googleEventId: text("google_event_id").notNull(),
+  title: text("title").notNull(),
+  date: text("date").notNull(), // YYYY-MM-DD, household local wall-clock
+  time: text("time"), // HH:MM, null for all-day events
+  allDay: integer("all_day").notNull().default(0),
+  endDate: text("end_date"), // exclusive end date for all-day events
+  endTime: text("end_time"), // HH:MM end for timed events, null otherwise
+  notes: text("notes").notNull().default(""),
+  lastSeenAt: integer("last_seen_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+/** Short-lived CSRF states for the Google Calendar connect flow: the
+    server hands the browser an authorization URL with one of these,
+    Google sends it back to /google-calendar-callback, and the state
+    row says which account the code belongs to. 10-minute expiry. */
+export const googleCalendarOauthStates = sqliteTable("google_calendar_oauth_states", {
+  state: text("state").primaryKey(),
+  accountId: integer("account_id").notNull(),
+  expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
 });
 
 /** Per-household key/value settings (monthly budget, weather location,
