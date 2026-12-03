@@ -508,9 +508,30 @@ export function reminderOccurrences(data: HubData, now = new Date()): ReminderOc
   for (const r of data.reminders) {
     if (r.itemType === "event") {
       const ev = data.events.find((e) => String(e.id) === r.itemKey);
+      if (!ev) continue;
       // All-day events have no time — the reminder fires at 09:00, the
       // same fixed morning time the push sweep uses.
-      if (ev) push(r, ev.title, "Event", localDateTime(ev.date, ev.allDay || !ev.time ? "09:00" : ev.time), ev.date);
+      const time = ev.allDay || !ev.time ? "09:00" : ev.time;
+      // A recurring rule fires once per occurrence, each with its own
+      // occurrence key (the occurrence date) so dismissing one week
+      // doesn't silence the next. Only occurrences whose reminder is
+      // live right now are returned: the fire time has passed, the
+      // occurrence is still within the 48-hour lookback the alerts
+      // use, and this occurrence wasn't dismissed. The window is
+      // anchored on `now` (not the real today) so the function stays
+      // deterministic for its callers; it covers the 48-hour lookback
+      // plus the longest reminder offset (1 week before).
+      const nowKey = toKey(now);
+      const fromKey = addDays(nowKey, -3);
+      const endKey = addDays(nowKey, 8);
+      for (const occDate of eventOccurrenceDates(ev, fromKey, endKey)) {
+        const dueAt = localDateTime(occDate, time);
+        const fireAt = new Date(dueAt.getTime() - r.offsetMinutes * 60_000);
+        if (fireAt > now) continue;
+        if (dueAt.getTime() < now.getTime() - 48 * 60 * 60 * 1000) continue;
+        if (dismissed.has(`${r.id}:${occDate}`)) continue;
+        push(r, ev.title, "Event", dueAt, occDate);
+      }
     } else if (r.itemType === "chore") {
       const ch = data.chores.find((c) => String(c.id) === r.itemKey);
       if (ch && !ch.done) push(r, ch.title, "Chore", localDateTime(ch.dueDate, "09:00"), ch.dueDate);
@@ -577,12 +598,99 @@ export type DisplayEvent =
   | { source: "hub"; key: string; title: string; date: string; time: string | null; colors: string[]; allDay: boolean; event: HubEvent }
   | { source: "google"; key: string; title: string; date: string; time: string | null; colors: string[]; allDay: boolean; googleEvent: GoogleCalendarEvent };
 
+/** Repeat rules for events, mirroring the chore recurrence style:
+    a rule is stored once on its start date and expands into virtual
+    occurrences. "none" means a one-off event. */
+export type EventRepeatPattern = "none" | "daily" | "weekly" | "biweekly" | "monthly";
+
+export const EVENT_REPEAT_OPTIONS: { value: EventRepeatPattern; label: string }[] = [
+  { value: "none", label: "Does not repeat" },
+  { value: "daily", label: "Daily" },
+  { value: "weekly", label: "Weekly" },
+  { value: "biweekly", label: "Every 2 weeks" },
+  { value: "monthly", label: "Monthly" },
+];
+
+/** Whole days between two YYYY-MM-DD keys (UTC math, so DST can't shift it). */
+function dayDiff(a: string, b: string): number {
+  const [ay = 1970, am = 1, ad = 1] = a.split("-").map(Number);
+  const [by = 1970, bm = 1, bd = 1] = b.split("-").map(Number);
+  return Math.round((Date.UTC(by, bm - 1, bd) - Date.UTC(ay, am - 1, ad)) / 86_400_000);
+}
+
+/** Does this event rule have an occurrence on `day`? Never before its
+    start date or after its repeat-until date. Monthly repeats on the
+    same day-of-month, so a rule starting on the 31st skips months that
+    don't have a 31st. */
+export function eventOccursOnDay(
+  ev: { date: string; repeatPattern?: string | null; repeatUntil?: string | null },
+  day: string,
+): boolean {
+  if (day < ev.date) return false;
+  if (ev.repeatUntil && day > ev.repeatUntil) return false;
+  switch (ev.repeatPattern ?? "none") {
+    case "daily":
+      return true;
+    case "weekly":
+      return dateFromKey(day).getDay() === dateFromKey(ev.date).getDay();
+    case "biweekly": {
+      if (dateFromKey(day).getDay() !== dateFromKey(ev.date).getDay()) return false;
+      return Math.floor(dayDiff(ev.date, day) / 7) % 2 === 0;
+    }
+    case "monthly":
+      return dateFromKey(day).getDate() === dateFromKey(ev.date).getDate();
+    default:
+      return day === ev.date;
+  }
+}
+
+/** Every occurrence date of a rule inside [fromKey, toKey]. The caller
+    keeps the range short (a few days for reminders); the loop is capped
+    so a wide range can't spin. */
+export function eventOccurrenceDates(
+  ev: { date: string; repeatPattern?: string | null; repeatUntil?: string | null },
+  fromKey: string,
+  toKey: string,
+): string[] {
+  const out: string[] = [];
+  if ((ev.repeatPattern ?? "none") === "none") {
+    if (ev.date >= fromKey && ev.date <= toKey) out.push(ev.date);
+    return out;
+  }
+  const end = ev.repeatUntil && ev.repeatUntil < toKey ? ev.repeatUntil : toKey;
+  let d = ev.date > fromKey ? ev.date : fromKey;
+  for (let i = 0; i < 370 && d <= end; i++) {
+    if (eventOccursOnDay(ev, d)) out.push(d);
+    d = addDays(d, 1);
+  }
+  return out;
+}
+
+/** Human label for an event's repeat rule, e.g. "Repeats weekly". */
+export function eventRepeatLabel(ev: { repeatPattern?: string | null }): string | null {
+  switch (ev.repeatPattern ?? "none") {
+    case "daily":
+      return "Repeats daily";
+    case "weekly":
+      return "Repeats weekly";
+    case "biweekly":
+      return "Repeats every 2 weeks";
+    case "monthly":
+      return "Repeats monthly";
+    default:
+      return null;
+  }
+}
+
 /** Hub + imported Google events for one day, all-day first then by
-    time. Used everywhere events are DISPLAYED; editing, per-member
-    counts, and reminders still use data.events alone. */
+    time. Recurring hub rules expand into virtual occurrences for the
+    requested day, so a weekly event shows on every future week. Used
+    everywhere events are DISPLAYED; editing and per-member counts still
+    use data.events alone, and reminders expand occurrences in
+    reminderOccurrences. */
 export function displayEventsOnDay(data: HubData, day: string): DisplayEvent[] {
   const hub: DisplayEvent[] = data.events
-    .filter((e) => e.date === day)
+    .filter((e) => eventOccursOnDay(e, day))
     .map((event) => {
       // The color comes from the attendees — each person in their own
       // color, in member order — or the household color when nobody is
@@ -590,11 +698,15 @@ export function displayEventsOnDay(data: HubData, day: string): DisplayEvent[] {
       const attendeeColors = data.members
         .filter((m) => event.attendeeIds.includes(m.id))
         .map((m) => m.color);
+      // A virtual occurrence (not the rule's start date) gets a
+      // day-suffixed key so it never collides with another row; the
+      // occurrence itself is the rule, so tapping it edits the series.
+      const isStart = event.date === day;
       return {
         source: "hub" as const,
-        key: `hub-${event.id}`,
+        key: isStart ? `hub-${event.id}` : `hub-${event.id}-${day}`,
         title: event.title,
-        date: event.date,
+        date: day,
         time: event.time,
         colors: attendeeColors.length > 0 ? attendeeColors : [data.householdColor],
         allDay: event.allDay,
