@@ -110,6 +110,24 @@ export function SignInGate({
   const [resetNote, setResetNote] = useState("");
   const [resetBusy, setResetBusy] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
+  // Email verification for Create account: after the name/email/password
+  // form is valid, a 6-digit code is emailed first; the account is only
+  // created once the code is entered. Same pattern as the password reset.
+  const [verifyStep, setVerifyStep] = useState<"form" | "code">("form");
+  const [verifyCode, setVerifyCode] = useState("");
+  const [verifyError, setVerifyError] = useState("");
+  const [verifyNote, setVerifyNote] = useState("");
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [verifyCooldown, setVerifyCooldown] = useState(0);
+  // Email verification for Join with an invite code: same pattern —
+  // after the invite is checked and the join form is valid, a code is
+  // emailed first; joining only happens once the code is entered.
+  const [joinVerifyStep, setJoinVerifyStep] = useState<"form" | "code">("form");
+  const [joinVerifyCode, setJoinVerifyCode] = useState("");
+  const [joinVerifyError, setJoinVerifyError] = useState("");
+  const [joinVerifyNote, setJoinVerifyNote] = useState("");
+  const [joinVerifyBusy, setJoinVerifyBusy] = useState(false);
+  const [joinVerifyCooldown, setJoinVerifyCooldown] = useState(0);
   // Join with an invite code (the invite loop's entry point).
   const [joinCode, setJoinCode] = useState(urlCode.toUpperCase());
   const [joinCheck, setJoinCheck] = useState<InviteCheck | null>(null);
@@ -131,6 +149,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
     setMode(next);
     setErrors({});
     setFormError("");
+    resetVerifyState();
   };
 
   const submit = async (e: FormEvent) => {
@@ -146,11 +165,15 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
     setErrors(next);
     setFormError("");
     if (Object.keys(next).length > 0) return;
+    if (creating) {
+      // Create account verifies the email first — the account itself is
+      // only created after the code step (see submitVerifyCode).
+      void sendVerifyCode();
+      return;
+    }
     setBusy(true);
     try {
-      const account = creating
-        ? await api.registerAccount({ name: name.trim(), email: email.trim(), password })
-        : await api.loginAccount({ email: email.trim(), password });
+      const account = await api.loginAccount({ email: email.trim(), password });
       setBusy(false);
       onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role, sessionToken: account.sessionToken });
     } catch (err) {
@@ -159,6 +182,67 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
         err instanceof Error && err.message
           ? err.message
           : "That didn't work. Check your connection and try again.",
+      );
+    }
+  };
+
+  const resetVerifyState = () => {
+    setVerifyStep("form");
+    setVerifyCode("");
+    setVerifyError("");
+    setVerifyNote("");
+    setVerifyCooldown(0);
+  };
+
+  const resetJoinVerifyState = () => {
+    setJoinVerifyStep("form");
+    setJoinVerifyCode("");
+    setJoinVerifyError("");
+    setJoinVerifyNote("");
+    setJoinVerifyCooldown(0);
+  };
+
+  const sendVerifyCode = async () => {
+    setVerifyError("");
+    setVerifyNote("");
+    setVerifyBusy(true);
+    try {
+      await api.requestEmailVerification({ email: email.trim() });
+      setVerifyBusy(false);
+      setVerifyStep("code");
+      setVerifyNote(`Code sent — check ${email.trim()} for your 6-digit code. It expires in 15 minutes. If you don't see it, check your spam folder.`);
+      setVerifyCooldown(60);
+    } catch (err) {
+      setVerifyBusy(false);
+      setFormError(
+        err instanceof Error && err.message
+          ? err.message
+          : "That didn't work. Check your connection and try again.",
+      );
+    }
+  };
+
+  const submitVerifyCode = async (e: FormEvent) => {
+    e.preventDefault();
+    const code = verifyCode.trim();
+    if (!/^\d{6}$/.test(code)) {
+      setVerifyError("Enter the 6-digit code from your email.");
+      return;
+    }
+    setVerifyError("");
+    setVerifyNote("");
+    setVerifyBusy(true);
+    try {
+      await api.verifyEmailCode({ email: email.trim(), code });
+      const account = await api.registerAccount({ name: name.trim(), email: email.trim(), password });
+      setVerifyBusy(false);
+      onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role, sessionToken: account.sessionToken });
+    } catch (err) {
+      setVerifyBusy(false);
+      setVerifyError(
+        err instanceof Error && err.message
+          ? err.message
+          : "That didn't work. Check the code and try again.",
       );
     }
   };
@@ -178,6 +262,18 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
     const timer = window.setTimeout(() => setResendCooldown((c) => Math.max(0, c - 1)), 1000);
     return () => window.clearTimeout(timer);
   }, [resendCooldown]);
+
+  useEffect(() => {
+    if (verifyCooldown <= 0) return;
+    const timer = window.setTimeout(() => setVerifyCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [verifyCooldown]);
+
+  useEffect(() => {
+    if (joinVerifyCooldown <= 0) return;
+    const timer = window.setTimeout(() => setJoinVerifyCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [joinVerifyCooldown]);
 
   const sendResetCode = async () => {
     if (!validEmail(resetEmail)) {
@@ -305,6 +401,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
     }
     setJoinChecking(true);
     setJoinFormError("");
+    resetJoinVerifyState();
     try {
       const result = await api.checkInvite({ code });
       setJoinCheck(result);
@@ -334,22 +431,57 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
     setJoinErrors(next);
     setJoinFormError("");
     if (Object.keys(next).length > 0) return;
+    // Joining verifies the email first — the account itself is only
+    // created after the code step (see submitJoinVerifyCode).
+    void sendJoinVerifyCode();
+  };
+
+  const sendJoinVerifyCode = async () => {
+    setJoinVerifyError("");
+    setJoinVerifyNote("");
     setJoinBusy(true);
     try {
+      await api.requestEmailVerification({ email: joinEmail.trim() });
+      setJoinBusy(false);
+      setJoinVerifyStep("code");
+      setJoinVerifyNote(`Code sent — check ${joinEmail.trim()} for your 6-digit code. It expires in 15 minutes. If you don't see it, check your spam folder.`);
+      setJoinVerifyCooldown(60);
+    } catch (err) {
+      setJoinBusy(false);
+      setJoinFormError(
+        err instanceof Error && err.message
+          ? err.message
+          : "That didn't work. Check your connection and try again.",
+      );
+    }
+  };
+
+  const submitJoinVerifyCode = async (e: FormEvent) => {
+    e.preventDefault();
+    const code = joinVerifyCode.trim();
+    if (!/^\d{6}$/.test(code)) {
+      setJoinVerifyError("Enter the 6-digit code from your email.");
+      return;
+    }
+    setJoinVerifyError("");
+    setJoinVerifyNote("");
+    setJoinVerifyBusy(true);
+    try {
+      await api.verifyEmailCode({ email: joinEmail.trim(), code });
       const account = await api.joinWithInvite({
         code: joinCode.trim().toUpperCase(),
         name: joinName.trim(),
         email: joinEmail.trim(),
         password: joinPassword,
       });
-      setJoinBusy(false);
+      setJoinVerifyBusy(false);
       onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role, sessionToken: account.sessionToken });
     } catch (err) {
-      setJoinBusy(false);
-      setJoinFormError(
+      setJoinVerifyBusy(false);
+      setJoinVerifyError(
         err instanceof Error && err.message
           ? err.message
-          : "Joining didn't work. Check your connection and try again.",
+          : "That didn't work. Check the code and try again.",
       );
     }
   };
@@ -537,7 +669,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
                   autoComplete="off"
                   placeholder="HUB-K7M2QX"
                   value={joinCode}
-                  onChange={(e) => { setJoinCode(e.target.value.toUpperCase()); setJoinCheck(null); }}
+                  onChange={(e) => { setJoinCode(e.target.value.toUpperCase()); setJoinCheck(null); resetJoinVerifyState(); }}
                   className={`${inputCls} font-black tracking-widest uppercase`}
                 />
               </div>
@@ -562,6 +694,60 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
             ) : null}
 
             {joinCheck?.valid ? (
+              joinVerifyStep === "code" ? (
+                <>
+                  <p className="mt-1 font-semibold text-[var(--dim)]">
+                    We sent a 6-digit code to {joinEmail.trim()}. Enter it below to verify your email and join the hub.
+                  </p>
+                  {joinVerifyNote ? (
+                    <p className="mt-4 rounded-xl bg-[var(--surface-2)] px-3 py-2.5 font-bold" role="status">{joinVerifyNote}</p>
+                  ) : null}
+                  <form onSubmit={submitJoinVerifyCode} className="mt-5 flex flex-col gap-4" noValidate>
+                    <div>
+                      <label htmlFor="join-verify-code" className={labelCls}>6-digit code</label>
+                      <input
+                        {...FIELDS.verifyEmailCode.code}
+                        id="join-verify-code"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        placeholder="123456"
+                        value={joinVerifyCode}
+                        onChange={(e) => setJoinVerifyCode(e.target.value.replace(/\D/g, ""))}
+                        className={inputCls}
+                      />
+                    </div>
+                    {joinVerifyError ? <p className={errCls}>{joinVerifyError}</p> : null}
+                    <button
+                      type="submit"
+                      disabled={joinVerifyBusy}
+                      className="rounded-xl bg-[var(--accent)] px-4 py-3 font-black text-white disabled:opacity-70"
+                    >
+                      {joinVerifyBusy ? "Verifying…" : "Verify & join the hub"}
+                    </button>
+                  </form>
+                  <p className="mt-4 text-center text-sm font-semibold text-[var(--dim)]">
+                    Didn&apos;t get the code?{" "}
+                    <button
+                      type="button"
+                      onClick={() => void sendJoinVerifyCode()}
+                      disabled={joinVerifyBusy || joinVerifyCooldown > 0}
+                      className="font-black text-[var(--accent)] disabled:opacity-50"
+                    >
+                      {joinVerifyCooldown > 0 ? `Resend code (${joinVerifyCooldown}s)` : "Resend code"}
+                    </button>
+                  </p>
+                  <p className="mt-2 text-center">
+                    <button
+                      type="button"
+                      onClick={() => { resetJoinVerifyState(); }}
+                      className="font-black text-[var(--accent)]"
+                    >
+                      Use a different email
+                    </button>
+                  </p>
+                </>
+              ) : (
               <form onSubmit={submitJoin} className="mt-5 flex flex-col gap-4" noValidate>
                 <div>
                   <label htmlFor="join-name" className={labelCls}>Your name</label>
@@ -632,6 +818,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
                   {joinBusy ? "Joining…" : "Create my login & join the hub"}
                 </button>
               </form>
+              )
             ) : null}
 
             <p className="mt-5 text-center font-semibold text-[var(--dim)]">
@@ -655,7 +842,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
             <p className="mt-1 font-black text-[var(--accent)]">Your life in one place</p>
             <p className="mt-1 font-semibold text-[var(--dim)]">
               {creating
-                ? "Create your own login and start a brand-new hub for your household — your bills, calendar, lists, and everything else start empty. If someone already invited you to their hub, join with an invite code instead."
+                ? "Create your own login and start a brand-new hub for your household — your bills, calendar, lists, and everything else start empty. We'll email you a 6-digit code to verify your address. If someone already invited you to their hub, join with an invite code instead."
                 : "Sign in with your own login to open your hub. Everyone in your household signs in with their own email and password, and you all see the same saved hub."}
             </p>
             {!creating ? (
@@ -701,6 +888,60 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
               <span className="h-px flex-1 bg-[var(--border)]" />
             </div>
 
+            {creating && verifyStep === "code" ? (
+              <>
+                <p className="mt-1 font-semibold text-[var(--dim)]">
+                  We sent a 6-digit code to {email.trim()}. Enter it below to verify your email and create your account.
+                </p>
+                {verifyNote ? (
+                  <p className="mt-4 rounded-xl bg-[var(--surface-2)] px-3 py-2.5 font-bold" role="status">{verifyNote}</p>
+                ) : null}
+                <form onSubmit={submitVerifyCode} className="mt-5 flex flex-col gap-4" noValidate>
+                  <div>
+                    <label htmlFor="verify-code" className={labelCls}>6-digit code</label>
+                    <input
+                      {...FIELDS.verifyEmailCode.code}
+                      id="verify-code"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      placeholder="123456"
+                      value={verifyCode}
+                      onChange={(e) => setVerifyCode(e.target.value.replace(/\D/g, ""))}
+                      className={inputCls}
+                    />
+                  </div>
+                  {verifyError ? <p className={errCls}>{verifyError}</p> : null}
+                  <button
+                    type="submit"
+                    disabled={verifyBusy}
+                    className="rounded-xl bg-[var(--accent)] px-4 py-3 font-black text-white disabled:opacity-70"
+                  >
+                    {verifyBusy ? "Verifying…" : "Verify & create my account"}
+                  </button>
+                </form>
+                <p className="mt-4 text-center text-sm font-semibold text-[var(--dim)]">
+                  Didn&apos;t get the code?{" "}
+                  <button
+                    type="button"
+                    onClick={() => void sendVerifyCode()}
+                    disabled={verifyBusy || verifyCooldown > 0}
+                    className="font-black text-[var(--accent)] disabled:opacity-50"
+                  >
+                    {verifyCooldown > 0 ? `Resend code (${verifyCooldown}s)` : "Resend code"}
+                  </button>
+                </p>
+                <p className="mt-2 text-center">
+                  <button
+                    type="button"
+                    onClick={() => { resetVerifyState(); }}
+                    className="font-black text-[var(--accent)]"
+                  >
+                    Use a different email
+                  </button>
+                </p>
+              </>
+            ) : (
             <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
               {creating ? (
                 <div>
@@ -797,6 +1038,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
                 {busy ? (creating ? "Creating account…" : "Signing in…") : creating ? "Create account" : "Sign in"}
               </button>
             </form>
+            )}
 
             <p className="mt-5 text-center text-sm font-semibold text-[var(--dim)]">
               Each person signs in with their own account, kept on the Helpful Hub server — and the
