@@ -31,6 +31,22 @@ export const sessions = sqliteTable("sessions", {
   expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
 });
 
+/** One row per emailed password-reset code. Only the SHA-256 hash of the
+    6-digit code is stored — the plain code is never saved. Codes expire
+    after 15 minutes, are single-use, and die after 5 wrong attempts. */
+export const passwordResetCodes = sqliteTable("password_reset_codes", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  accountId: integer("account_id").notNull(),
+  email: text("email").notNull(), // lowercased, denormalised for lookup
+  codeHash: text("code_hash").notNull(),
+  expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+  used: integer("used").notNull().default(0),
+  attempts: integer("attempts").notNull().default(0),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 export const familyMembers = sqliteTable("family_members", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   householdId: integer("household_id").notNull(),
