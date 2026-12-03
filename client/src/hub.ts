@@ -549,7 +549,9 @@ export function reminderOccurrences(data: HubData, now = new Date()): ReminderOc
       const unpaid = unpaidDueOccurrences([bill], data.billPayments, today);
       const occ = unpaid[0] ?? currentBillOccurrence(bill, data.billPayments, today);
       if (!occ) continue;
-      push(r, `Bill due: ${bill.name}`, "Bill", localDateTime(occ.dueKey, "09:00"), occ.monthKey);
+      // Same time as the push sweep: the bill's own reminder time,
+      // 09:00 for bills saved before the time picker existed.
+      push(r, `Bill due: ${bill.name}`, "Bill", localDateTime(occ.dueKey, bill.reminderTime ?? "09:00"), occ.monthKey);
     }
   }
   return out.sort((a, b) => a.fireAt.getTime() - b.fireAt.getTime());
