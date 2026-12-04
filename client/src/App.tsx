@@ -272,7 +272,10 @@ function billOwnerLabel(data: HubData, bill: Bill): string {
     widths proportional to their share. Personal bills get one segment in
     the owner's color; shared bills split by their per-bill split (or
     equally when no split rows exist). */
-function PayerBar({ bill, data }: { bill: Bill; data: HubData }) {
+/** Who pays a bill, as color segments: personal bills get the owner's
+    color; shared bills get one segment per split member (equal split when
+    no split rows are saved). */
+function billPayerSegments(data: HubData, bill: Bill): { color: string; percent: number }[] {
   const segments: { color: string; percent: number }[] = [];
   if (bill.shared) {
     const splits = bill.splits ?? [];
@@ -291,6 +294,11 @@ function PayerBar({ bill, data }: { bill: Bill; data: HubData }) {
     const owner = data.members.find((m) => m.id === bill.memberId);
     segments.push({ color: owner?.color ?? data.householdColor, percent: 100 });
   }
+  return segments;
+}
+
+function PayerBar({ bill, data }: { bill: Bill; data: HubData }) {
+  const segments = billPayerSegments(data, bill);
   if (segments.length === 0) return null;
   return (
     <span className="mt-1 flex h-1.5 w-12 overflow-hidden rounded-full" aria-hidden="true">
@@ -2607,6 +2615,19 @@ function CalendarTab({
             // A day with anything planned gets a pale blue tint instead of dots.
             const hasPlans =
               evs.length > 0 || cellBills.length > 0 || cellChores.length > 0 || cellAuto.length > 0;
+            // Small bars under the date: one segment per person involved
+            // that day — bill payers and event attendees, each color once.
+            const cellColors: string[] = [];
+            for (const b of cellBills) {
+              for (const s of billPayerSegments(data, b)) {
+                if (!cellColors.includes(s.color)) cellColors.push(s.color);
+              }
+            }
+            for (const e of evs) {
+              for (const c of e.colors) {
+                if (!cellColors.includes(c)) cellColors.push(c);
+              }
+            }
             return (
               <button
                 key={d}
@@ -2649,6 +2670,17 @@ function CalendarTab({
                     }`}
                   >
                     {money(dueTotalCents)}
+                  </span>
+                ) : null}
+                {cellColors.length > 0 ? (
+                  <span className="flex h-1 w-8 overflow-hidden rounded-full" aria-hidden="true">
+                    {cellColors.map((c) => (
+                      <span
+                        key={c}
+                        className="h-full flex-1"
+                        style={{ backgroundColor: c }}
+                      />
+                    ))}
                   </span>
                 ) : null}
               </button>
