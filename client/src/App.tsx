@@ -94,10 +94,12 @@ billActiveInMonth,
 billShareCents,
 billStartMonth,
 billsActiveInMonth,
-billsDueOn,
+billOccurrencesOnDay,
+billsShownOnDay,
 currentBillOccurrence,
 equalSplitPercents,
 isBillPaid,
+isBillPaidOnDay,
 unpaidDueOccurrences,
 dowLong,
 dowShort,
@@ -382,7 +384,7 @@ function BillOccurrenceRow({
           : "bg-[var(--surface-2)]"
       }`}
     >
-      <PayerBar bill={bill} data={data} />
+      {occ.paid ? null : <PayerBar bill={bill} data={data} />}
       <Receipt
         size={16}
         className={`shrink-0 ${occ.overdue ? "text-red-400" : ""}`}
@@ -687,8 +689,8 @@ function WeekStrip({
           const dayEvents = displayEventsOnDay(data, d);
           const dayMeals = data.meals.filter((m) => m.date === d);
           const openChores = data.chores.filter((c) => !c.done && c.dueDate === d).length;
-          const dayBills = billsDueOn(data.bills, d).filter(
-            (b) => !isBillPaid(data.billPayments, b.id, monthOf(d)),
+          const dayBills = billsShownOnDay(data.bills, data.billPayments, d).filter(
+            (b) => !isBillPaidOnDay(data.billPayments, b.id, d),
           );
           const billsOverdue = d < today && dayBills.length > 0;
           const dayAuto = (data.autoTasks ?? []).filter(
@@ -1949,15 +1951,10 @@ function HomeTab({
 
   const dayEvents = displayEventsOnDay(data, viewDay);
   const dayMeals = data.meals.filter((m) => m.date === viewDay);
-  // Bills due on the shown day, plus — when looking at today or tomorrow —
-  // every overdue unpaid bill carried over from its due date until marked paid.
-  const dayBillOccs: BillOccurrence[] = billsDueOn(data.bills, viewDay).map((bill) => ({
-    bill,
-    dueKey: viewDay,
-    monthKey: monthOf(viewDay),
-    paid: isBillPaid(data.billPayments, bill.id, monthOf(viewDay)),
-    overdue: viewDay < today && !isBillPaid(data.billPayments, bill.id, monthOf(viewDay)),
-  }));
+  // Bills shown on the shown day — due and unpaid, plus ones paid that day —
+  // plus, when looking at today or tomorrow, every overdue unpaid bill
+  // carried over from its due date until marked paid.
+  const dayBillOccs: BillOccurrence[] = billOccurrencesOnDay(data.bills, data.billPayments, viewDay);
   const overdueCarry: BillOccurrence[] = isCurrent
     ? unpaidDueOccurrences(data.bills, data.billPayments, today).filter(
         (o) => o.dueKey < today,
@@ -2264,8 +2261,8 @@ function HomeTab({
             const evs = displayEventsOnDay(data, d);
             const dinner = data.meals.find((m) => m.date === d && m.slot === "dinner");
             const due = data.chores.filter((c) => !c.done && c.dueDate === d).length;
-            const dayBillsDue = billsDueOn(data.bills, d).filter(
-              (b) => !isBillPaid(data.billPayments, b.id, monthOf(d)),
+            const dayBillsDue = billsShownOnDay(data.bills, data.billPayments, d).filter(
+              (b) => !isBillPaidOnDay(data.billPayments, b.id, d),
             );
             const dayAutoDue = (data.autoTasks ?? []).filter(
               (t) => !t.done && t.dueDate === d,
@@ -2410,14 +2407,7 @@ function CalendarTab({
   const dayEvents = displayEventsOnDay(data, selectedDay);
   const dayMeals = data.meals.filter((m) => m.date === selectedDay);
   const dayChores = data.chores.filter((c) => c.dueDate === selectedDay);
-  const dayBillOccs: BillOccurrence[] = billsDueOn(data.bills, selectedDay).map((bill) => ({
-    bill,
-    dueKey: selectedDay,
-    monthKey: monthOf(selectedDay),
-    paid: isBillPaid(data.billPayments, bill.id, monthOf(selectedDay)),
-    overdue:
-      selectedDay < today && !isBillPaid(data.billPayments, bill.id, monthOf(selectedDay)),
-  }));
+  const dayBillOccs: BillOccurrence[] = billOccurrencesOnDay(data.bills, data.billPayments, selectedDay);
   const overdueCarry =
     selectedDay === today ? overdueBills.filter((o) => o.dueKey < today) : [];
   const dayAuto = autoTasks
@@ -2437,13 +2427,7 @@ function CalendarTab({
   }[] = [];
   for (let i = 0; i < 60 && upcomingDays.length < 10; i++) {
     const d = addDays(today, i);
-    const bills: BillOccurrence[] = billsDueOn(data.bills, d).map((bill) => ({
-      bill,
-      dueKey: d,
-      monthKey: monthOf(d),
-      paid: isBillPaid(data.billPayments, bill.id, monthOf(d)),
-      overdue: false,
-    }));
+    const bills: BillOccurrence[] = billOccurrencesOnDay(data.bills, data.billPayments, d);
     const autos = autoTasks
       .filter((t) => t.dueDate === d)
       .sort((a, b) => Number(a.done) - Number(b.done) || a.title.localeCompare(b.title));
@@ -2531,9 +2515,9 @@ function CalendarTab({
             if (d > monthEnd) return <span key={d} />;
             const inMonth = monthOf(d) === monthKey;
             const evs = displayEventsOnDay(data, d);
-            const cellBills = billsDueOn(data.bills, d);
+            const cellBills = billsShownOnDay(data.bills, data.billPayments, d);
             const cellUnpaid = cellBills.filter(
-              (b) => !isBillPaid(data.billPayments, b.id, monthOf(d)),
+              (b) => !isBillPaidOnDay(data.billPayments, b.id, d),
             );
             const cellOverdue = d < today && cellUnpaid.length > 0;
             const cellAuto = autoTasks.filter((t) => t.dueDate === d);
@@ -2544,7 +2528,10 @@ function CalendarTab({
             const cellChoresOverdue = d < today && cellChoresOpen.length > 0;
             const selected = d === selectedDay;
             const isToday = d === today;
-            const dueTotalCents = cellUnpaid.reduce((s, b) => s + b.amountCents, 0);
+            // The amount shown is every bill on the day — due and unpaid,
+            // plus ones paid that day (a paid bill moves here from its due
+            // date, amount and all, but without its bar or tint).
+            const shownTotalCents = cellBills.reduce((s, b) => s + b.amountCents, 0);
             // A day with anything still to do gets a pale blue tint instead
             // of dots. Paid bills, done chores, and done auto services no
             // longer count, and neither do events whose date has passed —
@@ -2564,9 +2551,9 @@ function CalendarTab({
             // Little vertical bars under the date, laid out like the old
             // dots were — a centered row of tiny marks, one per person
             // involved that day (bill payers and event attendees, each
-            // color once).
+            // color once). Paid bills color nothing: their bar is gone.
             const cellColors: string[] = [];
-            for (const b of cellBills) {
+            for (const b of cellUnpaid) {
               for (const s of billPayerSegments(data, b)) {
                 if (!cellColors.includes(s.color)) cellColors.push(s.color);
               }
@@ -2584,7 +2571,7 @@ function CalendarTab({
                   onSelectDay(d);
                   setDetailDay(d);
                 }}
-                aria-label={`${formatDayLong(d)}: ${evs.length} events${cellBills.length > 0 ? `, ${cellBills.length} bill${cellBills.length === 1 ? "" : "s"} due${cellOverdue ? " (overdue)" : cellUnpaid.length === 0 ? " (paid)" : ""}` : ""}${cellAuto.length > 0 ? `, ${cellAuto.length} auto service${cellAuto.length === 1 ? "" : "s"} due${cellAutoOverdue ? " (overdue)" : cellAutoOpen.length === 0 ? " (done)" : ""}` : ""}${cellChores.length > 0 ? `, ${cellChores.length} chore${cellChores.length === 1 ? "" : "s"} due${cellChoresOverdue ? " (overdue)" : cellChoresOpen.length === 0 ? " (done)" : ""}` : ""}`}
+                aria-label={`${formatDayLong(d)}: ${evs.length} events${cellBills.length > 0 ? `, ${cellBills.length} bill${cellBills.length === 1 ? "" : "s"}${cellOverdue ? " due (overdue)" : cellUnpaid.length === 0 ? " paid" : " due"}` : ""}${cellAuto.length > 0 ? `, ${cellAuto.length} auto service${cellAuto.length === 1 ? "" : "s"} due${cellAutoOverdue ? " (overdue)" : cellAutoOpen.length === 0 ? " (done)" : ""}` : ""}${cellChores.length > 0 ? `, ${cellChores.length} chore${cellChores.length === 1 ? "" : "s"} due${cellChoresOverdue ? " (overdue)" : cellChoresOpen.length === 0 ? " (done)" : ""}` : ""}`}
                 aria-pressed={selected}
                 className={`flex min-h-16 flex-col items-center justify-center gap-0.5 rounded-xl py-1 ${
                   selected
@@ -2609,7 +2596,7 @@ function CalendarTab({
                 >
                   {Number(d.slice(8, 10))}
                 </span>
-                {dueTotalCents > 0 ? (
+                {shownTotalCents > 0 ? (
                   <span
                     className={`text-[11px] font-black tnum ${
                       selected
@@ -2621,7 +2608,7 @@ function CalendarTab({
                             : "text-[var(--text)]"
                     }`}
                   >
-                    {money(dueTotalCents)}
+                    {money(shownTotalCents)}
                   </span>
                 ) : null}
                 {cellColors.length > 0 ? (
