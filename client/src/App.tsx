@@ -91,10 +91,12 @@ reminderOffsetLabel,
 remindersFor,
 addDays,
 billActiveInMonth,
+billShareCents,
 billStartMonth,
 billsActiveInMonth,
 billsDueOn,
 currentBillOccurrence,
+equalSplitPercents,
 isBillPaid,
 unpaidDueOccurrences,
 dowLong,
@@ -3077,17 +3079,17 @@ function BudgetTab({
   const capFor = (cat: string) => data.categoryCaps.find((c) => c.category === cat)?.capCents;
 
   // Per-person responsibility: personal amounts count in full for their
-  // person; shared amounts (and unassigned expenses) split equally.
-  // Bills only count in months on or after their starting month.
+  // person; shared expenses split equally, but shared bills use each
+  // bill's own split when it has one (a member with no row on a split
+  // bill pays 0% of it) and split equally otherwise. Bills only count
+  // in months on or after their starting month.
   const activeBills = billsActiveInMonth(data.bills, monthKey);
   const memberCount = data.members.length;
   const sharedExpenseTotal = monthExpenses
     .filter((e) => e.shared || e.memberId == null)
     .reduce((n, e) => n + e.amountCents, 0);
-  const sharedBillTotal = activeBills
-    .filter((b) => b.shared || b.memberId == null)
-    .reduce((n, b) => n + b.amountCents, 0);
-  const sharedSplit = memberCount > 0 ? sharedBillTotal / memberCount : 0;
+  const sharedBills = activeBills.filter((b) => b.shared || b.memberId == null);
+  const sharedBillTotal = sharedBills.reduce((n, b) => n + b.amountCents, 0);
   const billsMonthlyTotal = activeBills.reduce((n, b) => n + b.amountCents, 0);
   // Equal share of the shared bills alone (e.g. 50% each for a couple).
   const sharedBillsPct = memberCount > 0 ? 100 / memberCount : 0;
@@ -3100,6 +3102,11 @@ function BudgetTab({
     const personalBills = activeBills
       .filter((b) => !b.shared && b.memberId === m.id)
       .reduce((n, b) => n + b.amountCents, 0);
+    // This member's share of the shared bills, bill by bill.
+    const sharedSplit = sharedBills.reduce(
+      (n, b) => n + billShareCents(b, m.id, memberCount),
+      0,
+    );
     const billsSpend = personalBills + sharedSplit;
     // Percentage of shared bills only: this person's shared split divided
     // by the total shared bills for the month. Personal bills are excluded,
@@ -5542,6 +5549,22 @@ function BillSheet({
     initial?.memberId ? String(initial.memberId) : "",
   );
   const [shared, setShared] = useState(initial?.shared ?? true);
+  // Per-bill split for shared bills: each member's percent share.
+  // Editing a bill with saved splits prefills them (a member with no
+  // row pays 0%); otherwise the split starts equal. Personal bills
+  // don't use splits.
+  const [splits, setSplits] = useState<Record<number, number>>(() => {
+    const init: Record<number, number> = {};
+    const equal = equalSplitPercents(data.members.length);
+    const hasRows = !!initial?.shared && (initial.splits?.length ?? 0) > 0;
+    data.members.forEach((m, i) => {
+      init[m.id] = hasRows
+        ? (initial.splits?.find((s) => s.memberId === m.id)?.percent ?? 0)
+        : (equal[i] ?? 0);
+    });
+    return init;
+  });
+  const splitTotal = data.members.reduce((n, m) => n + (splits[m.id] ?? 0), 0);
   const [dueDay, setDueDay] = useState<string>(initial?.dueDay ? String(initial.dueDay) : "");
   const [reminderTime, setReminderTime] = useState<string>(initial?.reminderTime ?? "09:00");
   const [startMonth, setStartMonth] = useState<string>(
@@ -5592,6 +5615,10 @@ function BillSheet({
       setError("Pick this month or a future month — bills can't start in the past.");
       return;
     }
+    if (shared && splitTotal !== 100) {
+      setError("Split percentages must add up to 100%.");
+      return;
+    }
     const payload = {
       name: name.trim(),
       amountCents: Math.round(dollars * 100),
@@ -5601,6 +5628,9 @@ function BillSheet({
       dueDay: due,
       reminderTime: reminderTime || null,
       startMonth,
+      splits: shared
+        ? data.members.map((m) => ({ memberId: m.id, percent: splits[m.id] ?? 0 }))
+        : [],
     };
     if (initial) {
       updateBill.mutate({ id: initial.id, ...payload }, { onSuccess: onClose });
@@ -5656,16 +5686,81 @@ function BillSheet({
             />
           </div>
         </div>
-        <div>
-          <label htmlFor="bill-reminder-time" className={labelCls}>Reminder time</label>
-          <input
-            id="bill-reminder-time"
-            type="time"
-            value={reminderTime}
-            onChange={(e) => setReminderTime(e.target.value)}
-            className={inputCls}
-          />
-        </div>
+        {shared && data.members.length > 0 ? (
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="bill-reminder-time" className={labelCls}>Reminder time</label>
+              <input
+                id="bill-reminder-time"
+                type="time"
+                value={reminderTime}
+                onChange={(e) => setReminderTime(e.target.value)}
+                className={inputCls}
+              />
+            </div>
+            <div>
+              <span className={labelCls}>Who pays what?</span>
+              <div className="flex flex-col gap-2">
+                {data.members.map((m) => (
+                  <div key={m.id} className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate text-sm font-bold">{m.name.split(" ")[0]}</span>
+                    <span className="w-16 shrink-0">
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        max={100}
+                        aria-label={`${m.name} pays percent`}
+                        value={splits[m.id] ?? 0}
+                        onChange={(e) => {
+                          const v = Number.parseInt(e.target.value, 10);
+                          setSplits((prev) => ({
+                            ...prev,
+                            [m.id]: Number.isFinite(v) ? Math.min(100, Math.max(0, v)) : 0,
+                          }));
+                        }}
+                        className={`${inputCls} text-right`}
+                      />
+                    </span>
+                    <span className="shrink-0 text-sm font-bold text-[var(--dim)]">%</span>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-2 flex items-center justify-between">
+                <span
+                  className={`text-sm font-bold ${splitTotal === 100 ? "text-[var(--dim)]" : "text-red-400"}`}
+                >
+                  Total: {splitTotal}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const equal = equalSplitPercents(data.members.length);
+                    const next: Record<number, number> = {};
+                    data.members.forEach((m, i) => {
+                      next[m.id] = equal[i] ?? 0;
+                    });
+                    setSplits(next);
+                  }}
+                  className="text-sm font-bold text-[var(--accent)]"
+                >
+                  Split equally
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div>
+            <label htmlFor="bill-reminder-time" className={labelCls}>Reminder time</label>
+            <input
+              id="bill-reminder-time"
+              type="time"
+              value={reminderTime}
+              onChange={(e) => setReminderTime(e.target.value)}
+              className={inputCls}
+            />
+          </div>
+        )}
         <div>
           <label htmlFor="bill-start-month" className={labelCls}>Starting month</label>
           <input
