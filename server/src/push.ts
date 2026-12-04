@@ -238,8 +238,79 @@ function billDueKeyForMonth(bill: any, monthKey: string): string | null {
   return `${y}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+function billFrequency(bill: any): string {
+  return bill.frequency === "weekly" || bill.frequency === "biweekly" || bill.frequency === "every_x_days"
+    ? bill.frequency
+    : "monthly";
+}
+
+/** Days between occurrences for non-monthly bills (null = monthly). */
+function billFrequencyStepDays(bill: any): number | null {
+  const f = billFrequency(bill);
+  if (f === "weekly") return 7;
+  if (f === "biweekly") return 14;
+  if (f === "every_x_days") {
+    const n = Number(bill.frequencyDays);
+    return Number.isFinite(n) && n >= 1 ? Math.floor(n) : null;
+  }
+  return null;
+}
+
+/** The anchor: the bill's due date in its starting month. Only dates
+    on or after it count. */
+function billAnchorKey(bill: any): string | null {
+  return billDueKeyForMonth(bill, billStartMonth(bill));
+}
+
+/** True when `dateKey` is an occurrence date of the bill. */
+function billOccursOn(bill: any, dateKey: string): boolean {
+  const anchor = billAnchorKey(bill);
+  if (!anchor) return false;
+  const step = billFrequencyStepDays(bill);
+  if (step == null) return billDueKeyForMonth(bill, monthOf(dateKey)) === dateKey;
+  if (dateKey < anchor) return false;
+  return (dayNum(dateKey) - dayNum(anchor)) % step === 0;
+}
+
+/** Occurrence dates of a bill in [fromKey, throughKey], oldest first. */
+function billOccurrenceKeysInRange(bill: any, fromKey: string, throughKey: string, maxCount = 400): string[] {
+  const anchor = billAnchorKey(bill);
+  if (!anchor) return [];
+  const step = billFrequencyStepDays(bill);
+  if (step == null) {
+    const out: string[] = [];
+    let mk = monthOf(fromKey);
+    const endMk = monthOf(throughKey);
+    while (mk <= endMk && out.length < maxCount) {
+      const dk = billDueKeyForMonth(bill, mk);
+      if (dk && dk >= fromKey && dk <= throughKey) out.push(dk);
+      mk = shiftMonth(mk, 1);
+    }
+    return out;
+  }
+  const out: string[] = [];
+  let k = 0;
+  if (fromKey > anchor) k = Math.ceil((dayNum(fromKey) - dayNum(anchor)) / step);
+  while (out.length < maxCount) {
+    const dk = addDaysKey(anchor, k * step);
+    if (dk > throughKey) break;
+    out.push(dk);
+    k++;
+  }
+  return out;
+}
+
 function isBillPaid(payments: any[], billId: number, monthKey: string): boolean {
   return payments.some((p) => p.billId === billId && p.monthKey === monthKey);
+}
+
+/** True when the bill's occurrence on `dueKey` is marked paid — by its
+    own payment row, or by a legacy row (no due_key) for that month. */
+function isBillOccurrencePaid(payments: any[], billId: number, dueKey: string): boolean {
+  const mk = monthOf(dueKey);
+  return payments.some(
+    (p) => p.billId === billId && (p.dueKey === dueKey || (p.dueKey == null && p.monthKey === mk)),
+  );
 }
 
 type BillOccurrence = { bill: any; dueKey: string; monthKey: string; overdue: boolean; paid: boolean };
@@ -249,15 +320,15 @@ function unpaidDueOccurrences(bills: any[], payments: any[], throughKey: string)
   const out: BillOccurrence[] = [];
   for (const bill of bills) {
     if (bill.dueDay == null) continue;
-    const firstMonth = billStartMonth(bill);
+    const anchor = billAnchorKey(bill);
+    if (!anchor || anchor > throughKey) continue;
+    // Oldest unpaid occurrence, walking occurrences from the anchor
+    // (cap 400) — it stays on the board until marked paid, and a bill
+    // never piles up later occurrences here.
     let found: BillOccurrence | null = null;
-    for (let back = 11; back >= 0; back--) {
-      const mk = shiftMonth(monthOf(throughKey), -back);
-      if (mk < firstMonth) continue;
-      const dueKey = billDueKeyForMonth(bill, mk);
-      if (!dueKey || dueKey > throughKey) continue;
-      if (isBillPaid(payments, bill.id, mk)) continue;
-      found = { bill, dueKey, monthKey: mk, overdue: dueKey < today, paid: false };
+    for (const dueKey of billOccurrenceKeysInRange(bill, anchor, throughKey, 400)) {
+      if (isBillOccurrencePaid(payments, bill.id, dueKey)) continue;
+      found = { bill, dueKey, monthKey: monthOf(dueKey), overdue: dueKey < today, paid: false };
       break;
     }
     if (found) out.push(found);
@@ -267,11 +338,19 @@ function unpaidDueOccurrences(bills: any[], payments: any[], throughKey: string)
 
 function nextBillDueKey(bill: any, fromKey: string): string | null {
   if (bill.dueDay == null) return null;
-  const startMonth = billStartMonth(bill);
-  if (monthOf(fromKey) < startMonth) return billDueKeyForMonth(bill, startMonth);
-  const thisMonth = billDueKeyForMonth(bill, monthOf(fromKey));
-  if (thisMonth && thisMonth >= fromKey) return thisMonth;
-  return billDueKeyForMonth(bill, shiftMonth(monthOf(fromKey), 1));
+  const anchor = billAnchorKey(bill);
+  if (!anchor) return null;
+  const step = billFrequencyStepDays(bill);
+  if (step == null) {
+    const startMonth = billStartMonth(bill);
+    if (monthOf(fromKey) < startMonth) return billDueKeyForMonth(bill, startMonth);
+    const thisMonth = billDueKeyForMonth(bill, monthOf(fromKey));
+    if (thisMonth && thisMonth >= fromKey) return thisMonth;
+    return billDueKeyForMonth(bill, shiftMonth(monthOf(fromKey), 1));
+  }
+  if (fromKey <= anchor) return anchor;
+  const k = Math.ceil((dayNum(fromKey) - dayNum(anchor)) / step);
+  return addDaysKey(anchor, k * step);
 }
 
 function currentBillOccurrence(bill: any, payments: any[], fromKey: string): BillOccurrence | null {
@@ -279,7 +358,7 @@ function currentBillOccurrence(bill: any, payments: any[], fromKey: string): Bil
   if (unpaid[0]) return unpaid[0];
   const next = nextBillDueKey(bill, fromKey);
   if (!next) return null;
-  return { bill, dueKey: next, monthKey: monthOf(next), overdue: false, paid: isBillPaid(payments, bill.id, monthOf(next)) };
+  return { bill, dueKey: next, monthKey: monthOf(next), overdue: false, paid: isBillOccurrencePaid(payments, bill.id, next) };
 }
 
 /* ------------------------- Due items ------------------------- */
@@ -398,8 +477,10 @@ export function collectDuePushItems(rows: HubRows, now: Date = new Date()): DueP
       title = `Bill due: ${bill.name}`;
       kindLabel = "Bill";
       // The bill rings at its own reminder time (09:00 for bills saved
-      // before the time picker existed).
-      consider(occ.dueKey, timeToMinutes(bill.reminderTime ?? "09:00"), occ.monthKey);
+      // before the time picker existed). The occurrence key is the due
+      // date so each occurrence rings (and dismisses) on its own — a
+      // weekly bill rings every week, not once a month.
+      consider(occ.dueKey, timeToMinutes(bill.reminderTime ?? "09:00"), occ.dueKey);
     } else {
       continue;
     }
@@ -413,7 +494,7 @@ export function collectDuePushItems(rows: HubRows, now: Date = new Date()): DueP
     pastDue.push({
       kind: "bill",
       kindLabel: "Bill",
-      key: `bill-${occ.bill.id}-${occ.monthKey}`,
+      key: `bill-${occ.bill.id}-${occ.dueKey}`,
       title: occ.bill.name,
       dueKey: occ.dueKey,
       daysOverdue: Math.max(1, dayNum(todayKey) - dayNum(occ.dueKey)),
