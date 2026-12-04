@@ -6528,7 +6528,7 @@ export function App() {
     setThemePref(theme === "dark" ? "light" : "dark");
   };
 
-  const quickAdd = (kind: "event" | "chore" | "meal" | "list" | "expense" | "member" | "vehicle" | "autoTask") => {
+  const quickAdd = (kind: "event" | "chore" | "meal" | "list" | "expense" | "bill" | "member" | "vehicle" | "autoTask") => {
     setQuickOpen(false);
     setMenuOpen(false);
     if (kind === "event") setSheet({ kind: "event", date: selectedDay });
@@ -6538,6 +6538,10 @@ export function App() {
     else if (kind === "expense") {
       setTab("budget");
       setSheet({ kind: "expense" });
+    }
+    else if (kind === "bill") {
+      setTab("budget");
+      setSheet({ kind: "bill" });
     }
     else if (kind === "vehicle") {
       setTab("auto");
@@ -6664,6 +6668,7 @@ export function App() {
                     ["meal", "Plan tonight's dinner", UtensilsCrossed],
                     ["list", "New list or item", ShoppingCart],
                     ["expense", "Add expense", Wallet],
+                    ["bill", "Add recurring bill", Receipt],
                     ["member", "Add family member", Users],
                     ["vehicle", "Add vehicle", Car],
                     ["autoTask", "Add auto service", Wrench],
