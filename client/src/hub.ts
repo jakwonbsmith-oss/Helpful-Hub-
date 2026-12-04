@@ -231,6 +231,28 @@ export function billsDueOn(bills: Bill[], dateKey: string): Bill[] {
   return bills.filter((b) => billDueKeyForMonth(b, monthOf(dateKey)) === dateKey);
 }
 
+/** One member's share of one bill, in cents. A bill with split rows uses
+    them — a member with no row pays 0% of that bill. A bill without split
+    rows splits equally among all members (the old behavior). Shared
+    expenses still split equally; only bills get a per-bill split. */
+export function billShareCents(bill: Bill, memberId: number, memberCount: number): number {
+  const splits = bill.splits ?? [];
+  if (splits.length > 0) {
+    const row = splits.find((s) => s.memberId === memberId);
+    return row ? (bill.amountCents * row.percent) / 100 : 0;
+  }
+  return memberCount > 0 ? bill.amountCents / memberCount : 0;
+}
+
+/** Equal split percentages for n members: as even as possible, with the
+    leftover percent going to the first members (e.g. 34/33/33 for 3). */
+export function equalSplitPercents(memberCount: number): number[] {
+  if (memberCount <= 0) return [];
+  const base = Math.floor(100 / memberCount);
+  const remainder = 100 - base * memberCount;
+  return Array.from({ length: memberCount }, (_, i) => base + (i < remainder ? 1 : 0));
+}
+
 /** The next date (on or after `fromKey`) a bill is due, or null if undated. */
 export function nextBillDueKey(bill: Bill, fromKey: string): string | null {
   if (bill.dueDay == null) return null;
