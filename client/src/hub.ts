@@ -766,7 +766,6 @@ export function displayEventsOnDay(data: HubData, day: string): DisplayEvent[] {
 
 export const HOME_HUB_SECTIONS = [
   { id: "weather", title: "Weather", description: "Today's weather for your location" },
-  { id: "news", title: "Local News", description: "Top headlines for your location" },
   { id: "stocks", title: "My Stocks", description: "Your watched stocks and their price reminders" },
   { id: "hubNews", title: "Hub News", description: "The last 5 things changed in the hub, and who did them" },
   { id: "pastDue", title: "Past Due", description: "Overdue bills, chores, and auto service" },
@@ -790,11 +789,8 @@ export function isHomeHubSectionId(v: string): v is HomeHubSectionId {
   return HOME_HUB_SECTIONS.some((s) => s.id === v);
 }
 
-/** The display title for a Home Hub section. The news card is named for
-    the city its headlines cover ("Milwaukee News"); every other section
-    keeps its static title. */
-export function homeHubSectionTitle(id: HomeHubSectionId, newsCity?: string | null): string {
-  if (id === "news" && newsCity) return `${newsCity} News`;
+/** The display title for a Home Hub section. */
+export function homeHubSectionTitle(id: HomeHubSectionId): string {
   return HOME_HUB_SECTIONS.find((s) => s.id === id)?.title ?? id;
 }
 
@@ -804,7 +800,6 @@ export function homeHubSectionTitle(id: HomeHubSectionId, newsCity?: string | nu
     never hidden, and neither are Calendar and Family, which have no card. */
 export const HOME_HUB_SECTION_MENU_TABS: Record<HomeHubSectionId, readonly string[]> = {
   weather: [],
-  news: [],
   stocks: [],
   hubNews: [],
   pastDue: [],
