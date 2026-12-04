@@ -2625,7 +2625,7 @@ function CalendarTab({
                 </li>
               );
             })}
-            {dayMeals.map((m) => (
+            {selectedDay < today ? null : dayMeals.map((m) => (
               <li key={`m${m.id}`}>
                 <button
                   type="button"
@@ -2975,6 +2975,10 @@ function MealsTab({
 }) {
   const today = todayKey();
   const days = weekKeys(weekStart);
+  // Past days aren't shown — meals can only be planned for today onward.
+  const visibleDays = days.filter((d) => d >= today);
+  // At the current week there's no earlier week worth showing.
+  const atCurrentWeek = weekStart <= mondayOf(today);
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between gap-2">
@@ -2987,7 +2991,8 @@ function MealsTab({
             type="button"
             aria-label="Previous week"
             onClick={() => onShiftWeek(-1)}
-            className="grid h-9 w-9 place-items-center rounded-full bg-[var(--surface-2)]"
+            disabled={atCurrentWeek}
+            className="grid h-9 w-9 place-items-center rounded-full bg-[var(--surface-2)] disabled:opacity-60"
           >
             <ChevronLeft size={18} />
           </button>
@@ -3001,7 +3006,12 @@ function MealsTab({
           </button>
         </div>
       </div>
-      {days.map((d) => {
+      {visibleDays.length === 0 ? (
+        <p className="text-[var(--dim)]">
+          Past days aren&apos;t shown — tap Next to come back to this week.
+        </p>
+      ) : null}
+      {visibleDays.map((d) => {
         const dayMeals = data.meals.filter((m) => m.date === d);
         return (
           <section
