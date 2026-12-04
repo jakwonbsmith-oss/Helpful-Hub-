@@ -226,6 +226,135 @@ export function billDueKeyForMonth(bill: Bill, monthKey: string): string | null 
   return `${y}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+/** How often a bill recurs. Monthly is the old behavior; weekly, every
+    2 weeks, and every N days step forward from the anchor. */
+export type BillFrequency = "monthly" | "weekly" | "biweekly" | "every_x_days";
+
+export const BILL_FREQUENCIES: { value: BillFrequency; label: string }[] = [
+  { value: "monthly", label: "Monthly" },
+  { value: "weekly", label: "Weekly" },
+  { value: "biweekly", label: "Every 2 weeks" },
+  { value: "every_x_days", label: "Every X days" },
+];
+
+/** The bill's frequency, defaulting to monthly for bills saved before
+    frequencies existed (and for any unknown value). */
+export function billFrequency(bill: Bill): BillFrequency {
+  return bill.frequency === "weekly" ||
+    bill.frequency === "biweekly" ||
+    bill.frequency === "every_x_days"
+    ? bill.frequency
+    : "monthly";
+}
+
+/** "Weekly", "Every 2 weeks", "Every 10 days", or "Monthly". */
+export function billFrequencyLabel(bill: Bill): string {
+  const f = billFrequency(bill);
+  if (f === "weekly") return "Weekly";
+  if (f === "biweekly") return "Every 2 weeks";
+  if (f === "every_x_days") return `Every ${bill.frequencyDays ?? "X"} days`;
+  return "Monthly";
+}
+
+/** Amount suffix for a bill's per-occurrence amount: "/mo", "/wk",
+    "/2 wks", or "/10 days". */
+export function billAmountSuffix(bill: Bill): string {
+  const f = billFrequency(bill);
+  if (f === "weekly") return "/wk";
+  if (f === "biweekly") return "/2 wks";
+  if (f === "every_x_days") return `/${bill.frequencyDays ?? "X"} days`;
+  return "/mo";
+}
+
+/** Days between occurrences for non-monthly bills (null = monthly). */
+export function billFrequencyStepDays(bill: Bill): number | null {
+  const f = billFrequency(bill);
+  if (f === "weekly") return 7;
+  if (f === "biweekly") return 14;
+  if (f === "every_x_days") {
+    const n = bill.frequencyDays ?? 0;
+    return Number.isFinite(n) && n >= 1 ? Math.floor(n) : null;
+  }
+  return null;
+}
+
+/** The anchor: the bill's due date in its starting month (due day
+    clamped to the days in the month). Only dates on or after it count. */
+export function billAnchorKey(bill: Bill): string | null {
+  return billDueKeyForMonth(bill, billStartMonth(bill));
+}
+
+/** True when `dateKey` is an occurrence date of the bill. */
+export function billOccursOn(bill: Bill, dateKey: string): boolean {
+  const anchor = billAnchorKey(bill);
+  if (!anchor) return false;
+  const step = billFrequencyStepDays(bill);
+  if (step == null) return billDueKeyForMonth(bill, monthOf(dateKey)) === dateKey;
+  if (dateKey < anchor) return false;
+  return dayDiff(anchor, dateKey) % step === 0;
+}
+
+/** Occurrence dates of a bill in [fromKey, throughKey], oldest first. */
+export function billOccurrenceKeysInRange(
+  bill: Bill,
+  fromKey: string,
+  throughKey: string,
+  maxCount = 400,
+): string[] {
+  const anchor = billAnchorKey(bill);
+  if (!anchor) return [];
+  const step = billFrequencyStepDays(bill);
+  if (step == null) {
+    const out: string[] = [];
+    let mk = monthOf(fromKey);
+    const endMk = monthOf(throughKey);
+    while (mk <= endMk && out.length < maxCount) {
+      const dk = billDueKeyForMonth(bill, mk);
+      if (dk && dk >= fromKey && dk <= throughKey) out.push(dk);
+      mk = shiftMonth(mk, 1);
+    }
+    return out;
+  }
+  const out: string[] = [];
+  let k = 0;
+  if (fromKey > anchor) k = Math.ceil(dayDiff(anchor, fromKey) / step);
+  while (out.length < maxCount) {
+    const dk = addDays(anchor, k * step);
+    if (dk > throughKey) break;
+    out.push(dk);
+    k++;
+  }
+  return out;
+}
+
+/** Occurrence dates of a bill inside a YYYY-MM month, in order. */
+export function billOccurrenceKeysInMonth(bill: Bill, monthKey: string): string[] {
+  const [y, m] = monthKey.split("-").map(Number);
+  const start = `${monthKey}-01`;
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const end = `${monthKey}-${String(daysInMonth).padStart(2, "0")}`;
+  return billOccurrenceKeysInRange(bill, start, end);
+}
+
+/** Monthly-equivalent amount of one bill for a month: its per-occurrence
+    amount times its occurrence count that month. */
+export function billMonthlyAmountCents(bill: Bill, monthKey: string): number {
+  return bill.amountCents * billOccurrenceKeysInMonth(bill, monthKey).length;
+}
+
+/** True when the bill's occurrence on `dueKey` is marked paid — by its
+    own payment row, or by a legacy row (no due_key) for that month. */
+export function isBillOccurrencePaid(
+  payments: BillPayment[],
+  billId: number,
+  dueKey: string,
+): boolean {
+  const mk = monthOf(dueKey);
+  return payments.some(
+    (p) => p.billId === billId && (p.dueKey === dueKey || (p.dueKey == null && p.monthKey === mk)),
+  );
+}
+
 /** True when the bill shows on `dateKey` as paid — it was marked paid on
     that date. */
 export function isBillPaidOnDay(
@@ -236,21 +365,20 @@ export function isBillPaidOnDay(
   return payments.some((p) => p.billId === billId && p.paidDate === dateKey);
 }
 
-/** Bills shown on one specific date: bills due that day and still unpaid,
-    plus bills marked paid ON that day — a paid bill moves off its due date
-    to the date it was paid, so it no longer shows on the due date. A bill
-    paid on another day does not show here. */
+/** Bills shown on one specific date: bills with an occurrence that day
+    and still unpaid, plus bills marked paid ON that day — a paid bill
+    moves off its due date to the date it was paid, so it no longer
+    shows on the due date. A bill paid on another day does not show here. */
 export function billsShownOnDay(
   bills: Bill[],
   payments: BillPayment[],
   dateKey: string,
 ): Bill[] {
-  const mk = monthOf(dateKey);
   return bills.filter((b) => {
     if (b.dueDay == null) return false;
     if (isBillPaidOnDay(payments, b.id, dateKey)) return true;
-    if (billDueKeyForMonth(b, mk) !== dateKey) return false;
-    return !isBillPaid(payments, b.id, mk);
+    if (!billOccursOn(b, dateKey)) return false;
+    return !isBillOccurrencePaid(payments, b.id, dateKey);
   });
 }
 
@@ -279,12 +407,20 @@ export function equalSplitPercents(memberCount: number): number[] {
 /** The next date (on or after `fromKey`) a bill is due, or null if undated. */
 export function nextBillDueKey(bill: Bill, fromKey: string): string | null {
   if (bill.dueDay == null) return null;
-  const startMonth = billStartMonth(bill);
-  // Not started yet: its first due date is in its starting month.
-  if (monthOf(fromKey) < startMonth) return billDueKeyForMonth(bill, startMonth);
-  const thisMonth = billDueKeyForMonth(bill, monthOf(fromKey));
-  if (thisMonth && thisMonth >= fromKey) return thisMonth;
-  return billDueKeyForMonth(bill, shiftMonth(monthOf(fromKey), 1));
+  const anchor = billAnchorKey(bill);
+  if (!anchor) return null;
+  const step = billFrequencyStepDays(bill);
+  if (step == null) {
+    const startMonth = billStartMonth(bill);
+    // Not started yet: its first due date is in its starting month.
+    if (monthOf(fromKey) < startMonth) return billDueKeyForMonth(bill, startMonth);
+    const thisMonth = billDueKeyForMonth(bill, monthOf(fromKey));
+    if (thisMonth && thisMonth >= fromKey) return thisMonth;
+    return billDueKeyForMonth(bill, shiftMonth(monthOf(fromKey), 1));
+  }
+  if (fromKey <= anchor) return anchor;
+  const k = Math.ceil(dayDiff(anchor, fromKey) / step);
+  return addDays(anchor, k * step);
 }
 
 /** True when this bill's occurrence in `monthKey` (YYYY-MM) is marked paid. */
@@ -311,28 +447,51 @@ export type BillOccurrence = {
     paid that day. A paid occurrence keeps its original due date and its
     own month (for a bill paid late, the paid date can sit in a later
     month than the month it was paid for), so marking it unpaid again
-    puts it back on its original date, tinted with its bar. */
+    puts it back on its original date, tinted with its bar. A bill can
+    show twice on one day: an occurrence paid that day and a different
+    one due that day (e.g. last week's bill paid on the day this week's
+    is due). */
 export function billOccurrencesOnDay(
   bills: Bill[],
   payments: BillPayment[],
   dateKey: string,
 ): BillOccurrence[] {
   const today = todayKey();
-  return billsShownOnDay(bills, payments, dateKey).map((bill) => {
-    const pay = payments.find((p) => p.billId === bill.id && p.paidDate === dateKey);
-    const monthKey = pay ? pay.monthKey : monthOf(dateKey);
-    const dueKey = billDueKeyForMonth(bill, monthKey) ?? dateKey;
-    const paid = pay != null || isBillPaid(payments, bill.id, monthKey);
-    return { bill, dueKey, monthKey, paid, overdue: !paid && dueKey < today };
-  });
+  const out: BillOccurrence[] = [];
+  for (const bill of bills) {
+    if (bill.dueDay == null) continue;
+    const seen = new Set<string>();
+    // An unpaid occurrence due today.
+    if (billOccursOn(bill, dateKey) && !isBillOccurrencePaid(payments, bill.id, dateKey)) {
+      out.push({
+        bill,
+        dueKey: dateKey,
+        monthKey: monthOf(dateKey),
+        paid: false,
+        overdue: dateKey < today,
+      });
+      seen.add(dateKey);
+    }
+    // Occurrences paid today (any due date) — a paid bill moves here
+    // from its due date.
+    for (const p of payments) {
+      if (p.billId !== bill.id || p.paidDate !== dateKey) continue;
+      const dueKey = p.dueKey ?? billDueKeyForMonth(bill, p.monthKey) ?? dateKey;
+      if (seen.has(dueKey)) continue;
+      seen.add(dueKey);
+      out.push({ bill, dueKey, monthKey: p.monthKey, paid: true, overdue: false });
+    }
+  }
+  return out;
 }
 
 /**
- * Every unpaid bill occurrence that is due on or before `throughKey`,
- * looking back up to 12 months — an unpaid bill stays on the board past
- * its due date until it is marked paid. Paid occurrences drop off, and a
- * bill whose earlier occurrence is still unpaid does not pile up later
- * occurrences here (only its oldest unpaid one is listed).
+ * Every unpaid bill occurrence that is due on or before `throughKey` —
+ * an unpaid bill stays on the board past its due date until it is
+ * marked paid. Paid occurrences drop off, and a bill whose earlier
+ * occurrence is still unpaid does not pile up later occurrences here
+ * (only its oldest unpaid one is listed). Occurrences are walked from
+ * the anchor (cap 400) rather than by month, so weekly bills work.
  */
 export function unpaidDueOccurrences(
   bills: Bill[],
@@ -343,21 +502,15 @@ export function unpaidDueOccurrences(
   const out: BillOccurrence[] = [];
   for (const bill of bills) {
     if (bill.dueDay == null) continue;
-    // Never look back past the bill's starting month (or, for older
-    // bills with none set, the month it was added).
-    const firstMonth = billStartMonth(bill);
-    // Walk back from this month to find the oldest unpaid due occurrence.
+    const anchor = billAnchorKey(bill);
+    if (!anchor || anchor > throughKey) continue;
     let found: BillOccurrence | null = null;
-    for (let back = 11; back >= 0; back--) {
-      const mk = shiftMonth(monthOf(throughKey), -back);
-      if (mk < firstMonth) continue;
-      const dueKey = billDueKeyForMonth(bill, mk);
-      if (!dueKey || dueKey > throughKey) continue;
-      if (isBillPaid(payments, bill.id, mk)) continue;
+    for (const dueKey of billOccurrenceKeysInRange(bill, anchor, throughKey, 400)) {
+      if (isBillOccurrencePaid(payments, bill.id, dueKey)) continue;
       found = {
         bill,
         dueKey,
-        monthKey: mk,
+        monthKey: monthOf(dueKey),
         paid: false,
         overdue: dueKey < today,
       };
@@ -403,7 +556,7 @@ export function pastDueItems(data: HubData, throughKey: string = todayKey()): Pa
     out.push({
       kind: "bill",
       kindLabel: "Bill",
-      key: `bill-${occ.bill.id}-${occ.monthKey}`,
+      key: `bill-${occ.bill.id}-${occ.dueKey}`,
       title: occ.bill.name,
       dueKey: occ.dueKey,
       daysOverdue: daysOverdueCount(occ.dueKey, throughKey),
@@ -617,8 +770,10 @@ export function reminderOccurrences(data: HubData, now = new Date()): ReminderOc
       // A paid occurrence never rings — it already moved to its paid date.
       if (occ.paid) continue;
       // Same time as the push sweep: the bill's own reminder time,
-      // 09:00 for bills saved before the time picker existed.
-      push(r, `Bill due: ${bill.name}`, "Bill", localDateTime(occ.dueKey, bill.reminderTime ?? "09:00"), occ.monthKey);
+      // 09:00 for bills saved before the time picker existed. The
+      // occurrence key is the due date so each occurrence rings (and
+      // dismisses) on its own — a weekly bill rings every week.
+      push(r, `Bill due: ${bill.name}`, "Bill", localDateTime(occ.dueKey, bill.reminderTime ?? "09:00"), occ.dueKey);
     }
   }
   return out.sort((a, b) => a.fireAt.getTime() - b.fireAt.getTime());
@@ -929,7 +1084,7 @@ export function currentBillOccurrence(
     bill,
     dueKey: next,
     monthKey: mk,
-    paid: isBillPaid(payments, bill.id, mk),
+    paid: isBillOccurrencePaid(payments, bill.id, next),
     overdue: false,
   };
 }
