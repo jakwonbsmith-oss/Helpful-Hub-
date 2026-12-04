@@ -5935,14 +5935,17 @@ function BillSheet({
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label htmlFor="bill-amount" className={labelCls}>Amount ($/mo)</label>
-            <input
-              id="bill-amount"
-              inputMode="decimal"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              placeholder="0.00"
-              className={inputCls}
-            />
+            <div className="relative">
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-bold text-[var(--dim)]" aria-hidden="true">$</span>
+              <input
+                id="bill-amount"
+                inputMode="decimal"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                placeholder="0.00"
+                className={`${inputCls} pl-7`}
+              />
+            </div>
           </div>
           <div>
             <label htmlFor="bill-due" className={labelCls}>Due day</label>
