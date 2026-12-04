@@ -5767,17 +5767,15 @@ function BillSheet({
             />
           </div>
         </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label htmlFor="bill-reminder-time" className={labelCls}>Reminder time</label>
-            <input
-              id="bill-reminder-time"
-              type="time"
-              value={reminderTime}
-              onChange={(e) => setReminderTime(e.target.value)}
-              className={inputCls}
-            />
-          </div>
+        <div>
+          <label htmlFor="bill-reminder-time" className={labelCls}>Reminder time</label>
+          <input
+            id="bill-reminder-time"
+            type="time"
+            value={reminderTime}
+            onChange={(e) => setReminderTime(e.target.value)}
+            className={inputCls}
+          />
         </div>
         <div>
           <label htmlFor="bill-start-month" className={labelCls}>Starting month</label>
