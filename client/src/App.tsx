@@ -2341,6 +2341,10 @@ function CalendarTab({
   setSheet: (s: Sheet) => void;
 }) {
   const [monthKey, setMonthKey] = useState(() => monthOf(todayKey()));
+  // The card under the grid shows Upcoming by default; tapping a day swaps
+  // it to that day's detail. Leaving the tab unmounts this component, so it
+  // defaults back to Upcoming on the next visit.
+  const [detailDay, setDetailDay] = useState<string | null>(null);
   // Start point of a touch on the month grid, for swipe-to-change-month.
   const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const toggleChore = useHubMutation((args: { id: number; done: boolean }) =>
@@ -2369,6 +2373,24 @@ function CalendarTab({
   const overdueAuto = autoTasks
     .filter((t) => !t.done && t.dueDate < today)
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  // Everything planned for the selected day, shown when a day is tapped.
+  const dayEvents = displayEventsOnDay(data, selectedDay);
+  const dayMeals = data.meals.filter((m) => m.date === selectedDay);
+  const dayChores = data.chores.filter((c) => c.dueDate === selectedDay);
+  const dayBillOccs: BillOccurrence[] = billsDueOn(data.bills, selectedDay).map((bill) => ({
+    bill,
+    dueKey: selectedDay,
+    monthKey: monthOf(selectedDay),
+    paid: isBillPaid(data.billPayments, bill.id, monthOf(selectedDay)),
+    overdue:
+      selectedDay < today && !isBillPaid(data.billPayments, bill.id, monthOf(selectedDay)),
+  }));
+  const overdueCarry =
+    selectedDay === today ? overdueBills.filter((o) => o.dueKey < today) : [];
+  const dayAuto = autoTasks
+    .filter((t) => t.dueDate === selectedDay)
+    .sort((a, b) => Number(a.done) - Number(b.done) || a.title.localeCompare(b.title));
+  const overdueAutoCarry = selectedDay === today ? overdueAuto : [];
   // Upcoming things: the next planned items from today onward, grouped by
   // day — bills due, auto services due, events, meals, and chores. Overdue
   // items live in the sections above, not here.
@@ -2497,7 +2519,10 @@ function CalendarTab({
               <button
                 key={d}
                 type="button"
-                onClick={() => onSelectDay(d)}
+                onClick={() => {
+                  onSelectDay(d);
+                  setDetailDay(d);
+                }}
                 aria-label={`${formatDayLong(d)}: ${evs.length} events${cellBills.length > 0 ? `, ${cellBills.length} bill${cellBills.length === 1 ? "" : "s"} due${cellOverdue ? " (overdue)" : cellUnpaid.length === 0 ? " (paid)" : ""}` : ""}${cellAuto.length > 0 ? `, ${cellAuto.length} auto service${cellAuto.length === 1 ? "" : "s"} due${cellAutoOverdue ? " (overdue)" : cellAutoOpen.length === 0 ? " (done)" : ""}` : ""}${cellChores.length > 0 ? `, ${cellChores.length} chore${cellChores.length === 1 ? "" : "s"} due${cellChoresOverdue ? " (overdue)" : cellChoresOpen.length === 0 ? " (done)" : ""}` : ""}`}
                 aria-pressed={selected}
                 className={`flex min-h-16 flex-col items-center justify-center gap-0.5 rounded-xl py-1 ${
@@ -2540,6 +2565,165 @@ function CalendarTab({
         </div>
       </section>
 
+      {detailDay !== null ? (
+      <Card title={formatDayLong(selectedDay)}>
+        <button
+          type="button"
+          onClick={() => setDetailDay(null)}
+          className="mb-3 flex items-center gap-1 text-sm font-black text-[var(--accent)]"
+        >
+          <ChevronLeft size={16} strokeWidth={3} /> Upcoming
+        </button>
+        {dayEvents.length === 0 &&
+        dayChores.length === 0 &&
+        dayMeals.length === 0 &&
+        dayBillOccs.length === 0 &&
+        overdueCarry.length === 0 &&
+        dayAuto.length === 0 &&
+        overdueAutoCarry.length === 0 ? (
+          <div className="flex flex-col items-start gap-3">
+            <p className="text-[var(--dim)]">Nothing planned for this day yet.</p>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => setSheet({ kind: "event", date: selectedDay })}
+                className="flex w-full items-center justify-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 font-black text-white"
+              >
+                <Plus size={18} strokeWidth={3} /> Add Event
+              </button>
+              <button
+                type="button"
+                onClick={() => setSheet({ kind: "bill" })}
+                className="flex w-full items-center justify-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 font-black"
+              >
+                <Receipt size={16} style={{ color: BILL_TEAL }} /> Add Bill
+              </button>
+              <button
+                type="button"
+                onClick={() => setSheet({ kind: "autoTask", date: selectedDay })}
+                className="flex w-full items-center justify-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 font-black"
+              >
+                <Wrench size={16} style={{ color: AUTO_AMBER }} /> Add Auto Service
+              </button>
+            </div>
+          </div>
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {overdueCarry.map((occ) => (
+              <BillOccurrenceRow
+                key={`cal-overdue-bill-${occ.bill.id}-${occ.monthKey}`}
+                data={data}
+                occ={occ}
+                subline={billDueSubline(data, occ)}
+                setSheet={setSheet}
+              />
+            ))}
+            {dayBillOccs.map((occ) => (
+              <BillOccurrenceRow
+                key={`cal-bill-${occ.bill.id}-${occ.monthKey}`}
+                data={data}
+                occ={occ}
+                subline={billDueSubline(data, occ)}
+                setSheet={setSheet}
+              />
+            ))}
+            {overdueAutoCarry.map((t) => (
+              <AutoTaskRow
+                key={`cal-overdue-auto-${t.id}`}
+                data={data}
+                task={t}
+                setSheet={setSheet}
+              />
+            ))}
+            {dayAuto.map((t) => (
+              <AutoTaskRow
+                key={`cal-auto-${t.id}`}
+                data={data}
+                task={t}
+                setSheet={setSheet}
+              />
+            ))}
+            {dayEvents.map((e) => {
+              if (e.source !== "hub") {
+                return (
+                  <li key={e.key} className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
+                    <span className="min-w-0 flex-1 truncate font-bold">{e.googleEvent.title}</span>
+                    <span className="shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-black text-[var(--dim)]">{e.googleEvent.ownerName} (Google)</span>
+                    <span className="shrink-0 font-bold text-[var(--dim)] tnum">
+                      {e.googleEvent.allDay ? "All day" : formatTime(e.googleEvent.time ?? "")}
+                    </span>
+                  </li>
+                );
+              }
+              const attendeeLabel =
+                e.event.attendeeIds.length === 0
+                  ? "household"
+                  : data.members
+                      .filter((m) => e.event.attendeeIds.includes(m.id))
+                      .map((m) => m.name.split(" ")[0])
+                      .join(", ") || "household";
+              return (
+                <li key={e.key}>
+                  <button
+                    type="button"
+                    onClick={() => setSheet({ kind: "event", event: e.event })}
+                    className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-bold">{e.event.title}</span>
+                      <span className="block text-[11px] font-light text-[var(--dim)]">{attendeeLabel}</span>
+                    </span>
+                    <span className="shrink-0 font-bold text-[var(--dim)] tnum">{e.event.allDay ? "All day" : formatTime(e.event.time ?? "")}</span>
+                  </button>
+                </li>
+              );
+            })}
+            {selectedDay < today ? null : dayMeals.map((m) => (
+              <li key={`m${m.id}`}>
+                <button
+                  type="button"
+                  onClick={() => setSheet({ kind: "meal", date: selectedDay, slot: m.slot })}
+                  className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
+                >
+                  <UtensilsCrossed size={15} className="shrink-0 text-[var(--accent)]" />
+                  <span className="min-w-0 flex-1 truncate font-bold">
+                    {MEAL_SLOTS.find((s) => s.slot === m.slot)?.label}: {m.dish}
+                  </span>
+                </button>
+              </li>
+            ))}
+            {dayChores.map((c) => {
+              const assignee = memberName(data.members, c.assigneeMemberId);
+              return (
+                <li
+                  key={`c${c.id}`}
+                  className="flex items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5"
+                >
+                  <CheckButton
+                    done={c.done}
+                    label={`Mark "${c.title}" ${c.done ? "not done" : "done"}`}
+                    onToggle={() => toggleChore.mutate({ id: c.id, done: !c.done })}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setSheet({ kind: "chore", chore: c })}
+                    className={`min-w-0 flex-1 truncate text-left font-bold ${c.done ? "text-[var(--dim)] line-through" : ""}`}
+                  >
+                    {c.title}
+                  </button>
+                  {choreRecurrenceLabel(c) ? (
+                    <Repeat size={14} className="shrink-0 text-[var(--dim)]" aria-label={choreRecurrenceLabel(c) ?? "Repeating chore"} />
+                  ) : null}
+                  <span className="shrink-0 text-sm font-black text-[var(--dim)]">
+                    {assignee?.name ?? "Anyone"}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Card>
+      ) : (
       <Card title="Upcoming">
         {upcomingDays.length === 0 ? (
           <p className="text-[var(--dim)]">Nothing coming up.</p>
@@ -2658,6 +2842,7 @@ function CalendarTab({
           </div>
         )}
       </Card>
+      )}
     </div>
   );
 }
