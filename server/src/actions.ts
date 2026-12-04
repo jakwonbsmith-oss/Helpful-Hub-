@@ -166,7 +166,7 @@ async function recordHubActivity(ctx: Ctx, entry: HubActivityEntry): Promise<voi
 type ActionsModule = Record<string, any>;
 const defineAction = <T>(def: T): T => def;
 
-import { and, asc, desc, eq, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, or } from "drizzle-orm";
 import * as schema from "./schema";
 import { createSession, deleteSession, randomHex, sha256Hex } from "./session";
 import { sendMail } from "./mailer";
@@ -474,6 +474,10 @@ const billOut = z.object({
   dueDay: z.number().nullable(),
   reminderTime: z.string().nullable(),
   startMonth: z.string().nullable(),
+  /** How often the bill recurs: monthly (the old behavior), weekly,
+      every 2 weeks, or every N days (frequencyDays). */
+  frequency: z.string(),
+  frequencyDays: z.number().nullable(),
   createdAtMs: z.number(),
   // Per-bill split for shared bills: one entry per member with their
   // percent share. Empty means the bill splits equally (old bills).
@@ -486,6 +490,8 @@ const billPaymentOut = z.object({
   /** YYYY-MM-DD (Chicago) the occurrence was marked paid — the date the
       bill moves to on the calendar. */
   paidDate: z.string(),
+  /** YYYY-MM-DD of the occurrence that was paid; null on legacy rows. */
+  dueKey: z.string().nullable(),
 });
 
 const reminderOut = z.object({
@@ -911,6 +917,10 @@ async function saveEventAttendees(ctx: Ctx, eventId: number, attendeeIds: number
   }
 }
 
+// How often a bill recurs: monthly, weekly, every 2 weeks, or every N
+// days (frequencyDays). Monthly is the old behavior.
+const billFrequencyInput = z.enum(["monthly", "weekly", "biweekly", "every_x_days"]);
+
 // One split entry per member: their percent share of a shared bill.
 const billSplitInput = z.array(
   z.object({
@@ -1188,6 +1198,8 @@ export const Actions = {
           dueDay: b.dueDay ?? null,
           reminderTime: b.reminderTime ?? null,
           startMonth: b.startMonth ?? null,
+          frequency: b.frequency ?? "monthly",
+          frequencyDays: b.frequencyDays ?? null,
           createdAtMs: b.createdAt.getTime(),
           splits: billSplitRows
             .filter((s) => s.billId === b.id)
@@ -1199,6 +1211,7 @@ export const Actions = {
           billId: p.billId,
           monthKey: p.monthKey,
           paidDate: googleCal.chicagoParts(p.createdAt).dateKey,
+          dueKey: p.dueKey ?? null,
         })),
         weatherLocation,
         reminders: reminderRows
@@ -3159,7 +3172,7 @@ export const Actions = {
   }),
 
   addBill: defineAction({
-    description: "Adds a recurring monthly bill, personal to one member or shared across the household. The bill only shows up and counts from its starting month (YYYY-MM) onward.",
+    description: "Adds a recurring bill, personal to one member or shared across the household. The bill only shows up and counts from its starting month (YYYY-MM) onward, repeating at its frequency (monthly, weekly, every 2 weeks, or every N days) from the due date in that month.",
     request: z.object({
       name: z.string().trim().min(1).max(120),
       amountCents: z.number().int().positive().max(100_000_000),
@@ -3169,6 +3182,8 @@ export const Actions = {
       dueDay: z.number().int().min(1).max(31),
       reminderTime: timeStr.nullable().default(null),
       startMonth: futureMonthStr.nullable().default(null),
+      frequency: billFrequencyInput.default("monthly"),
+      frequencyDays: z.number().int().min(1).max(365).nullable().default(null),
       // Per-bill split for shared bills; empty means split equally.
       splits: billSplitInput.default([]),
     }),
@@ -3179,6 +3194,9 @@ export const Actions = {
         await requireRowInHousehold(ctx, schema.familyMembers, args.memberId, "That family member");
       }
       await validateBillSplits(ctx, args.shared, args.splits);
+      if (args.frequency === "every_x_days" && args.frequencyDays == null) {
+        throw new Error("Pick how many days between bills.");
+      }
       const rows = await db
         .insert(schema.bills)
         .values({
@@ -3191,6 +3209,8 @@ export const Actions = {
           dueDay: args.dueDay,
           reminderTime: args.reminderTime,
           startMonth: args.startMonth,
+          frequency: args.frequency,
+          frequencyDays: args.frequency === "every_x_days" ? args.frequencyDays : null,
         })
         .returning({ id: schema.bills.id });
       const row = rows[0];
@@ -3211,7 +3231,7 @@ export const Actions = {
   }),
 
   updateBill: defineAction({
-    description: "Edits a recurring monthly bill, including its starting month (YYYY-MM); it only shows up and counts from that month onward.",
+    description: "Edits a recurring bill, including its starting month (YYYY-MM) and frequency; it only shows up and counts from that month onward, repeating at its frequency from the due date in that month.",
     request: z.object({
       id: z.number().int().positive(),
       name: z.string().trim().min(1).max(120),
@@ -3222,6 +3242,8 @@ export const Actions = {
       dueDay: z.number().int().min(1).max(31),
       reminderTime: timeStr.nullable(),
       startMonth: monthStr.nullable(),
+      frequency: billFrequencyInput.default("monthly"),
+      frequencyDays: z.number().int().min(1).max(365).nullable().default(null),
       // Optional so an older client that doesn't send splits never wipes
       // them: only replace the splits when the field is present. Empty
       // means split equally.
@@ -3235,6 +3257,9 @@ export const Actions = {
       }
       if (args.splits !== undefined) {
         await validateBillSplits(ctx, args.shared, args.splits);
+      }
+      if (args.frequency === "every_x_days" && args.frequencyDays == null) {
+        throw new Error("Pick how many days between bills.");
       }
       // Past months aren't allowed for a new starting month, but a bill
       // that already started keeps its original starting month when other
@@ -3266,6 +3291,8 @@ export const Actions = {
           dueDay: args.dueDay,
           reminderTime: args.reminderTime,
           startMonth: args.startMonth,
+          frequency: args.frequency,
+          frequencyDays: args.frequency === "every_x_days" ? args.frequencyDays : null,
         })
         .where(and(eq(schema.bills.householdId, hid(ctx)), eq(schema.bills.id, args.id)));
       // Replace the splits when the client sent them; flipping to
@@ -3307,28 +3334,34 @@ export const Actions = {
 
   markBillPaid: defineAction({
     description:
-      "Marks one monthly occurrence of a recurring bill as paid (monthKey is YYYY-MM). A paid occurrence moves to the date it was paid on the Hub and Calendar, without its payer bar; marking it unpaid again puts it back on its original due date, tinted with its bar. The next month's occurrence is a fresh, unpaid one.",
+      "Marks one occurrence of a recurring bill as paid (dueKey is YYYY-MM-DD of the occurrence). A paid occurrence moves to the date it was paid on the Hub and Calendar, without its payer bar; marking it unpaid again puts it back on its original due date, tinted with its bar. Paying one occurrence never pays another.",
     request: z.object({
       billId: z.number().int().positive(),
-      monthKey: z.string().regex(/^\d{4}-\d{2}$/, "monthKey must be YYYY-MM"),
+      dueKey: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "dueKey must be YYYY-MM-DD"),
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
       await requireRowInHousehold(ctx, schema.bills, args.billId, "That bill");
+      const monthKey = args.dueKey.slice(0, 7);
+      // Already paid for this occurrence — by its own row, or by a legacy
+      // row (no due_key) for the same month.
       const existing = await db
         .select()
         .from(schema.billPayments)
         .where(
-          and(eq(schema.billPayments.householdId, hid(ctx)), 
+          and(eq(schema.billPayments.householdId, hid(ctx)),
             eq(schema.billPayments.billId, args.billId),
-            eq(schema.billPayments.monthKey, args.monthKey),
+            or(
+              eq(schema.billPayments.dueKey, args.dueKey),
+              and(eq(schema.billPayments.monthKey, monthKey), isNull(schema.billPayments.dueKey)),
+            ),
           ),
         );
       if (!existing[0]) {
         await db
           .insert(schema.billPayments)
-          .values({ householdId: hid(ctx), billId: args.billId, monthKey: args.monthKey });
+          .values({ householdId: hid(ctx), billId: args.billId, monthKey, dueKey: args.dueKey });
       }
       ctx.invalidateQueries();
       return { ok: true };
@@ -3337,21 +3370,25 @@ export const Actions = {
 
   markBillUnpaid: defineAction({
     description:
-      "Undoes a paid mark for one monthly occurrence of a recurring bill (monthKey is YYYY-MM), so it shows as due or overdue again on its original due date, tinted with its payer bar.",
+      "Undoes a paid mark for one occurrence of a recurring bill (dueKey is YYYY-MM-DD of the occurrence), so it shows as due or overdue again on its original due date, tinted with its payer bar.",
     request: z.object({
       billId: z.number().int().positive(),
-      monthKey: z.string().regex(/^\d{4}-\d{2}$/, "monthKey must be YYYY-MM"),
+      dueKey: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "dueKey must be YYYY-MM-DD"),
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
       await requireRowInHousehold(ctx, schema.bills, args.billId, "That bill");
+      const monthKey = args.dueKey.slice(0, 7);
       await db
         .delete(schema.billPayments)
         .where(
-          and(eq(schema.billPayments.householdId, hid(ctx)), 
+          and(eq(schema.billPayments.householdId, hid(ctx)),
             eq(schema.billPayments.billId, args.billId),
-            eq(schema.billPayments.monthKey, args.monthKey),
+            or(
+              eq(schema.billPayments.dueKey, args.dueKey),
+              and(eq(schema.billPayments.monthKey, monthKey), isNull(schema.billPayments.dueKey)),
+            ),
           ),
         );
       ctx.invalidateQueries();
