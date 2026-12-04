@@ -226,6 +226,8 @@ export const bills = sqliteTable("bills", {
   dueDay: integer("due_day"),
   reminderTime: text("reminder_time"), // "HH:MM" — when the bill reminder rings on the due day; null = 09:00
   startMonth: text("start_month"), // YYYY-MM — first month the bill counts/shows; null = month it was added
+  frequency: text("frequency").notNull().default("monthly"), // monthly | weekly | biweekly | every_x_days
+  frequencyDays: integer("frequency_days"), // only for every_x_days — days between occurrences
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
@@ -251,6 +253,7 @@ export const billPayments = sqliteTable("bill_payments", {
   householdId: integer("household_id").notNull(),
   billId: integer("bill_id").notNull(),
   monthKey: text("month_key").notNull(), // YYYY-MM
+  dueKey: text("due_key"), // YYYY-MM-DD of the occurrence paid; NULL on legacy rows
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
