@@ -50,7 +50,6 @@ Mail,
 MapPin,
 Menu,
 Moon,
-Newspaper,
 Pencil,
 Plus,
 Receipt,
@@ -1210,69 +1209,6 @@ function timeAgo(ms: number | null): string {
   return `${Math.round(hrs / 24)}d ago`;
 }
 
-/** Local news — top headlines for the hub's saved weather location, from
-    Google News RSS, hub-wide (the same headlines for everyone). Tapping
-    a headline opens the article. */
-function NewsCard({ data }: { data: HubData }) {
-  const qc = useQueryClient();
-  const news = data.news;
-  const [expanded, setExpanded] = useState(false);
-  const shown = expanded ? news.items : news.items.slice(0, 3);
-  return (
-    <section aria-label={`${news.city} News`} className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-lg font-black">
-          <Newspaper size={19} className="text-[var(--accent)]" /> {news.city} News
-        </h2>
-        <button
-          type="button"
-          onClick={() => void qc.invalidateQueries({ queryKey: ["hub"] })}
-          className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-sm font-bold"
-        >
-          <RefreshCw size={14} /> Refresh
-        </button>
-      </div>
-      {news.error ? (
-        <p className="text-sm font-bold text-red-400">{news.error}</p>
-      ) : news.items.length === 0 ? (
-        <p className="text-[var(--dim)]">No headlines right now — try Refresh.</p>
-      ) : (
-        <>
-          <ul className="flex flex-col gap-2">
-            {shown.map((item) => (
-              <li key={item.link}>
-                <a
-                  href={item.link}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="block rounded-2xl bg-[var(--surface-2)] px-3 py-2.5"
-                >
-                  <span className="block font-bold">{item.title}</span>
-                  <span className="mt-0.5 block text-sm font-semibold text-[var(--dim)]">
-                    {item.source}
-                    {timeAgo(item.publishedAtMs) ? ` · ${timeAgo(item.publishedAtMs)}` : ""}
-                  </span>
-                </a>
-              </li>
-            ))}
-          </ul>
-          {news.items.length > 3 && (
-            <button
-              type="button"
-              onClick={() => setExpanded((v) => !v)}
-              className="mt-2 flex w-full items-center justify-center gap-1 rounded-full bg-[var(--surface-2)] px-3 py-2 text-sm font-bold"
-            >
-              <ChevronDown size={15} className={expanded ? "rotate-180" : ""} />
-              {expanded ? "Show less" : `See more (${news.items.length - 3} more)`}
-            </button>
-          )}
-        </>
-      )}
-      <p className="mt-3 text-xs font-semibold text-[var(--dim)]">Headlines via Google News</p>
-    </section>
-  );
-}
-
 /** Hub News section label for an activity item type. */
 const HUB_NEWS_SECTION: Record<
   HubData["hubNews"][number]["itemType"],
@@ -1559,7 +1495,7 @@ function StockCard({ data }: { data: HubData }) {
                         ) : null}
                       </>
                     ) : (
-                      <p className="text-[var(--dim)]">No price right now — try Refresh on the news card or reload the hub.</p>
+                      <p className="text-[var(--dim)]">No price right now — try reloading the hub.</p>
                     )}
                   </div>
                   <button
@@ -2095,10 +2031,6 @@ function HomeTab({
 
       <div style={{ order: homeOrder("weather") }} className={homeHidden.has("weather") ? "hidden" : ""}>
         <WeatherCard data={data} />
-      </div>
-
-      <div style={{ order: homeOrder("news") }} className={homeHidden.has("news") ? "hidden" : ""}>
-        <NewsCard data={data} />
       </div>
 
       <div style={{ order: homeOrder("stocks") }} className={homeHidden.has("stocks") ? "hidden" : ""}>
@@ -4348,7 +4280,7 @@ function SettingsTab({
           {homeLayout.order.map((id, idx) => {
             const meta = HOME_HUB_SECTIONS.find((s) => s.id === id);
             if (!meta) return null;
-            const title = homeHubSectionTitle(id, data.news.city);
+            const title = homeHubSectionTitle(id);
             const isHidden = homeHiddenSet.has(id);
             const isFirst = idx === 0;
             const isLast = idx === homeLayout.order.length - 1;
