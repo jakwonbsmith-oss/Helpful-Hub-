@@ -242,7 +242,7 @@ function isBillPaid(payments: any[], billId: number, monthKey: string): boolean 
   return payments.some((p) => p.billId === billId && p.monthKey === monthKey);
 }
 
-type BillOccurrence = { bill: any; dueKey: string; monthKey: string; overdue: boolean };
+type BillOccurrence = { bill: any; dueKey: string; monthKey: string; overdue: boolean; paid: boolean };
 
 function unpaidDueOccurrences(bills: any[], payments: any[], throughKey: string): BillOccurrence[] {
   const today = throughKey;
@@ -257,7 +257,7 @@ function unpaidDueOccurrences(bills: any[], payments: any[], throughKey: string)
       const dueKey = billDueKeyForMonth(bill, mk);
       if (!dueKey || dueKey > throughKey) continue;
       if (isBillPaid(payments, bill.id, mk)) continue;
-      found = { bill, dueKey, monthKey: mk, overdue: dueKey < today };
+      found = { bill, dueKey, monthKey: mk, overdue: dueKey < today, paid: false };
       break;
     }
     if (found) out.push(found);
@@ -279,7 +279,7 @@ function currentBillOccurrence(bill: any, payments: any[], fromKey: string): Bil
   if (unpaid[0]) return unpaid[0];
   const next = nextBillDueKey(bill, fromKey);
   if (!next) return null;
-  return { bill, dueKey: next, monthKey: monthOf(next), overdue: false };
+  return { bill, dueKey: next, monthKey: monthOf(next), overdue: false, paid: isBillPaid(payments, bill.id, monthOf(next)) };
 }
 
 /* ------------------------- Due items ------------------------- */
@@ -393,6 +393,8 @@ export function collectDuePushItems(rows: HubRows, now: Date = new Date()): DueP
         unpaidDueOccurrences([bill], rows.billPayments, todayKey)[0] ??
         currentBillOccurrence(bill, rows.billPayments, todayKey);
       if (!occ) continue;
+      // A paid occurrence never rings — it already moved to its paid date.
+      if (occ.paid) continue;
       title = `Bill due: ${bill.name}`;
       kindLabel = "Bill";
       // The bill rings at its own reminder time (09:00 for bills saved
