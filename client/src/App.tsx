@@ -3392,6 +3392,13 @@ function BudgetTab({
                 );
               })}
             </ul>
+            <p className="mt-3 font-semibold text-[var(--dim)] tnum">
+              Total bills for {formatMonthLong(monthKey)}: {moneyExact(billsMonthlyTotal)}/mo ·
+              Shared: {moneyExact(sharedBillTotal)}/mo
+              {activeBills.length < data.bills.length
+                ? ` · ${data.bills.length - activeBills.length} bill${data.bills.length - activeBills.length === 1 ? "" : "s"} not started yet this month`
+                : ""}
+            </p>
           </>
         )}
       </section>
@@ -3447,7 +3454,7 @@ function BudgetTab({
 
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
         <div className="mb-3 flex items-center justify-between gap-2">
-          <h2 className="text-lg font-black">Expenses — {formatMonthLong(monthKey)}</h2>
+          <h2 className="text-lg font-black">Expenses</h2>
           <button
             type="button"
             onClick={() => setSheet({ kind: "expense" })}
