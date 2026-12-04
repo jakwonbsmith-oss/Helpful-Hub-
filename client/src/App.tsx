@@ -1552,12 +1552,7 @@ function StockCard({ data }: { data: HubData }) {
                     <BellRing size={16} className="text-[var(--accent)]" /> Price reminders
                     <span className="text-sm font-bold text-[var(--dim)]">({unfired.length}/3)</span>
                   </p>
-                  {rowUnfired.length === 0 ? (
-                    <p className="text-sm font-semibold text-[var(--dim)]">
-                      No reminders yet — set a price below and the hub will notify you once when{" "}
-                      {w.symbol} reaches it.
-                    </p>
-                  ) : (
+                  {rowUnfired.length === 0 ? null : (
                     <ul className="flex flex-col gap-2">
                       {rowUnfired.map((a) => (
                         <li
