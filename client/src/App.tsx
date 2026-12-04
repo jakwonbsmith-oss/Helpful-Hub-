@@ -2601,7 +2601,11 @@ function CalendarTab({
                   {Number(d.slice(8, 10))}
                 </span>
                 {dueTotalCents > 0 ? (
-                  <span className="text-[11px] font-black tnum text-white">
+                  <span
+                    className={`text-[11px] font-black tnum ${
+                      selected ? "text-white" : "text-[var(--text)]"
+                    }`}
+                  >
                     {money(dueTotalCents)}
                   </span>
                 ) : null}
