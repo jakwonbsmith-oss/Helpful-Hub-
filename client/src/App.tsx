@@ -336,11 +336,21 @@ function ColorSwatchPicker({
             aria-label={c.name}
             title={c.name}
             onClick={() => onChange(c.value)}
-            className={`h-9 w-9 rounded-lg border-2 ${
-              value === c.value ? "border-white" : "border-transparent"
+            className={`relative grid h-9 w-9 place-items-center rounded-lg border-2 ${
+              value === c.value
+                ? "scale-110 border-white shadow-lg ring-2 ring-white/70"
+                : "border-transparent"
             }`}
             style={{ backgroundColor: c.value }}
-          />
+          >
+            {value === c.value ? (
+              <Check
+                size={18}
+                strokeWidth={3.5}
+                className="text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.7)]"
+              />
+            ) : null}
+          </button>
         ))}
       </div>
     </div>
