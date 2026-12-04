@@ -231,6 +231,17 @@ export const bills = sqliteTable("bills", {
     .$defaultFn(() => new Date()),
 });
 
+/** Per-bill split for shared bills: one row per member with their percent
+    share of that bill. No rows means the bill splits equally among all
+    members (the old behavior). A member with no row on a bill that has
+    splits pays 0% of it. */
+export const billSplits = sqliteTable("bill_splits", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  billId: integer("bill_id").notNull(),
+  memberId: integer("member_id").notNull(),
+  percent: integer("percent").notNull(),
+});
+
 /** One row per paid monthly occurrence of a recurring bill.
     monthKey is YYYY-MM of the occurrence that was paid. An occurrence with
     no row here is unpaid: it stays visible on the Hub and Calendar past its
