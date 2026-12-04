@@ -272,29 +272,14 @@ function billOwnerLabel(data: HubData, bill: Bill): string {
     widths proportional to their share. Personal bills get one segment in
     the owner's color; shared bills split by their per-bill split (or
     equally when no split rows exist). */
-/** Who pays a bill, as color segments: personal bills get the owner's
-    color; shared bills get one segment per split member (equal split when
-    no split rows are saved). */
+/** Who pays a bill, as color segments: shared bills get one segment in
+    the household color; personal bills get the owner's color. */
 function billPayerSegments(data: HubData, bill: Bill): { color: string; percent: number }[] {
-  const segments: { color: string; percent: number }[] = [];
   if (bill.shared) {
-    const splits = bill.splits ?? [];
-    if (splits.length > 0) {
-      for (const s of splits) {
-        const member = data.members.find((m) => m.id === s.memberId);
-        segments.push({ color: member?.color ?? data.householdColor, percent: s.percent });
-      }
-    } else {
-      const pcts = equalSplitPercents(data.members.length);
-      data.members.forEach((m, i) =>
-        segments.push({ color: m.color, percent: pcts[i] ?? 0 }),
-      );
-    }
-  } else {
-    const owner = data.members.find((m) => m.id === bill.memberId);
-    segments.push({ color: owner?.color ?? data.householdColor, percent: 100 });
+    return [{ color: data.householdColor, percent: 100 }];
   }
-  return segments;
+  const owner = data.members.find((m) => m.id === bill.memberId);
+  return [{ color: owner?.color ?? data.householdColor, percent: 100 }];
 }
 
 function PayerBar({ bill, data }: { bill: Bill; data: HubData }) {
