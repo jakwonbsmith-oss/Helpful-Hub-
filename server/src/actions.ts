@@ -475,6 +475,9 @@ const billOut = z.object({
   reminderTime: z.string().nullable(),
   startMonth: z.string().nullable(),
   createdAtMs: z.number(),
+  // Per-bill split for shared bills: one entry per member with their
+  // percent share. Empty means the bill splits equally (old bills).
+  splits: z.array(z.object({ memberId: z.number(), percent: z.number() })),
 });
 const billPaymentOut = z.object({
   id: z.number(),
@@ -905,6 +908,48 @@ async function saveEventAttendees(ctx: Ctx, eventId: number, attendeeIds: number
   }
 }
 
+// One split entry per member: their percent share of a shared bill.
+const billSplitInput = z.array(
+  z.object({
+    memberId: z.number().int().positive(),
+    percent: z.number().int().min(0).max(100),
+  }),
+).max(50);
+
+// A shared bill's splits must add up to 100% when any are given, and
+// every split member must belong to this household. No splits at all
+// means the bill splits equally (the old behavior). Personal bills
+// never keep splits.
+async function validateBillSplits(
+  ctx: Ctx,
+  shared: boolean,
+  splits: { memberId: number; percent: number }[],
+): Promise<void> {
+  if (!shared || splits.length === 0) return;
+  const total = splits.reduce((n, s) => n + s.percent, 0);
+  if (total !== 100) {
+    throw new Error("Bill split percentages must add up to 100%.");
+  }
+  for (const s of splits) {
+    await requireRowInHousehold(ctx, schema.familyMembers, s.memberId, "That family member");
+  }
+}
+
+async function saveBillSplits(
+  ctx: Ctx,
+  billId: number,
+  splits: { memberId: number; percent: number }[],
+): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  await db.delete(schema.billSplits).where(eq(schema.billSplits.billId, billId));
+  const seen = new Set<number>();
+  for (const s of splits) {
+    if (seen.has(s.memberId)) continue;
+    seen.add(s.memberId);
+    await db.insert(schema.billSplits).values({ billId, memberId: s.memberId, percent: s.percent });
+  }
+}
+
 async function deleteRemindersFor(ctx: Ctx, itemType: string, itemKey: string) {
   const db = ctx.db<typeof schema>();
   const h = hid(ctx);
@@ -957,7 +1002,7 @@ export const Actions = {
     response: hubResponse,
     async handler(ctx): Promise<z.infer<typeof hubResponse>> {
       const db = ctx.db<typeof schema>();
-      const [members, events, meals, chores, lists, items, expenses, budget, caps, bills, payments, weatherLoc, reminderRows, dismissalRows, vehicleRows, autoTaskRows, householdNameRows, homeLayoutRows, tipJarRows, contactRows, tipJarHiddenRows, accountRows, inviteRows, householdRows, googleConnectionRows, googleEventRows, stockPickRows, stockAlertRows, hubActivityRows, attendeeRows] =
+      const [members, events, meals, chores, lists, items, expenses, budget, caps, bills, payments, weatherLoc, reminderRows, dismissalRows, vehicleRows, autoTaskRows, householdNameRows, homeLayoutRows, tipJarRows, contactRows, tipJarHiddenRows, accountRows, inviteRows, householdRows, googleConnectionRows, googleEventRows, stockPickRows, stockAlertRows, hubActivityRows, attendeeRows, billSplitRows] =
         await Promise.all([
           db.select().from(schema.familyMembers).where(eq(schema.familyMembers.householdId, hid(ctx))).orderBy(asc(schema.familyMembers.id)),
           db.select().from(schema.events).where(eq(schema.events.householdId, hid(ctx))).orderBy(asc(schema.events.date), asc(schema.events.time)),
@@ -1034,6 +1079,13 @@ export const Actions = {
             .from(schema.eventAttendees)
             .innerJoin(schema.events, eq(schema.events.id, schema.eventAttendees.eventId))
             .where(eq(schema.events.householdId, hid(ctx))),
+          // Bill splits: each member's percent share of a shared bill.
+          // Joined through the bill so only this household's rows come back.
+          db
+            .select({ billId: schema.billSplits.billId, memberId: schema.billSplits.memberId, percent: schema.billSplits.percent })
+            .from(schema.billSplits)
+            .innerJoin(schema.bills, eq(schema.bills.id, schema.billSplits.billId))
+            .where(eq(schema.bills.householdId, hid(ctx))),
         ]);
       const budgetRow = budget[0];
       const parsed = budgetRow ? Number.parseInt(budgetRow.value, 10) : NaN;
@@ -1134,6 +1186,10 @@ export const Actions = {
           reminderTime: b.reminderTime ?? null,
           startMonth: b.startMonth ?? null,
           createdAtMs: b.createdAt.getTime(),
+          splits: billSplitRows
+            .filter((s) => s.billId === b.id)
+            .map((s) => ({ memberId: s.memberId, percent: s.percent }))
+            .sort((a, b2) => a.memberId - b2.memberId),
         })),
         billPayments: payments.map((p) => ({
           id: p.id,
@@ -1961,6 +2017,15 @@ export const Actions = {
         await tx.delete(schema.expenses).where(eq(schema.expenses.householdId, householdId));
         await tx.delete(schema.categoryCaps).where(eq(schema.categoryCaps.householdId, householdId));
         await tx.delete(schema.billPayments).where(eq(schema.billPayments.householdId, householdId));
+        // Split rows have no household column of their own — clear
+        // the ones on this hub's bills before the bills go.
+        const householdBillRows = await tx
+          .select({ id: schema.bills.id })
+          .from(schema.bills)
+          .where(eq(schema.bills.householdId, householdId));
+        for (const b of householdBillRows) {
+          await tx.delete(schema.billSplits).where(eq(schema.billSplits.billId, b.id));
+        }
         await tx.delete(schema.bills).where(eq(schema.bills.householdId, householdId));
         await tx.delete(schema.reminderDismissals).where(eq(schema.reminderDismissals.householdId, householdId));
         await tx.delete(schema.reminders).where(eq(schema.reminders.householdId, householdId));
@@ -2453,8 +2518,11 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
       // The member's events lose that attendee — an event with nobody
-      // left checked falls back to the household color.
+      // left checked falls back to the household color. Their bill
+      // splits go too — a bill that had splits now splits the rest
+      // among its remaining rows (a member with no row pays 0%).
       await db.delete(schema.eventAttendees).where(eq(schema.eventAttendees.memberId, args.id));
+      await db.delete(schema.billSplits).where(eq(schema.billSplits.memberId, args.id));
       await db.delete(schema.familyMembers).where(and(eq(schema.familyMembers.householdId, hid(ctx)), eq(schema.familyMembers.id, args.id)));
       ctx.invalidateQueries();
       return { ok: true };
@@ -3097,6 +3165,8 @@ export const Actions = {
       dueDay: z.number().int().min(1).max(31),
       reminderTime: timeStr.nullable().default(null),
       startMonth: futureMonthStr.nullable().default(null),
+      // Per-bill split for shared bills; empty means split equally.
+      splits: billSplitInput.default([]),
     }),
     response: idResponse,
     async handler(ctx, args) {
@@ -3104,6 +3174,7 @@ export const Actions = {
       if (args.memberId != null) {
         await requireRowInHousehold(ctx, schema.familyMembers, args.memberId, "That family member");
       }
+      await validateBillSplits(ctx, args.shared, args.splits);
       const rows = await db
         .insert(schema.bills)
         .values({
@@ -3120,6 +3191,7 @@ export const Actions = {
         .returning({ id: schema.bills.id });
       const row = rows[0];
       if (!row) throw new Error("addBill: insert returned no rows");
+      if (args.shared) await saveBillSplits(ctx, row.id, args.splits);
       ctx.invalidateQueries();
       await notifyHouseholdOfAdd(ctx, {
         kind: "bill",
@@ -3146,12 +3218,19 @@ export const Actions = {
       dueDay: z.number().int().min(1).max(31),
       reminderTime: timeStr.nullable(),
       startMonth: monthStr.nullable(),
+      // Optional so an older client that doesn't send splits never wipes
+      // them: only replace the splits when the field is present. Empty
+      // means split equally.
+      splits: billSplitInput.optional(),
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
       if (args.memberId != null) {
         await requireRowInHousehold(ctx, schema.familyMembers, args.memberId, "That family member");
+      }
+      if (args.splits !== undefined) {
+        await validateBillSplits(ctx, args.shared, args.splits);
       }
       // Past months aren't allowed for a new starting month, but a bill
       // that already started keeps its original starting month when other
@@ -3185,6 +3264,18 @@ export const Actions = {
           startMonth: args.startMonth,
         })
         .where(and(eq(schema.bills.householdId, hid(ctx)), eq(schema.bills.id, args.id)));
+      // Replace the splits when the client sent them; flipping to
+      // personal drops them, and an empty list means split equally.
+      // Only touch the splits when the bill belongs to this household.
+      if (args.splits !== undefined) {
+        const owned = await db
+          .select({ id: schema.bills.id })
+          .from(schema.bills)
+          .where(and(eq(schema.bills.householdId, hid(ctx)), eq(schema.bills.id, args.id)));
+        if (owned[0]) {
+          await saveBillSplits(ctx, args.id, args.shared ? args.splits : []);
+        }
+      }
       ctx.invalidateQueries();
       await recordHubActivity(ctx, { verb: "edited", itemType: "bill", itemTitle: args.name, itemId: args.id });
       return { ok: true };
@@ -3200,6 +3291,7 @@ export const Actions = {
       const existing = await db.select().from(schema.bills).where(and(eq(schema.bills.householdId, hid(ctx)), eq(schema.bills.id, args.id)));
       await deleteRemindersFor(ctx, "bill", String(args.id));
       await db.delete(schema.billPayments).where(and(eq(schema.billPayments.householdId, hid(ctx)), eq(schema.billPayments.billId, args.id)));
+      await db.delete(schema.billSplits).where(eq(schema.billSplits.billId, args.id));
       await db.delete(schema.bills).where(and(eq(schema.bills.householdId, hid(ctx)), eq(schema.bills.id, args.id)));
       ctx.invalidateQueries();
       if (existing[0]) {
