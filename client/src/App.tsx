@@ -3392,13 +3392,6 @@ function BudgetTab({
                 );
               })}
             </ul>
-            <p className="mt-3 font-semibold text-[var(--dim)] tnum">
-              Total bills for {formatMonthLong(monthKey)}: {moneyExact(billsMonthlyTotal)}/mo ·
-              Shared: {moneyExact(sharedBillTotal)}/mo
-              {activeBills.length < data.bills.length
-                ? ` · ${data.bills.length - activeBills.length} bill${data.bills.length - activeBills.length === 1 ? "" : "s"} not started yet this month`
-                : ""}
-            </p>
           </>
         )}
       </section>
