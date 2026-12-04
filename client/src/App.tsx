@@ -2688,7 +2688,10 @@ function CalendarTab({
       <Card title={formatDayLong(selectedDay)}>
         <button
           type="button"
-          onClick={() => setDetailDay(null)}
+          onClick={() => {
+            onSelectDay(today);
+            setDetailDay(null);
+          }}
           className="mb-3 flex items-center gap-1 text-sm font-black text-[var(--accent)]"
         >
           <ChevronLeft size={16} strokeWidth={3} /> Upcoming
