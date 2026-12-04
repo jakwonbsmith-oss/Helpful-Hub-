@@ -701,9 +701,15 @@ function WeekStrip({
           );
           const autoOverdue = d < today && dayAuto.length > 0;
           const selected = d === selectedDay;
-          // A day with anything planned gets a pale blue tint instead of dots.
+          // A day with anything still to do gets a pale blue tint instead
+          // of dots. Unpaid bills, open chores, and open auto services
+          // count; events only count from today onward — once an event's
+          // date has passed, the day turns regular again.
           const tinted =
-            dayEvents.length > 0 || dayBills.length > 0 || openChores > 0 || dayAuto.length > 0;
+            (d >= today && dayEvents.length > 0) ||
+            dayBills.length > 0 ||
+            openChores > 0 ||
+            dayAuto.length > 0;
           const labelOverdue = billsOverdue || autoOverdue || (openChores > 0 && d < today);
           return (
             <button
@@ -2539,9 +2545,17 @@ function CalendarTab({
             const selected = d === selectedDay;
             const isToday = d === today;
             const dueTotalCents = cellUnpaid.reduce((s, b) => s + b.amountCents, 0);
-            // A day with anything planned gets a pale blue tint instead of dots.
+            // A day with anything still to do gets a pale blue tint instead
+            // of dots. Paid bills, done chores, and done auto services no
+            // longer count, and neither do events whose date has passed —
+            // once everything for a day is done or gone, it turns regular
+            // again. Unpaid (including overdue) bills and open chores and
+            // auto services still count.
             const hasPlans =
-              evs.length > 0 || cellBills.length > 0 || cellChores.length > 0 || cellAuto.length > 0;
+              (d >= today && evs.length > 0) ||
+              cellUnpaid.length > 0 ||
+              cellChoresOpen.length > 0 ||
+              cellAutoOpen.length > 0;
             // Small bars under the date: one segment per person involved
             // that day — bill payers and event attendees, each color once.
             const cellColors: string[] = [];
