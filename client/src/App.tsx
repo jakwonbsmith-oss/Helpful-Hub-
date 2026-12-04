@@ -91,7 +91,6 @@ reminderOffsetLabel,
 remindersFor,
 addDays,
 billActiveInMonth,
-billShareCents,
 billStartMonth,
 billsActiveInMonth,
 billsDueOn,
@@ -184,13 +183,6 @@ function memberName(members: Member[], id: number | null): Member | undefined {
     whole-household events. */
 function attendeeNames(members: Member[], event: HubEvent): string[] {
   return members.filter((m) => event.attendeeIds.includes(m.id)).map((m) => m.name);
-}
-
-/** "50%" for whole numbers, "33.3%" otherwise — for per-person bill shares. */
-function pctLabel(value: number): string {
-  if (!Number.isFinite(value)) return "0%";
-  const rounded = Math.round(value * 10) / 10;
-  return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(1)}%`;
 }
 
 function Card({
@@ -3078,54 +3070,14 @@ function BudgetTab({
   }, [monthExpenses]);
   const capFor = (cat: string) => data.categoryCaps.find((c) => c.category === cat)?.capCents;
 
-  // Per-person responsibility: personal amounts count in full for their
-  // person; shared expenses split equally, but shared bills use each
-  // bill's own split when it has one (a member with no row on a split
-  // bill pays 0% of it) and split equally otherwise. Bills only count
-  // in months on or after their starting month.
+  // Bills active this month, for the totals below. Bills only count in
+  // months on or after their starting month.
   const activeBills = billsActiveInMonth(data.bills, monthKey);
   const memberCount = data.members.length;
-  const sharedExpenseTotal = monthExpenses
-    .filter((e) => e.shared || e.memberId == null)
-    .reduce((n, e) => n + e.amountCents, 0);
-  const sharedBills = activeBills.filter((b) => b.shared || b.memberId == null);
-  const sharedBillTotal = sharedBills.reduce((n, b) => n + b.amountCents, 0);
+  const sharedBillTotal = activeBills
+    .filter((b) => b.shared || b.memberId == null)
+    .reduce((n, b) => n + b.amountCents, 0);
   const billsMonthlyTotal = activeBills.reduce((n, b) => n + b.amountCents, 0);
-  // Equal share of the shared bills alone (e.g. 50% each for a couple).
-  const sharedBillsPct = memberCount > 0 ? 100 / memberCount : 0;
-  const responsibility = data.members.map((m) => {
-    const personalExpenses = monthExpenses
-      .filter((e) => !e.shared && e.memberId === m.id)
-      .reduce((n, e) => n + e.amountCents, 0);
-    const expensesShare =
-      personalExpenses + (memberCount > 0 ? sharedExpenseTotal / memberCount : 0);
-    const personalBills = activeBills
-      .filter((b) => !b.shared && b.memberId === m.id)
-      .reduce((n, b) => n + b.amountCents, 0);
-    // This member's share of the shared bills, bill by bill.
-    const sharedSplit = sharedBills.reduce(
-      (n, b) => n + billShareCents(b, m.id, memberCount),
-      0,
-    );
-    const billsSpend = personalBills + sharedSplit;
-    // Percentage of shared bills only: this person's shared split divided
-    // by the total shared bills for the month. Personal bills are excluded,
-    // so with $1,500 shared rent split equally both people show 50% even
-    // if one also has a personal bill. Falls back to the equal split when
-    // there are no shared bills yet, so a couple still sees 50% / 50%.
-    const billsSharePct =
-      sharedBillTotal > 0 ? (sharedSplit / sharedBillTotal) * 100 : sharedBillsPct;
-    return {
-      member: m,
-      expensesShare,
-      personalBills,
-      sharedSplit,
-      billsSpend,
-      billsSharePct,
-      sharedBillsPct,
-      total: expensesShare + billsSpend,
-    };
-  });
 
   const submitBudget = (e: FormEvent) => {
     e.preventDefault();
@@ -3166,7 +3118,7 @@ function BudgetTab({
           </div>
         </div>
         <p className="mt-1 text-[var(--dim)]">
-          Track monthly caps, shared bills, and per-person responsibility
+          Track monthly caps and shared bills
         </p>
         <p className="mt-1 text-sm font-bold text-[var(--dim)]">{formatMonthLong(monthKey)}</p>
         <button
@@ -3250,66 +3202,6 @@ function BudgetTab({
         </section>
       </div>
 
-      <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-        <div className="mb-3 flex items-start justify-between gap-2">
-          <h2 className="text-lg font-black">Monthly Responsibility by Person</h2>
-          <span className="shrink-0 rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-center text-xs leading-tight font-black text-[var(--dim)]">
-            Includes Shared
-            <br />
-            Split
-          </span>
-        </div>
-        {data.members.length === 0 ? (
-          <p className="text-[var(--dim)]">
-            Add family members on the Family tab and each person&apos;s percentage of shared
-            bills will show up here.
-          </p>
-        ) : (
-          <ul className="flex flex-col gap-3">
-            {responsibility.map((r) => (
-              <li
-                key={r.member.id}
-                className="rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-4"
-              >
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-lg font-black">{r.member.name}</span>
-                  <span className="shrink-0 font-black text-[var(--dim)] tnum">
-                    Total: {moneyExact(Math.round(r.total))}/mo
-                  </span>
-                </div>
-                <p className="mt-1 font-semibold text-[var(--dim)] tnum">
-                  Pays {pctLabel(r.billsSharePct)} of shared bills
-                </p>
-                <div
-                  className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--surface-3)]"
-                  role="progressbar"
-                  aria-valuenow={Math.round(r.billsSharePct)}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-label={`${r.member.name} pays ${pctLabel(r.billsSharePct)} of shared bills`}
-                >
-                  <div
-                    className="h-full rounded-full bg-[var(--accent)]"
-                    style={{ width: `${Math.min(100, Math.max(0, r.billsSharePct))}%` }}
-                  />
-                </div>
-                <div className="mt-3 rounded-2xl border border-teal-500/40 bg-teal-500/10 p-4">
-                  <p className="text-sm font-black tracking-wide text-teal-400 uppercase">
-                    Monthly Bills Spend
-                  </p>
-                  <p className="mt-1 text-2xl font-black tnum">
-                    {moneyExact(Math.round(r.billsSpend))} / mo
-                  </p>
-                  <p className="mt-1 font-semibold text-[var(--dim)] tnum">
-                    {moneyExact(r.personalBills)} personal + {moneyExact(Math.round(r.sharedSplit))}{" "}
-                    shared split
-                  </p>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
 
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
         <div className="mb-3 flex items-center justify-between gap-2">
@@ -3394,9 +3286,6 @@ function BudgetTab({
             <p className="mt-3 font-semibold text-[var(--dim)] tnum">
               Total bills for {formatMonthLong(monthKey)}: {moneyExact(billsMonthlyTotal)}/mo ·
               Shared: {moneyExact(sharedBillTotal)}/mo
-              {memberCount > 0 && sharedBillTotal > 0
-                ? ` (${moneyExact(Math.round(sharedSplit))} each)`
-                : ""}
               {activeBills.length < data.bills.length
                 ? ` · ${data.bills.length - activeBills.length} bill${data.bills.length - activeBills.length === 1 ? "" : "s"} not started yet this month`
                 : ""}
@@ -5553,18 +5442,24 @@ function BillSheet({
   // Editing a bill with saved splits prefills them (a member with no
   // row pays 0%); otherwise the split starts equal. Personal bills
   // don't use splits.
-  const [splits, setSplits] = useState<Record<number, number>>(() => {
-    const init: Record<number, number> = {};
+  // Split percents are kept as the raw typed text (not numbers) so the
+  // field can sit empty while typing — a numeric state snaps an emptied
+  // field back to 0, and the next digits land after that 0.
+  const [splits, setSplits] = useState<Record<number, string>>(() => {
+    const init: Record<number, string> = {};
     const equal = equalSplitPercents(data.members.length);
     const hasRows = !!initial?.shared && (initial.splits?.length ?? 0) > 0;
     data.members.forEach((m, i) => {
-      init[m.id] = hasRows
-        ? (initial.splits?.find((s) => s.memberId === m.id)?.percent ?? 0)
-        : (equal[i] ?? 0);
+      init[m.id] = String(
+        hasRows
+          ? (initial.splits?.find((s) => s.memberId === m.id)?.percent ?? 0)
+          : (equal[i] ?? 0),
+      );
     });
     return init;
   });
-  const splitTotal = data.members.reduce((n, m) => n + (splits[m.id] ?? 0), 0);
+  const splitPct = (id: number) => Number.parseInt(splits[id] ?? "", 10) || 0;
+  const splitTotal = data.members.reduce((n, m) => n + splitPct(m.id), 0);
   const [dueDay, setDueDay] = useState<string>(initial?.dueDay ? String(initial.dueDay) : "");
   const [reminderTime, setReminderTime] = useState<string>(initial?.reminderTime ?? "09:00");
   const [startMonth, setStartMonth] = useState<string>(
@@ -5629,7 +5524,7 @@ function BillSheet({
       reminderTime: reminderTime || null,
       startMonth,
       splits: shared
-        ? data.members.map((m) => ({ memberId: m.id, percent: splits[m.id] ?? 0 }))
+        ? data.members.map((m) => ({ memberId: m.id, percent: splitPct(m.id) }))
         : [],
     };
     if (initial) {
@@ -5706,17 +5601,21 @@ function BillSheet({
                     <span className="min-w-0 flex-1 truncate text-sm font-bold">{m.name.split(" ")[0]}</span>
                     <span className="w-16 shrink-0">
                       <input
-                        type="number"
+                        type="text"
                         inputMode="numeric"
-                        min={0}
-                        max={100}
                         aria-label={`${m.name} pays percent`}
-                        value={splits[m.id] ?? 0}
+                        value={splits[m.id] ?? ""}
                         onChange={(e) => {
+                          const raw = e.target.value.replace(/[^0-9]/g, "");
+                          setSplits((prev) => ({ ...prev, [m.id]: raw }));
+                        }}
+                        onBlur={(e) => {
                           const v = Number.parseInt(e.target.value, 10);
                           setSplits((prev) => ({
                             ...prev,
-                            [m.id]: Number.isFinite(v) ? Math.min(100, Math.max(0, v)) : 0,
+                            [m.id]: String(
+                              Number.isFinite(v) ? Math.min(100, Math.max(0, v)) : 0,
+                            ),
                           }));
                         }}
                         className={`${inputCls} text-right`}
@@ -5736,9 +5635,9 @@ function BillSheet({
                   type="button"
                   onClick={() => {
                     const equal = equalSplitPercents(data.members.length);
-                    const next: Record<number, number> = {};
+                    const next: Record<number, string> = {};
                     data.members.forEach((m, i) => {
-                      next[m.id] = equal[i] ?? 0;
+                      next[m.id] = String(equal[i] ?? 0);
                     });
                     setSplits(next);
                   }}
