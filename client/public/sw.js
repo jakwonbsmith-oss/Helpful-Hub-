@@ -20,6 +20,8 @@ self.addEventListener("push", (event) => {
       tag,
       icon: "/logo-mark.png",
       badge: "/logo-mark.png",
+      requireInteraction: true,
+      vibrate: [200, 100, 200],
       data: { url },
     }),
   );
