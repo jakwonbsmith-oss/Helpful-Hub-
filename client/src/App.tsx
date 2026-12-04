@@ -184,18 +184,6 @@ function attendeeNames(members: Member[], event: HubEvent): string[] {
   return members.filter((m) => event.attendeeIds.includes(m.id)).map((m) => m.name);
 }
 
-/** One dot per color in a row's color list — an event shows one dot per
-    attendee, or the single household color when nobody is checked. */
-function EventDots({ colors, sizeClass }: { colors: string[]; sizeClass: string }) {
-  return (
-    <span className="flex shrink-0 items-center gap-0.5">
-      {colors.map((c, i) => (
-        <span key={i} className={`${sizeClass} rounded-full`} style={{ backgroundColor: c }} />
-      ))}
-    </span>
-  );
-}
-
 /** "50%" for whole numbers, "33.3%" otherwise — for per-person bill shares. */
 function pctLabel(value: number): string {
   if (!Number.isFinite(value)) return "0%";
@@ -263,44 +251,10 @@ function CheckButton({
   );
 }
 
-function ColorSwatches({
-  value,
-  onChange,
-  label,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  label: string;
-}) {
-  return (
-    <div>
-      <span className={labelCls}>{label}</span>
-      <div className="flex flex-wrap gap-2">
-        {PALETTE.map((c) => (
-          <button
-            key={c.value}
-            type="button"
-            aria-label={`Color ${c.name}`}
-            aria-pressed={value === c.value}
-            onClick={() => onChange(c.value)}
-            className={`h-9 w-9 rounded-full ${
-              value === c.value ? "ring-2 ring-[var(--text)] ring-offset-2 ring-offset-[var(--surface)]" : ""
-            }`}
-            style={{ backgroundColor: c.value }}
-          />
-        ))}
-      </div>
-    </div>
-  );
-}
-
 /* --------------------------- Bill occurrences --------------------------- */
 
 const BILL_TEAL = "#2DD4BF";
-/** Auto maintenance marker colour on the calendar / week strip dots. */
 const AUTO_AMBER = "#FBBF24";
-/** Chore marker colour on the calendar / week strip dots. */
-const CHORE_VIOLET = "#A78BFA";
 
 function billOwnerLabel(data: HubData, bill: Bill): string {
   const owner = memberName(data.members, bill.memberId);
@@ -654,6 +608,10 @@ function WeekStrip({
           );
           const autoOverdue = d < today && dayAuto.length > 0;
           const selected = d === selectedDay;
+          // A day with anything planned gets a pale blue tint instead of dots.
+          const tinted =
+            dayEvents.length > 0 || dayBills.length > 0 || openChores > 0 || dayAuto.length > 0;
+          const labelOverdue = billsOverdue || autoOverdue || (openChores > 0 && d < today);
           return (
             <button
               key={d}
@@ -662,10 +620,14 @@ function WeekStrip({
               aria-label={`${formatDayLong(d)}: ${dayEvents.length} events, ${dayMeals.length} meals planned, ${openChores} chores due${dayBills.length > 0 ? `, ${dayBills.length} bill${dayBills.length === 1 ? "" : "s"} due${billsOverdue ? " (overdue)" : ""}` : ""}${dayAuto.length > 0 ? `, ${dayAuto.length} auto service${dayAuto.length === 1 ? "" : "s"} due${autoOverdue ? " (overdue)" : ""}` : ""}`}
               aria-pressed={selected}
               className={`flex flex-col items-center gap-1 rounded-2xl px-1 py-2 ${
-                selected ? "bg-[var(--surface-3)]" : ""
+                selected
+                  ? "bg-[var(--surface-3)]"
+                  : tinted
+                    ? "bg-[#dbeafe] text-[#0c1d38]"
+                    : ""
               }`}
             >
-              <span className="text-xs font-bold text-[var(--dim)]">{dowShort(d)}</span>
+              <span className={`text-xs font-bold ${tinted && !selected ? "text-[#475569]" : "text-[var(--dim)]"}`}>{dowShort(d)}</span>
               <span
                 className={`grid h-8 w-8 place-items-center rounded-full text-base font-black tnum ${
                   d === today ? "bg-[var(--accent)] text-white" : ""
@@ -673,42 +635,15 @@ function WeekStrip({
               >
                 {Number(d.slice(8, 10))}
               </span>
-              <span className="flex h-2 items-center gap-0.5">
-                {dayEvents
-                  .flatMap((e) => e.colors.map((c, i) => ({ key: `${e.key}-${i}`, color: c })))
-                  .slice(0, 3)
-                  .map((d) => (
-                    <span key={d.key} className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: d.color }} />
-                  ))}
-                {dayBills.length > 0 ? (
-                  <span
-                    className="h-1.5 w-1.5 rounded-full"
-                    style={{ backgroundColor: billsOverdue ? "#F87171" : BILL_TEAL }}
-                  />
-                ) : null}
-                {dayAuto.length > 0 ? (
-                  <span
-                    className="h-1.5 w-1.5 rounded-full"
-                    style={{ backgroundColor: autoOverdue ? "#F87171" : AUTO_AMBER }}
-                  />
-                ) : null}
-                {openChores > 0 ? (
-                  <span
-                    className="h-1.5 w-1.5 rounded-full"
-                    style={{
-                      backgroundColor: d < today ? "#F87171" : CHORE_VIOLET,
-                    }}
-                  />
-                ) : null}
-                {dayMeals.length > 0 && dayEvents.length === 0 && dayBills.length === 0 ? (
-                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
-                ) : null}
-              </span>
               <span
                 className={`max-w-full truncate text-[10px] font-bold ${
-                  billsOverdue || autoOverdue || (openChores > 0 && d < today)
-                    ? "text-red-400"
-                    : "text-[var(--dim)]"
+                  labelOverdue
+                    ? tinted
+                      ? "text-red-600"
+                      : "text-red-400"
+                    : tinted
+                      ? "text-[#475569]"
+                      : "text-[var(--dim)]"
                 }`}
               >
                 {[
@@ -1811,8 +1746,7 @@ function PastDueCard({
                         <Flame size={15} className="shrink-0 text-[var(--accent)]" aria-label="High priority" />
                       ) : null}
                       <span
-                        className="shrink-0 text-sm font-black"
-                        style={{ color: assignee?.color ?? "var(--dim)" }}
+                        className="shrink-0 text-sm font-black text-[var(--dim)]"
                       >
                         {assignee?.name ?? "Anyone"}
                       </span>
@@ -2004,14 +1938,14 @@ function HomeTab({
         .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
     : [];
   type Row =
-    | { kind: "event"; time: string; colors: string[]; event: HubEvent }
-    | { kind: "googleEvent"; time: string; colors: string[]; googleEvent: GoogleCalendarEvent }
+    | { kind: "event"; time: string; event: HubEvent }
+    | { kind: "googleEvent"; time: string; googleEvent: GoogleCalendarEvent }
     | { kind: "meal"; time: string; slot: MealSlot; dish: string };
   const rows: Row[] = [
     ...dayEvents.map((d): Row =>
       d.source === "hub"
-        ? { kind: "event", time: d.time ?? "", colors: d.colors, event: d.event }
-        : { kind: "googleEvent", time: d.time ?? "", colors: d.colors, googleEvent: d.googleEvent },
+        ? { kind: "event", time: d.time ?? "", event: d.event }
+        : { kind: "googleEvent", time: d.time ?? "", googleEvent: d.googleEvent },
     ),
     ...dayMeals.map((m): Row => {
       const meta = MEAL_SLOTS.find((s) => s.slot === m.slot);
@@ -2165,7 +2099,6 @@ function HomeTab({
                     onClick={() => setSheet({ kind: "event", event: r.event })}
                     className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
                   >
-                    <EventDots colors={r.colors} sizeClass="h-2.5 w-2.5" />
                     <span className="min-w-0 flex-1 truncate font-bold">{r.event.title}</span>
                     {attendeeNames(data.members, r.event).length > 0 ? (
                       <span className="shrink-0 text-sm font-bold text-[var(--dim)]">
@@ -2179,7 +2112,6 @@ function HomeTab({
                 </li>
               ) : r.kind === "googleEvent" ? (
                 <li key={`g${r.googleEvent.accountId}-${r.googleEvent.googleId}`} className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
-                  <EventDots colors={r.colors} sizeClass="h-2.5 w-2.5" />
                   <span className="min-w-0 flex-1 truncate font-bold">{r.googleEvent.title}</span>
                   <span className="shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-black text-[var(--dim)]">{r.googleEvent.ownerName} (Google)</span>
                   <span className="shrink-0 font-bold text-[var(--dim)] tnum">
@@ -2271,8 +2203,7 @@ function HomeTab({
                     <Flame size={15} className="shrink-0 text-[var(--accent)]" aria-label="High priority" />
                   ) : null}
                   <span
-                    className="shrink-0 text-sm font-black"
-                    style={{ color: assignee?.color ?? "var(--dim)" }}
+                    className="shrink-0 text-sm font-black text-[var(--dim)]"
                   >
                     {assignee?.name ?? "Anyone"}
                   </span>
@@ -2405,6 +2336,8 @@ function CalendarTab({
   setSheet: (s: Sheet) => void;
 }) {
   const [monthKey, setMonthKey] = useState(() => monthOf(todayKey()));
+  // Start point of a touch on the month grid, for swipe-to-change-month.
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const toggleChore = useHubMutation((args: { id: number; done: boolean }) =>
     api.toggleChore(args),
   );
@@ -2452,27 +2385,7 @@ function CalendarTab({
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-black">{formatMonthLong(monthKey)}</h1>
-        <div className="flex gap-1">
-          <button
-            type="button"
-            aria-label="Previous month"
-            onClick={() => setMonthKey(shiftMonth(monthKey, -1))}
-            className="grid h-9 w-9 place-items-center rounded-full bg-[var(--surface-2)]"
-          >
-            <ChevronLeft size={18} />
-          </button>
-          <button
-            type="button"
-            aria-label="Next month"
-            onClick={() => setMonthKey(shiftMonth(monthKey, 1))}
-            className="grid h-9 w-9 place-items-center rounded-full bg-[var(--surface-2)]"
-          >
-            <ChevronRight size={18} />
-          </button>
-        </div>
-      </div>
+      <h1 className="text-2xl font-black">{formatMonthLong(monthKey)}</h1>
 
       {overdueBills.length > 0 ? (
         <section className="rounded-3xl border border-red-500/50 bg-[var(--surface)] p-4 sm:p-5">
@@ -2515,7 +2428,27 @@ function CalendarTab({
         </section>
       ) : null}
 
-      <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
+      <section
+        className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4"
+        onTouchStart={(e) => {
+          const t = e.touches[0];
+          if (t) swipeStart.current = { x: t.clientX, y: t.clientY };
+        }}
+        onTouchEnd={(e) => {
+          const start = swipeStart.current;
+          swipeStart.current = null;
+          const t = e.changedTouches[0];
+          if (!start || !t) return;
+          const dx = t.clientX - start.x;
+          const dy = t.clientY - start.y;
+          // A mostly-horizontal swipe past ~50px changes the month —
+          // left for next, right for previous. Taps and vertical
+          // scrolling are untouched.
+          if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
+            setMonthKey(shiftMonth(monthKey, dx < 0 ? 1 : -1));
+          }
+        }}
+      >
         <div className="mb-1 grid grid-cols-7 text-center text-xs font-black text-[var(--dim)]">
           {["M", "T", "W", "T", "F", "S", "S"].map((d) => (
             <span key={d}>{d}</span>
@@ -2540,44 +2473,9 @@ function CalendarTab({
             const selected = d === selectedDay;
             const isToday = d === today;
             const dueTotalCents = cellUnpaid.reduce((s, b) => s + b.amountCents, 0);
-            const anyOverdue = cellOverdue || cellAutoOverdue || cellChoresOverdue;
-            // One dot per kind present, capped at 3 per cell. Priority:
-            // bill, overdue, event colors, chore, auto. Event dots keep
-            // the existing rule — one per attendee color.
-            const dots: { key: string; color: string }[] = [];
-            // Amber = a bill is due that day (not overdue); a bill that is
-            // itself overdue is covered by the red overdue dot instead.
-            if (cellBills.length > 0 && !cellOverdue) {
-              dots.push({
-                key: "bill",
-                color: cellUnpaid.length > 0 ? AUTO_AMBER : "var(--dim)",
-              });
-            }
-            if (anyOverdue) dots.push({ key: "overdue", color: "#F87171" });
-            for (const e of evs) {
-              e.colors.forEach((c, i) => dots.push({ key: `${e.key}-${i}`, color: c }));
-            }
-            if (cellChores.length > 0) {
-              dots.push({
-                key: "chore",
-                color: cellChoresOverdue
-                  ? "#F87171"
-                  : cellChoresOpen.length === 0
-                    ? "var(--dim)"
-                    : CHORE_VIOLET,
-              });
-            }
-            if (cellAuto.length > 0) {
-              dots.push({
-                key: "auto",
-                color: cellAutoOverdue
-                  ? "#F87171"
-                  : cellAutoOpen.length === 0
-                    ? "var(--dim)"
-                    : AUTO_AMBER,
-              });
-            }
-            const shownDots = dots.slice(0, 3);
+            // A day with anything planned gets a pale blue tint instead of dots.
+            const hasPlans =
+              evs.length > 0 || cellBills.length > 0 || cellChores.length > 0 || cellAuto.length > 0;
             return (
               <button
                 key={d}
@@ -2586,7 +2484,13 @@ function CalendarTab({
                 aria-label={`${formatDayLong(d)}: ${evs.length} events${cellBills.length > 0 ? `, ${cellBills.length} bill${cellBills.length === 1 ? "" : "s"} due${cellOverdue ? " (overdue)" : cellUnpaid.length === 0 ? " (paid)" : ""}` : ""}${cellAuto.length > 0 ? `, ${cellAuto.length} auto service${cellAuto.length === 1 ? "" : "s"} due${cellAutoOverdue ? " (overdue)" : cellAutoOpen.length === 0 ? " (done)" : ""}` : ""}${cellChores.length > 0 ? `, ${cellChores.length} chore${cellChores.length === 1 ? "" : "s"} due${cellChoresOverdue ? " (overdue)" : cellChoresOpen.length === 0 ? " (done)" : ""}` : ""}`}
                 aria-pressed={selected}
                 className={`flex min-h-16 flex-col items-center justify-center gap-0.5 rounded-xl py-1 ${
-                  selected ? "bg-[var(--accent)] text-white" : inMonth ? "" : "opacity-35"
+                  selected
+                    ? "bg-[var(--accent)] text-white"
+                    : hasPlans && inMonth
+                      ? "bg-[#dbeafe] text-[#0c1d38]"
+                      : inMonth
+                        ? ""
+                        : "opacity-35"
                 }`}
               >
                 <span
@@ -2603,21 +2507,16 @@ function CalendarTab({
                 {dueTotalCents > 0 ? (
                   <span
                     className={`text-[11px] font-black tnum ${
-                      selected ? "text-white" : "text-[var(--text)]"
+                      selected
+                        ? "text-white"
+                        : hasPlans && inMonth
+                          ? "text-[#0c1d38]"
+                          : "text-[var(--text)]"
                     }`}
                   >
                     {money(dueTotalCents)}
                   </span>
                 ) : null}
-                <span className="flex h-1.5 gap-0.5">
-                  {shownDots.map((dot) => (
-                    <span
-                      key={dot.key}
-                      className="h-1.5 w-1.5 rounded-full"
-                      style={{ backgroundColor: selected ? "#ffffff" : dot.color }}
-                    />
-                  ))}
-                </span>
               </button>
             );
           })}
@@ -2691,7 +2590,6 @@ function CalendarTab({
               if (e.source !== "hub") {
                 return (
                   <li key={e.key} className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
-                    <EventDots colors={e.colors} sizeClass="h-2.5 w-2.5" />
                     <span className="min-w-0 flex-1 truncate font-bold">{e.googleEvent.title}</span>
                     <span className="shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-black text-[var(--dim)]">{e.googleEvent.ownerName} (Google)</span>
                     <span className="shrink-0 font-bold text-[var(--dim)] tnum">
@@ -2715,7 +2613,6 @@ function CalendarTab({
                     onClick={() => setSheet({ kind: "event", event: e.event })}
                     className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
                   >
-                    <EventDots colors={e.colors} sizeClass="h-2.5 w-2.5" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-bold">{e.event.title}</span>
                       <span className="block text-[11px] font-light text-[var(--dim)]">{attendeeLabel}</span>
@@ -2761,7 +2658,7 @@ function CalendarTab({
                   {choreRecurrenceLabel(c) ? (
                     <Repeat size={14} className="shrink-0 text-[var(--dim)]" aria-label={choreRecurrenceLabel(c) ?? "Repeating chore"} />
                   ) : null}
-                  <span className="shrink-0 text-sm font-black" style={{ color: assignee?.color ?? "var(--dim)" }}>
+                  <span className="shrink-0 text-sm font-black text-[var(--dim)]">
                     {assignee?.name ?? "Anyone"}
                   </span>
                 </li>
@@ -3046,7 +2943,7 @@ function ChoresTab({
                     {c.priority === "high" && !c.done ? (
                       <Flame size={16} className="shrink-0 text-[var(--accent)]" aria-label="High priority" />
                     ) : null}
-                    <span className="shrink-0 text-sm font-black" style={{ color: assignee?.color ?? "var(--dim)" }}>
+                    <span className="shrink-0 text-sm font-black text-[var(--dim)]">
                       {assignee?.name ?? "Anyone"}
                     </span>
                   </li>
@@ -3368,13 +3265,7 @@ function BudgetTab({
                 className="rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-4"
               >
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="flex items-center gap-2 text-lg font-black">
-                    <span
-                      className="h-2.5 w-2.5 shrink-0 rounded-full"
-                      style={{ backgroundColor: r.member.color }}
-                    />
-                    {r.member.name}
-                  </span>
+                  <span className="text-lg font-black">{r.member.name}</span>
                   <span className="shrink-0 font-black text-[var(--dim)] tnum">
                     Total: {moneyExact(Math.round(r.total))}/mo
                   </span>
@@ -3391,11 +3282,8 @@ function BudgetTab({
                   aria-label={`${r.member.name} pays ${pctLabel(r.billsSharePct)} of shared bills`}
                 >
                   <div
-                    className="h-full rounded-full"
-                    style={{
-                      width: `${Math.min(100, Math.max(0, r.billsSharePct))}%`,
-                      backgroundColor: r.member.color,
-                    }}
+                    className="h-full rounded-full bg-[var(--accent)]"
+                    style={{ width: `${Math.min(100, Math.max(0, r.billsSharePct))}%` }}
                   />
                 </div>
                 <div className="mt-3 rounded-2xl border border-teal-500/40 bg-teal-500/10 p-4">
@@ -3916,17 +3804,11 @@ function SettingsTab({
     onError: (e) => setDeleteError(e.message || "Couldn't delete this hub. Try again."),
   });
   const [householdDraft, setHouseholdDraft] = useState(data.householdName ?? "");
-  const [householdColorDraft, setHouseholdColorDraft] = useState(data.householdColor);
   const [householdError, setHouseholdError] = useState("");
   const [savedNote, setSavedNote] = useState("");
   const setHousehold = useMutation({
     mutationFn: async (args: { name: string }) => await api.setHouseholdName(args),
     onSuccess: () => { setSavedNote("Household name saved."); void qc.invalidateQueries({ queryKey: ["hub"] }); },
-    onError: (e) => setHouseholdError(e.message || "Couldn't save. Try again."),
-  });
-  const setHouseholdColor = useMutation({
-    mutationFn: async (args: { color: string }) => await api.setHouseholdColor(args),
-    onSuccess: () => { void qc.invalidateQueries({ queryKey: ["hub"] }); },
     onError: (e) => setHouseholdError(e.message || "Couldn't save. Try again."),
   });
   const clearWeather = useMutation({
@@ -4031,9 +3913,6 @@ function SettingsTab({
     if (!householdDraft.trim()) { setHouseholdError("Give your household a name first, or leave the current one."); return; }
     setHouseholdError(""); setSavedNote("");
     setHousehold.mutate({ name: householdDraft.trim() });
-    if (householdColorDraft !== data.householdColor) {
-      setHouseholdColor.mutate({ color: householdColorDraft });
-    }
   };
 
   return (
@@ -4134,8 +4013,6 @@ function SettingsTab({
             <input {...FIELDS.setHouseholdName.name} id="household-name" value={householdDraft} onChange={(e) => setHouseholdDraft(e.target.value)} placeholder="e.g. The Smith Household" className={inputCls} />
             <p className="mt-1 text-sm font-semibold text-[var(--dim)]">Currently: {data.householdName ?? "Helpful Hub (default)"} · {data.members.length} member{data.members.length === 1 ? "" : "s"} · {(data.vehicles ?? []).length} vehicle{(data.vehicles ?? []).length === 1 ? "" : "s"}</p>
           </div>
-          <ColorSwatches value={householdColorDraft} onChange={setHouseholdColorDraft} label="Household color" />
-          <p className="mt-1 text-sm font-semibold text-[var(--dim)]">Whole-household events show in this color. Events for one person use that person's color instead.</p>
           {householdError ? <p className="text-sm font-bold text-red-400">{householdError}</p> : null}
           {savedNote ? <p className="text-sm font-bold text-teal-400">{savedNote}</p> : null}
           <button type="submit" disabled={setHousehold.isPending} className="rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-white disabled:opacity-60">Save Household</button>
@@ -4604,7 +4481,6 @@ function FamilyTab({
   authUser: AuthUser;
 }) {
   const [name, setName] = useState("");
-  const [color, setColor] = useState(PALETTE[0]?.value ?? "#F97316");
   const [error, setError] = useState("");
   const [confirmingId, setConfirmingId] = useState<number | null>(null);
   const addMember = useHubMutation((args: { name: string; color: string }) => api.addMember(args));
@@ -4618,14 +4494,19 @@ function FamilyTab({
       return;
     }
     setError("");
-    addMember.mutate({ name: name.trim(), color }, { onSuccess: () => setName("") });
+    // New members still get a stored color (the server requires one), but
+    // colors are no longer shown anywhere — pick the first unused one.
+    const defaultColor =
+      PALETTE.find((c) => !data.members.some((m) => m.color === c.value))?.value ??
+      PALETTE[0]?.value ?? "#F97316";
+    addMember.mutate({ name: name.trim(), color: defaultColor }, { onSuccess: () => setName("") });
   };
 
   return (
     <div className="flex flex-col gap-4">
       <h1 className="text-2xl font-black">Family</h1>
       <p className="-mt-2 text-[var(--dim)]">
-        People in the household appear as chore assignees and event tags, each in their own color.
+        People in the household appear as chore assignees and event tags.
       </p>
       <section className="rounded-3xl border border-[var(--accent)]/40 bg-[var(--surface)] p-4 sm:p-5" aria-label="Invite family to log in">
         <h2 className="flex items-center gap-2 text-lg font-black">
@@ -4648,12 +4529,6 @@ function FamilyTab({
             className={inputCls}
           />
         </div>
-        <ColorSwatches value={color} onChange={setColor} label="Color" />
-        {data.members.some((m) => m.color === color) ? (
-          <p className="text-sm font-semibold text-amber-400">
-            {data.members.find((m) => m.color === color)?.name} already uses this color — their events will look the same.
-          </p>
-        ) : null}
         {error ? <p className="text-sm font-bold text-red-400">{error}</p> : null}
         <button type="submit" className="flex items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-white">
           <Plus size={18} strokeWidth={3} /> Add Member
@@ -4673,8 +4548,7 @@ function FamilyTab({
                 className="flex items-center gap-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3"
               >
                 <span
-                  className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-lg font-black text-white"
-                  style={{ backgroundColor: m.color }}
+                  className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--accent)] text-lg font-black text-white"
                   aria-hidden="true"
                 >
                   {(m.name.trim()[0] ?? "?").toUpperCase()}
@@ -5104,7 +4978,6 @@ function EventSheet({
                   )
                 }
               />
-              <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: m.color }} />
               {m.name}
             </label>
           ))}
@@ -5425,7 +5298,6 @@ function MemberSheet({
   onClose: () => void;
 }) {
   const [name, setName] = useState(initial.name);
-  const [color, setColor] = useState(initial.color);
   const [error, setError] = useState("");
   const updateMember = useHubMutation((args: { id: number; name: string; color: string }) =>
     api.updateMember(args),
@@ -5438,7 +5310,7 @@ function MemberSheet({
       setError("A member needs a name.");
       return;
     }
-    updateMember.mutate({ id: initial.id, name: name.trim(), color }, { onSuccess: onClose });
+    updateMember.mutate({ id: initial.id, name: name.trim(), color: initial.color }, { onSuccess: onClose });
   };
 
   return (
@@ -5454,12 +5326,6 @@ function MemberSheet({
             className={inputCls}
           />
         </div>
-        <ColorSwatches value={color} onChange={setColor} label="Color" />
-        {members.some((m) => m.id !== initial.id && m.color === color) ? (
-          <p className="text-sm font-semibold text-amber-400">
-            {members.find((m) => m.id !== initial.id && m.color === color)?.name} already uses this color — their events will look the same.
-          </p>
-        ) : null}
         {error ? <p className="text-sm font-bold text-red-400">{error}</p> : null}
         <button type="submit" className="rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-white">
           Save Changes
