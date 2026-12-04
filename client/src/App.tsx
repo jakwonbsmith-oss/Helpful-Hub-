@@ -267,10 +267,6 @@ function billOwnerLabel(data: HubData, bill: Bill): string {
     : `Personal · ${owner?.name ?? "Unassigned"}`;
 }
 
-/** Short segmented bar showing who pays a bill: one segment per payer,
-    widths proportional to their share. Personal bills get one segment in
-    the owner's color; shared bills split by their per-bill split (or
-    equally when no split rows exist). */
 /** Who pays a bill, as color segments: shared bills get one segment in
     the household color; personal bills get the owner's color. */
 function billPayerSegments(data: HubData, bill: Bill): { color: string; percent: number }[] {
@@ -281,31 +277,30 @@ function billPayerSegments(data: HubData, bill: Bill): { color: string; percent:
   return [{ color: owner?.color ?? data.householdColor, percent: 100 }];
 }
 
+/** A vertical stripe showing who pays a bill, running the full height of
+    the row's left edge. Place it as the first child of the row. */
 function PayerBar({ bill, data }: { bill: Bill; data: HubData }) {
   const segments = billPayerSegments(data, bill);
   if (segments.length === 0) return null;
   return (
-    <span className="mt-1 flex h-1.5 w-12 overflow-hidden rounded-full" aria-hidden="true">
-      {segments.map((s, i) => (
-        <span
-          key={i}
-          className="h-full shrink-0"
-          style={{ width: `${s.percent}%`, backgroundColor: s.color }}
-        />
-      ))}
-    </span>
+    <span
+      className="w-1.5 shrink-0 self-stretch rounded-full"
+      style={{ backgroundColor: segments[0].color }}
+      aria-hidden="true"
+    />
   );
 }
 
-/** Short bars showing who an event is for: one bar per attendee color
-    (whole-household events get one bar in the household color; Google
-    events get one bar in Google blue). */
+/** A vertical bar showing who an event is for: one segment per attendee
+    color, stacked top to bottom (whole-household events get one segment
+    in the household color; Google events get one in Google blue). Place
+    it as the first child of the row so it runs the row's full height. */
 function AttendeeBars({ colors }: { colors: string[] }) {
   if (colors.length === 0) return null;
   return (
-    <span className="mt-1 flex gap-1" aria-hidden="true">
+    <span className="flex w-1.5 shrink-0 flex-col self-stretch overflow-hidden rounded-full" aria-hidden="true">
       {colors.map((c, i) => (
-        <span key={i} className="h-1.5 w-4 rounded-full" style={{ backgroundColor: c }} />
+        <span key={i} className="w-full flex-1" style={{ backgroundColor: c }} />
       ))}
     </span>
   );
@@ -387,6 +382,7 @@ function BillOccurrenceRow({
           : "bg-[var(--surface-2)]"
       }`}
     >
+      <PayerBar bill={bill} data={data} />
       <Receipt
         size={16}
         className={`shrink-0 ${occ.overdue ? "text-red-400" : ""}`}
@@ -399,7 +395,6 @@ function BillOccurrenceRow({
         className="min-w-0 flex-1 text-left"
       >
         <span className="block truncate font-bold">{bill.name}</span>
-        <PayerBar bill={bill} data={data} />
         <span
           className={`block text-sm font-semibold ${
             occ.overdue ? "font-black text-red-400" : "text-[var(--dim)]"
@@ -2136,9 +2131,9 @@ function HomeTab({
                     onClick={() => setSheet({ kind: "event", event: r.event })}
                     className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
                   >
+                    <AttendeeBars colors={r.colors} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-bold">{r.event.title}</span>
-                      <AttendeeBars colors={r.colors} />
                     </span>
                     {attendeeNames(data.members, r.event).length > 0 ? (
                       <span className="shrink-0 text-sm font-bold text-[var(--dim)]">
@@ -2152,9 +2147,9 @@ function HomeTab({
                 </li>
               ) : r.kind === "googleEvent" ? (
                 <li key={`g${r.googleEvent.accountId}-${r.googleEvent.googleId}`} className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
+                  <AttendeeBars colors={r.colors} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-bold">{r.googleEvent.title}</span>
-                    <AttendeeBars colors={r.colors} />
                   </span>
                   <span className="shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-black text-[var(--dim)]">{r.googleEvent.ownerName} (Google)</span>
                   <span className="shrink-0 font-bold text-[var(--dim)] tnum">
@@ -2589,7 +2584,7 @@ function CalendarTab({
                 }}
                 aria-label={`${formatDayLong(d)}: ${evs.length} events${cellBills.length > 0 ? `, ${cellBills.length} bill${cellBills.length === 1 ? "" : "s"} due${cellOverdue ? " (overdue)" : cellUnpaid.length === 0 ? " (paid)" : ""}` : ""}${cellAuto.length > 0 ? `, ${cellAuto.length} auto service${cellAuto.length === 1 ? "" : "s"} due${cellAutoOverdue ? " (overdue)" : cellAutoOpen.length === 0 ? " (done)" : ""}` : ""}${cellChores.length > 0 ? `, ${cellChores.length} chore${cellChores.length === 1 ? "" : "s"} due${cellChoresOverdue ? " (overdue)" : cellChoresOpen.length === 0 ? " (done)" : ""}` : ""}`}
                 aria-pressed={selected}
-                className={`flex min-h-16 flex-col items-center justify-center gap-0.5 rounded-xl py-1 ${
+                className={`relative flex min-h-16 flex-col items-center justify-center gap-0.5 rounded-xl py-1 ${
                   selected
                     ? "bg-[var(--accent)] text-white"
                     : isOverdueDay && inMonth
@@ -2628,11 +2623,11 @@ function CalendarTab({
                   </span>
                 ) : null}
                 {cellColors.length > 0 ? (
-                  <span className="flex h-1 w-8 overflow-hidden rounded-full" aria-hidden="true">
+                  <span className="absolute inset-y-0 left-0 flex w-1.5 flex-col overflow-hidden rounded-l-xl" aria-hidden="true">
                     {cellColors.map((c) => (
                       <span
                         key={c}
-                        className="h-full flex-1"
+                        className="w-full flex-1"
                         style={{ backgroundColor: c }}
                       />
                     ))}
@@ -2729,9 +2724,9 @@ function CalendarTab({
               if (e.source !== "hub") {
                 return (
                   <li key={e.key} className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
+                    <AttendeeBars colors={e.colors} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-bold">{e.googleEvent.title}</span>
-                      <AttendeeBars colors={e.colors} />
                     </span>
                     <span className="shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-black text-[var(--dim)]">{e.googleEvent.ownerName} (Google)</span>
                     <span className="shrink-0 font-bold text-[var(--dim)] tnum">
@@ -2754,9 +2749,9 @@ function CalendarTab({
                     onClick={() => setSheet({ kind: "event", event: e.event })}
                     className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
                   >
+                    <AttendeeBars colors={e.colors} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-bold">{e.event.title}</span>
-                      <AttendeeBars colors={e.colors} />
                       <span className="block text-[11px] font-light text-[var(--dim)]">{attendeeLabel}</span>
                     </span>
                     <span className="shrink-0 font-bold text-[var(--dim)] tnum">{e.event.allDay ? "All day" : formatTime(e.event.time ?? "")}</span>
@@ -2849,9 +2844,9 @@ function CalendarTab({
                     if (e.source !== "hub") {
                       return (
                         <li key={e.key} className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
+                          <AttendeeBars colors={e.colors} />
                           <span className="min-w-0 flex-1">
                             <span className="block truncate font-bold">{e.googleEvent.title}</span>
-                            <AttendeeBars colors={e.colors} />
                           </span>
                           <span className="shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-black text-[var(--dim)]">{e.googleEvent.ownerName} (Google)</span>
                           <span className="shrink-0 font-bold text-[var(--dim)] tnum">
@@ -2874,9 +2869,9 @@ function CalendarTab({
                           onClick={() => setSheet({ kind: "event", event: e.event })}
                           className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
                         >
+                          <AttendeeBars colors={e.colors} />
                           <span className="min-w-0 flex-1">
                             <span className="block truncate font-bold">{e.event.title}</span>
-                            <AttendeeBars colors={e.colors} />
                             <span className="block text-[11px] font-light text-[var(--dim)]">{attendeeLabel}</span>
                           </span>
                           <span className="shrink-0 font-bold text-[var(--dim)] tnum">{e.event.allDay ? "All day" : formatTime(e.event.time ?? "")}</span>
@@ -3589,13 +3584,13 @@ function BudgetTab({
                     key={b.id}
                     className="flex items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5"
                   >
+                    <PayerBar bill={b} data={data} />
                     <button
                       type="button"
                       onClick={() => setSheet({ kind: "bill", bill: b })}
                       className="min-w-0 flex-1 text-left"
                     >
                       <span className="block truncate font-bold">{b.name}</span>
-                      <PayerBar bill={b} data={data} />
                       <span className="block text-sm font-semibold text-[var(--dim)]">
                         {b.category}
                         {b.dueDay ? ` · Due day ${b.dueDay}` : ""} ·{" "}
