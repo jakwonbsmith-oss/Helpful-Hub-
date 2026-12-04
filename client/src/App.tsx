@@ -6956,7 +6956,14 @@ export function App() {
               <span className="hidden sm:inline">Sign out</span>
             </button>
             {quickOpen ? (
-              <div className="absolute top-12 right-0 z-40 w-52 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-xl">
+              <>
+                <button
+                  type="button"
+                  aria-label="Close quick add menu"
+                  onClick={() => setQuickOpen(false)}
+                  className="fixed inset-0 top-[121px] z-30 cursor-default"
+                />
+                <div className="absolute top-12 right-0 z-40 w-52 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-xl">
                 {(
                   [
                     ["event", "Add event", CalendarDays],
@@ -6979,7 +6986,8 @@ export function App() {
                     <Icon size={17} className="text-[var(--accent)]" /> {label}
                   </button>
                 ))}
-              </div>
+                </div>
+              </>
             ) : null}
           </div>
         </div>
