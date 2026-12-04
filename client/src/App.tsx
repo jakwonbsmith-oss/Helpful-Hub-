@@ -2602,7 +2602,7 @@ function CalendarTab({
                 </span>
                 {dueTotalCents > 0 ? (
                   <span className="text-[11px] font-black tnum text-white">
-                    {money(dueTotalCents).slice(1)}
+                    {money(dueTotalCents)}
                   </span>
                 ) : null}
                 <span className="flex h-1.5 gap-0.5">
