@@ -711,6 +711,9 @@ function WeekStrip({
             openChores > 0 ||
             dayAuto.length > 0;
           const labelOverdue = billsOverdue || autoOverdue || (openChores > 0 && d < today);
+          // Past its date and still open — unpaid or missed — the day
+          // turns red instead of blue.
+          const overdueDay = labelOverdue;
           return (
             <button
               key={d}
@@ -721,12 +724,14 @@ function WeekStrip({
               className={`flex flex-col items-center gap-1 rounded-2xl px-1 py-2 ${
                 selected
                   ? "bg-[var(--surface-3)]"
-                  : tinted
-                    ? "bg-[#dbeafe] text-[#0c1d38]"
-                    : ""
+                  : overdueDay
+                    ? "bg-[#fee2e2] text-[#7f1d1d]"
+                    : tinted
+                      ? "bg-[#dbeafe] text-[#0c1d38]"
+                      : ""
               }`}
             >
-              <span className={`text-xs font-bold ${tinted && !selected ? "text-[#475569]" : "text-[var(--dim)]"}`}>{dowShort(d)}</span>
+              <span className={`text-xs font-bold ${overdueDay && !selected ? "text-[#7f1d1d]" : tinted && !selected ? "text-[#475569]" : "text-[var(--dim)]"}`}>{dowShort(d)}</span>
               <span
                 className={`grid h-8 w-8 place-items-center rounded-full text-base font-black tnum ${
                   d === today ? "bg-[var(--accent)] text-white" : ""
@@ -2556,6 +2561,11 @@ function CalendarTab({
               cellUnpaid.length > 0 ||
               cellChoresOpen.length > 0 ||
               cellAutoOpen.length > 0;
+            // Anything unpaid or missed — past its date and still open —
+            // turns the day red instead of blue.
+            const isOverdueDay =
+              d < today &&
+              (cellUnpaid.length > 0 || cellChoresOpen.length > 0 || cellAutoOpen.length > 0);
             // Small bars under the date: one segment per person involved
             // that day — bill payers and event attendees, each color once.
             const cellColors: string[] = [];
@@ -2582,11 +2592,13 @@ function CalendarTab({
                 className={`flex min-h-16 flex-col items-center justify-center gap-0.5 rounded-xl py-1 ${
                   selected
                     ? "bg-[var(--accent)] text-white"
-                    : hasPlans && inMonth
-                      ? "bg-[#dbeafe] text-[#0c1d38]"
-                      : inMonth
-                        ? ""
-                        : "opacity-35"
+                    : isOverdueDay && inMonth
+                      ? "bg-[#fee2e2] text-[#7f1d1d]"
+                      : hasPlans && inMonth
+                        ? "bg-[#dbeafe] text-[#0c1d38]"
+                        : inMonth
+                          ? ""
+                          : "opacity-35"
                 }`}
               >
                 <span
@@ -2605,9 +2617,11 @@ function CalendarTab({
                     className={`text-[11px] font-black tnum ${
                       selected
                         ? "text-white"
-                        : hasPlans && inMonth
-                          ? "text-[#0c1d38]"
-                          : "text-[var(--text)]"
+                        : isOverdueDay && inMonth
+                          ? "text-[#7f1d1d]"
+                          : hasPlans && inMonth
+                            ? "text-[#0c1d38]"
+                            : "text-[var(--text)]"
                     }`}
                   >
                     {money(dueTotalCents)}
