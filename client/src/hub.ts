@@ -226,9 +226,32 @@ export function billDueKeyForMonth(bill: Bill, monthKey: string): string | null 
   return `${y}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
-/** Bills due on one specific date (only bills that have started by then). */
-export function billsDueOn(bills: Bill[], dateKey: string): Bill[] {
-  return bills.filter((b) => billDueKeyForMonth(b, monthOf(dateKey)) === dateKey);
+/** True when the bill shows on `dateKey` as paid — it was marked paid on
+    that date. */
+export function isBillPaidOnDay(
+  payments: BillPayment[],
+  billId: number,
+  dateKey: string,
+): boolean {
+  return payments.some((p) => p.billId === billId && p.paidDate === dateKey);
+}
+
+/** Bills shown on one specific date: bills due that day and still unpaid,
+    plus bills marked paid ON that day — a paid bill moves off its due date
+    to the date it was paid, so it no longer shows on the due date. A bill
+    paid on another day does not show here. */
+export function billsShownOnDay(
+  bills: Bill[],
+  payments: BillPayment[],
+  dateKey: string,
+): Bill[] {
+  const mk = monthOf(dateKey);
+  return bills.filter((b) => {
+    if (b.dueDay == null) return false;
+    if (isBillPaidOnDay(payments, b.id, dateKey)) return true;
+    if (billDueKeyForMonth(b, mk) !== dateKey) return false;
+    return !isBillPaid(payments, b.id, mk);
+  });
 }
 
 /** One member's share of one bill, in cents. A bill with split rows uses
@@ -283,6 +306,26 @@ export type BillOccurrence = {
   /** Due date has passed and the occurrence is not marked paid. */
   overdue: boolean;
 };
+
+/** The occurrences a day shows for its bills — due-unpaid ones plus ones
+    paid that day. A paid occurrence keeps its original due date and its
+    own month (for a bill paid late, the paid date can sit in a later
+    month than the month it was paid for), so marking it unpaid again
+    puts it back on its original date, tinted with its bar. */
+export function billOccurrencesOnDay(
+  bills: Bill[],
+  payments: BillPayment[],
+  dateKey: string,
+): BillOccurrence[] {
+  const today = todayKey();
+  return billsShownOnDay(bills, payments, dateKey).map((bill) => {
+    const pay = payments.find((p) => p.billId === bill.id && p.paidDate === dateKey);
+    const monthKey = pay ? pay.monthKey : monthOf(dateKey);
+    const dueKey = billDueKeyForMonth(bill, monthKey) ?? dateKey;
+    const paid = pay != null || isBillPaid(payments, bill.id, monthKey);
+    return { bill, dueKey, monthKey, paid, overdue: !paid && dueKey < today };
+  });
+}
 
 /**
  * Every unpaid bill occurrence that is due on or before `throughKey`,
@@ -571,6 +614,8 @@ export function reminderOccurrences(data: HubData, now = new Date()): ReminderOc
       const unpaid = unpaidDueOccurrences([bill], data.billPayments, today);
       const occ = unpaid[0] ?? currentBillOccurrence(bill, data.billPayments, today);
       if (!occ) continue;
+      // A paid occurrence never rings — it already moved to its paid date.
+      if (occ.paid) continue;
       // Same time as the push sweep: the bill's own reminder time,
       // 09:00 for bills saved before the time picker existed.
       push(r, `Bill due: ${bill.name}`, "Bill", localDateTime(occ.dueKey, bill.reminderTime ?? "09:00"), occ.monthKey);
