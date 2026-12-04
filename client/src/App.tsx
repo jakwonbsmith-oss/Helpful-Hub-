@@ -2561,8 +2561,10 @@ function CalendarTab({
             const isOverdueDay =
               d < today &&
               (cellUnpaid.length > 0 || cellChoresOpen.length > 0 || cellAutoOpen.length > 0);
-            // Little vertical bars under the date: one per person involved
-            // that day — bill payers and event attendees, each color once.
+            // Little vertical bars under the date, laid out like the old
+            // dots were — a centered row of tiny marks, one per person
+            // involved that day (bill payers and event attendees, each
+            // color once).
             const cellColors: string[] = [];
             for (const b of cellBills) {
               for (const s of billPayerSegments(data, b)) {
@@ -2623,11 +2625,11 @@ function CalendarTab({
                   </span>
                 ) : null}
                 {cellColors.length > 0 ? (
-                  <span className="flex items-end gap-0.5" aria-hidden="true">
+                  <span className="flex h-2 items-center gap-0.5" aria-hidden="true">
                     {cellColors.map((c) => (
                       <span
                         key={c}
-                        className="h-3 w-1 rounded-full"
+                        className="h-2 w-1 rounded-full"
                         style={{ backgroundColor: c }}
                       />
                     ))}
