@@ -483,6 +483,9 @@ const billPaymentOut = z.object({
   id: z.number(),
   billId: z.number(),
   monthKey: z.string(),
+  /** YYYY-MM-DD (Chicago) the occurrence was marked paid — the date the
+      bill moves to on the calendar. */
+  paidDate: z.string(),
 });
 
 const reminderOut = z.object({
@@ -1195,6 +1198,7 @@ export const Actions = {
           id: p.id,
           billId: p.billId,
           monthKey: p.monthKey,
+          paidDate: googleCal.chicagoParts(p.createdAt).dateKey,
         })),
         weatherLocation,
         reminders: reminderRows
@@ -3303,7 +3307,7 @@ export const Actions = {
 
   markBillPaid: defineAction({
     description:
-      "Marks one monthly occurrence of a recurring bill as paid (monthKey is YYYY-MM). A paid occurrence stops showing as due or overdue on the Hub and Calendar; the next month's occurrence is a fresh, unpaid one.",
+      "Marks one monthly occurrence of a recurring bill as paid (monthKey is YYYY-MM). A paid occurrence moves to the date it was paid on the Hub and Calendar, without its payer bar; marking it unpaid again puts it back on its original due date, tinted with its bar. The next month's occurrence is a fresh, unpaid one.",
     request: z.object({
       billId: z.number().int().positive(),
       monthKey: z.string().regex(/^\d{4}-\d{2}$/, "monthKey must be YYYY-MM"),
@@ -3333,7 +3337,7 @@ export const Actions = {
 
   markBillUnpaid: defineAction({
     description:
-      "Undoes a paid mark for one monthly occurrence of a recurring bill (monthKey is YYYY-MM), so it shows as due or overdue again.",
+      "Undoes a paid mark for one monthly occurrence of a recurring bill (monthKey is YYYY-MM), so it shows as due or overdue again on its original due date, tinted with its payer bar.",
     request: z.object({
       billId: z.number().int().positive(),
       monthKey: z.string().regex(/^\d{4}-\d{2}$/, "monthKey must be YYYY-MM"),
