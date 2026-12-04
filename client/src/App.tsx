@@ -2508,7 +2508,7 @@ function CalendarTab({
 
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
         <div className="mb-1 grid grid-cols-7 text-center text-xs font-black text-[var(--dim)]">
-          {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
+          {["M", "T", "W", "T", "F", "S", "S"].map((d) => (
             <span key={d}>{d}</span>
           ))}
         </div>
@@ -2528,6 +2528,46 @@ function CalendarTab({
             const cellChoresOpen = cellChores.filter((c) => !c.done);
             const cellChoresOverdue = d < today && cellChoresOpen.length > 0;
             const selected = d === selectedDay;
+            const isToday = d === today;
+            const dueTotalCents = cellUnpaid.reduce((s, b) => s + b.amountCents, 0);
+            const anyOverdue = cellOverdue || cellAutoOverdue || cellChoresOverdue;
+            // One dot per kind present, capped at 3 per cell. Priority:
+            // bill, overdue, event colors, chore, auto. Event dots keep
+            // the existing rule — one per attendee color.
+            const dots: { key: string; color: string }[] = [];
+            // Amber = a bill is due that day (not overdue); a bill that is
+            // itself overdue is covered by the red overdue dot instead.
+            if (cellBills.length > 0 && !cellOverdue) {
+              dots.push({
+                key: "bill",
+                color: cellUnpaid.length > 0 ? AUTO_AMBER : "var(--dim)",
+              });
+            }
+            if (anyOverdue) dots.push({ key: "overdue", color: "#F87171" });
+            for (const e of evs) {
+              e.colors.forEach((c, i) => dots.push({ key: `${e.key}-${i}`, color: c }));
+            }
+            if (cellChores.length > 0) {
+              dots.push({
+                key: "chore",
+                color: cellChoresOverdue
+                  ? "#F87171"
+                  : cellChoresOpen.length === 0
+                    ? "var(--dim)"
+                    : CHORE_VIOLET,
+              });
+            }
+            if (cellAuto.length > 0) {
+              dots.push({
+                key: "auto",
+                color: cellAutoOverdue
+                  ? "#F87171"
+                  : cellAutoOpen.length === 0
+                    ? "var(--dim)"
+                    : AUTO_AMBER,
+              });
+            }
+            const shownDots = dots.slice(0, 3);
             return (
               <button
                 key={d}
@@ -2535,70 +2575,38 @@ function CalendarTab({
                 onClick={() => onSelectDay(d)}
                 aria-label={`${formatDayLong(d)}: ${evs.length} events${cellBills.length > 0 ? `, ${cellBills.length} bill${cellBills.length === 1 ? "" : "s"} due${cellOverdue ? " (overdue)" : cellUnpaid.length === 0 ? " (paid)" : ""}` : ""}${cellAuto.length > 0 ? `, ${cellAuto.length} auto service${cellAuto.length === 1 ? "" : "s"} due${cellAutoOverdue ? " (overdue)" : cellAutoOpen.length === 0 ? " (done)" : ""}` : ""}${cellChores.length > 0 ? `, ${cellChores.length} chore${cellChores.length === 1 ? "" : "s"} due${cellChoresOverdue ? " (overdue)" : cellChoresOpen.length === 0 ? " (done)" : ""}` : ""}`}
                 aria-pressed={selected}
-                className={`flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl py-1 ${
+                className={`flex min-h-16 flex-col items-center justify-center gap-0.5 rounded-xl py-1 ${
                   selected ? "bg-[var(--accent)] text-white" : inMonth ? "" : "opacity-35"
                 }`}
               >
                 <span
-                  className={`text-sm font-black tnum ${
-                    d === today && !selected ? "text-[var(--accent)]" : ""
+                  className={`flex h-6 w-6 items-center justify-center rounded-full text-sm font-black tnum ${
+                    isToday
+                      ? selected
+                        ? "border-2 border-white"
+                        : "border-2 border-[var(--accent)] text-[var(--accent)]"
+                      : ""
                   }`}
                 >
                   {Number(d.slice(8, 10))}
                 </span>
+                {dueTotalCents > 0 ? (
+                  <span
+                    className={`text-[11px] font-black tnum ${
+                      selected ? "text-white" : "text-red-400"
+                    }`}
+                  >
+                    -{money(dueTotalCents)}
+                  </span>
+                ) : null}
                 <span className="flex h-1.5 gap-0.5">
-                  {evs
-                    .flatMap((e) => e.colors.map((c, i) => ({ key: `${e.key}-${i}`, color: c })))
-                    .slice(0, 3)
-                    .map((d) => (
-                      <span
-                        key={d.key}
-                        className="h-1.5 w-1.5 rounded-full"
-                        style={{ backgroundColor: selected ? "#ffffff" : d.color }}
-                      />
-                    ))}
-                  {cellBills.length > 0 ? (
+                  {shownDots.map((dot) => (
                     <span
+                      key={dot.key}
                       className="h-1.5 w-1.5 rounded-full"
-                      style={{
-                        backgroundColor: selected
-                          ? "#ffffff"
-                          : cellOverdue
-                            ? "#F87171"
-                            : cellUnpaid.length === 0
-                              ? "var(--dim)"
-                              : BILL_TEAL,
-                      }}
+                      style={{ backgroundColor: selected ? "#ffffff" : dot.color }}
                     />
-                  ) : null}
-                  {cellAuto.length > 0 ? (
-                    <span
-                      className="h-1.5 w-1.5 rounded-full"
-                      style={{
-                        backgroundColor: selected
-                          ? "#ffffff"
-                          : cellAutoOverdue
-                            ? "#F87171"
-                            : cellAutoOpen.length === 0
-                              ? "var(--dim)"
-                              : AUTO_AMBER,
-                      }}
-                    />
-                  ) : null}
-                  {cellChores.length > 0 ? (
-                    <span
-                      className="h-1.5 w-1.5 rounded-full"
-                      style={{
-                        backgroundColor: selected
-                          ? "#ffffff"
-                          : cellChoresOverdue
-                            ? "#F87171"
-                            : cellChoresOpen.length === 0
-                              ? "var(--dim)"
-                              : CHORE_VIOLET,
-                      }}
-                    />
-                  ) : null}
+                  ))}
                 </span>
               </button>
             );
