@@ -2411,6 +2411,15 @@ function CalendarTab({
   const today = todayKey();
   const gridStart = mondayOf(`${monthKey}-01`);
   const cells = Array.from({ length: 42 }, (_, i) => addDays(gridStart, i));
+  // Only show this month: no next-month days. Drop trailing weeks that fall
+  // entirely past the end of the month; days past month-end in the last
+  // partial week render as blank cells below.
+  const [mYear, mMonth] = monthKey.split("-").map(Number);
+  const nextMonthKey =
+    mMonth === 12 ? `${mYear + 1}-01` : `${mYear}-${String(mMonth + 1).padStart(2, "0")}`;
+  const monthEnd = addDays(`${nextMonthKey}-01`, -1);
+  const lastVisibleIdx = cells.reduce((last, d, i) => (d <= monthEnd ? i : last), -1);
+  const visibleCells = cells.slice(0, Math.floor(lastVisibleIdx / 7) * 7 + 7);
   const dayEvents = displayEventsOnDay(data, selectedDay);
   const dayMeals = data.meals.filter((m) => m.date === selectedDay);
   const dayChores = data.chores.filter((c) => c.dueDate === selectedDay);
@@ -2513,7 +2522,8 @@ function CalendarTab({
           ))}
         </div>
         <div className="grid grid-cols-7 gap-1">
-          {cells.map((d) => {
+          {visibleCells.map((d) => {
+            if (d > monthEnd) return <span key={d} />;
             const inMonth = monthOf(d) === monthKey;
             const evs = displayEventsOnDay(data, d);
             const cellBills = billsDueOn(data.bills, d);
