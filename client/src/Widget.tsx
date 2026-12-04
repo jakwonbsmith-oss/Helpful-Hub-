@@ -10,7 +10,6 @@ money,
 reminderOccurrences,
 todayKey,
 unpaidDueOccurrences,
-type HubEvent,
 } from "./hub";
 import { widgetId, widgetSize } from "./spaceTarget";
 
@@ -63,14 +62,6 @@ export function Widget() {
   const nowStr = `${String(nowTime.getHours()).padStart(2, "0")}:${String(nowTime.getMinutes()).padStart(2, "0")}`;
   const nextEvent =
     dayEvents.find((e) => e.time != null && e.time >= nowStr) ?? dayEvents[0];
-  // The color comes from the attendees — each person in their own color,
-  // or the household color when nobody is checked (whole household).
-  const eventColors = (e: HubEvent): string[] => {
-    const attendeeColors = (data?.members ?? [])
-      .filter((m) => e.attendeeIds.includes(m.id))
-      .map((m) => m.color);
-    return attendeeColors.length > 0 ? attendeeColors : [data?.householdColor ?? "#38BDF8"];
-  };
   const openChores = (data?.chores ?? []).filter(
     (c) => !c.done && c.dueDate <= today,
   ).length;
@@ -182,11 +173,6 @@ export function Widget() {
                     key={e.id}
                     className="flex items-center gap-2 rounded-xl bg-[var(--surface-2)] px-2.5 py-1.5"
                   >
-                    <span className="flex shrink-0 items-center gap-0.5">
-                      {eventColors(e).map((c, i) => (
-                        <span key={i} className="h-2 w-2 rounded-full" style={{ backgroundColor: c }} />
-                      ))}
-                    </span>
                     <span className="min-w-0 flex-1 truncate text-sm font-bold">{e.title}</span>
                     <span className="shrink-0 text-xs font-bold text-[var(--dim)] tnum">
                       {e.allDay ? "All day" : formatTime(e.time ?? "")}
