@@ -2683,8 +2683,28 @@ function CalendarTab({
             ) : null}
             {dayEvents.length + dayMeals.length + dayChores.length > 0 ? (
           <ul className="flex flex-col gap-2">
-            {dayEvents.map((e) =>
-              e.source === "hub" ? (
+            {dayEvents.map((e) => {
+              if (e.source !== "hub") {
+                return (
+                  <li key={e.key} className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
+                    <EventDots colors={e.colors} sizeClass="h-2.5 w-2.5" />
+                    <span className="min-w-0 flex-1 truncate font-bold">{e.googleEvent.title}</span>
+                    <span className="shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-black text-[var(--dim)]">{e.googleEvent.ownerName} (Google)</span>
+                    <span className="shrink-0 font-bold text-[var(--dim)] tnum">
+                      {e.googleEvent.allDay ? "All day" : formatTime(e.googleEvent.time ?? "")}
+                    </span>
+                  </li>
+                );
+              }
+              // Who the event is for, in small thin lettering under the title.
+              const attendeeLabel =
+                e.event.attendeeIds.length === 0
+                  ? "household"
+                  : data.members
+                      .filter((m) => e.event.attendeeIds.includes(m.id))
+                      .map((m) => m.name.split(" ")[0])
+                      .join(", ") || "household";
+              return (
                 <li key={e.key}>
                   <button
                     type="button"
@@ -2692,21 +2712,15 @@ function CalendarTab({
                     className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
                   >
                     <EventDots colors={e.colors} sizeClass="h-2.5 w-2.5" />
-                    <span className="min-w-0 flex-1 truncate font-bold">{e.event.title}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-bold">{e.event.title}</span>
+                      <span className="block text-[11px] font-light text-[var(--dim)]">{attendeeLabel}</span>
+                    </span>
                     <span className="shrink-0 font-bold text-[var(--dim)] tnum">{e.event.allDay ? "All day" : formatTime(e.event.time ?? "")}</span>
                   </button>
                 </li>
-              ) : (
-                <li key={e.key} className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
-                  <EventDots colors={e.colors} sizeClass="h-2.5 w-2.5" />
-                  <span className="min-w-0 flex-1 truncate font-bold">{e.googleEvent.title}</span>
-                  <span className="shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-black text-[var(--dim)]">{e.googleEvent.ownerName} (Google)</span>
-                  <span className="shrink-0 font-bold text-[var(--dim)] tnum">
-                    {e.googleEvent.allDay ? "All day" : formatTime(e.googleEvent.time ?? "")}
-                  </span>
-                </li>
-              ),
-            )}
+              );
+            })}
             {dayMeals.map((m) => (
               <li key={`m${m.id}`}>
                 <button
