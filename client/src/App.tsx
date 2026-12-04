@@ -82,6 +82,7 @@ import { SignInGate, type AuthUser } from "./SignIn";
 import {
 EXPENSE_CATEGORIES,
 MEAL_SLOTS,
+MONTH_LONG,
 PALETTE,
 REMINDER_PRESETS,
 formatDateTime,
@@ -5465,6 +5466,19 @@ function BillSheet({
   const [startMonth, setStartMonth] = useState<string>(
     initial ? billStartMonth(initial) : monthOf(todayKey()),
   );
+  // Starting month is picked with two dropdowns (month + year). Years run
+  // from the bill's own start year (so editing an old bill still shows
+  // it) through 10 years out; past months in the current year are
+  // disabled in the month list (the submit check still guards them).
+  const thisMonthKey = monthOf(todayKey());
+  const thisYear = Number(thisMonthKey.slice(0, 4));
+  const thisMonthNum = Number(thisMonthKey.slice(5, 7));
+  const startYearNum = Number(startMonth.slice(0, 4));
+  const firstYear = Math.min(thisYear, Number.isFinite(startYearNum) ? startYearNum : thisYear);
+  const startYearOptions = Array.from(
+    { length: thisYear + 10 - firstYear + 1 },
+    (_, i) => firstYear + i,
+  );
   const [stagedReminders, setStagedReminders] = useState<number[]>([]);
   const [error, setError] = useState("");
   const qcBill = useQueryClient();
@@ -5661,16 +5675,42 @@ function BillSheet({
           </div>
         )}
         <div>
-          <label htmlFor="bill-start-month" className={labelCls}>Starting month</label>
-          <input
-            id="bill-start-month"
-            type="month"
-            min={monthOf(todayKey())}
-            aria-label="Starting month"
-            value={startMonth}
-            onChange={(e) => setStartMonth(e.target.value)}
-            className={inputCls}
-          />
+          <span className={labelCls}>Starting month</span>
+          <div className="grid grid-cols-2 gap-3">
+            <select
+              id="bill-start-month"
+              aria-label="Starting month"
+              value={startMonth.slice(5, 7)}
+              onChange={(e) => setStartMonth(`${startMonth.slice(0, 4)}-${e.target.value}`)}
+              className={inputCls}
+            >
+              {MONTH_LONG.map((name, i) => {
+                const mm = String(i + 1).padStart(2, "0");
+                return (
+                  <option
+                    key={mm}
+                    value={mm}
+                    disabled={startYearNum === thisYear && i + 1 < thisMonthNum}
+                  >
+                    {name}
+                  </option>
+                );
+              })}
+            </select>
+            <select
+              id="bill-start-year"
+              aria-label="Starting year"
+              value={startMonth.slice(0, 4)}
+              onChange={(e) => setStartMonth(`${e.target.value}-${startMonth.slice(5, 7)}`)}
+              className={inputCls}
+            >
+              {startYearOptions.map((y) => (
+                <option key={y} value={String(y)}>
+                  {y}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
