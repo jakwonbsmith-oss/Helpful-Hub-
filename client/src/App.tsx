@@ -4710,6 +4710,44 @@ function FamilyTab({
 
 /* -------------------------------- Sheets -------------------------------- */
 
+// Ref-counted background scroll lock. The hub page scrolls on document.body,
+// so setting overflow hidden on body + documentElement freezes the page
+// behind any open sheet or pop-up. Each open sheet/pop-up holds one count,
+// so stacked sheets (the "Who is attending?" picker over the Add Event
+// sheet) don't unlock the page when the top one closes — the count only
+// reaches zero when the last one is gone, and the previous overflow values
+// are restored then. The sheet's own panel keeps its own overflow-y-auto,
+// so tall sheet content still scrolls.
+let scrollLockCount = 0;
+let savedBodyOverflow = "";
+let savedRootOverflow = "";
+
+function lockBackgroundScroll() {
+  if (scrollLockCount === 0) {
+    savedBodyOverflow = document.body.style.overflow;
+    savedRootOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = "hidden";
+    document.documentElement.style.overflow = "hidden";
+  }
+  scrollLockCount += 1;
+}
+
+function unlockBackgroundScroll() {
+  if (scrollLockCount === 0) return;
+  scrollLockCount -= 1;
+  if (scrollLockCount === 0) {
+    document.body.style.overflow = savedBodyOverflow;
+    document.documentElement.style.overflow = savedRootOverflow;
+  }
+}
+
+function useBackgroundScrollLock() {
+  useEffect(() => {
+    lockBackgroundScroll();
+    return () => unlockBackgroundScroll();
+  }, []);
+}
+
 function SheetShell({
   title,
   onClose,
@@ -4719,6 +4757,7 @@ function SheetShell({
   onClose: () => void;
   children: ReactNode;
 }) {
+  useBackgroundScrollLock();
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label={title}>
       <button
@@ -4727,7 +4766,7 @@ function SheetShell({
         onClick={onClose}
         className="absolute inset-0 bg-black/60"
       />
-      <div className="relative max-h-[88vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-[var(--surface)] p-5 pb-8 sm:rounded-3xl">
+      <div className="relative max-h-[88vh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-3xl bg-[var(--surface)] p-5 pb-8 sm:rounded-3xl">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-xl font-black">{title}</h2>
           <button
@@ -6463,6 +6502,18 @@ export function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [menuOpen]);
+
+  // The rating and welcome pop-ups are inline JSX, not SheetShells, so they
+  // hold the same scroll lock directly — one count per open pop-up, so the
+  // page stays locked until the last one closes.
+  useEffect(() => {
+    const openCount =
+      (ratingPrompt !== "hidden" ? 1 : 0) + (welcomePrompt ? 1 : 0);
+    for (let i = 0; i < openCount; i++) lockBackgroundScroll();
+    return () => {
+      for (let i = 0; i < openCount; i++) unlockBackgroundScroll();
+    };
+  }, [ratingPrompt, welcomePrompt]);
 
   const setThemePref = (pref: ThemePreference) => {
     setThemePrefState(pref);
