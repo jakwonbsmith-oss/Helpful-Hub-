@@ -1548,10 +1548,6 @@ function StockCard({ data }: { data: HubData }) {
                 </div>
 
                 <div className="mt-2">
-                  <p className="mb-2 flex items-center gap-1.5 font-black">
-                    <BellRing size={16} className="text-[var(--accent)]" /> Price reminders
-                    <span className="text-sm font-bold text-[var(--dim)]">({unfired.length}/3)</span>
-                  </p>
                   {rowUnfired.length === 0 ? null : (
                     <ul className="flex flex-col gap-2">
                       {rowUnfired.map((a) => (
