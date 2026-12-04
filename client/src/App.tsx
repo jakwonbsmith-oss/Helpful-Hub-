@@ -91,6 +91,11 @@ reminderOffsetLabel,
 remindersFor,
 addDays,
 billActiveInMonth,
+billAmountSuffix,
+billFrequency,
+billFrequencyLabel,
+billMonthlyAmountCents,
+billOccurrenceKeysInMonth,
 billShareCents,
 billStartMonth,
 billsActiveInMonth,
@@ -98,9 +103,11 @@ billOccurrencesOnDay,
 billsShownOnDay,
 currentBillOccurrence,
 equalSplitPercents,
+isBillOccurrencePaid,
 isBillPaid,
 isBillPaidOnDay,
 unpaidDueOccurrences,
+BILL_FREQUENCIES,
 dowLong,
 dowShort,
 formatDayLong,
@@ -134,6 +141,7 @@ vehicleShortLabel,
 type AutoTask,
 type HomeHubSectionId,
 type Bill,
+type BillFrequency,
 type BillOccurrence,
 type Chore,
 type DisplayEvent,
@@ -355,7 +363,7 @@ function ColorSwatchPicker({
 
 /**
  * One bill occurrence row: tap the bill to edit it; the button on the right
- * marks this month's occurrence paid (or undoes that). Overdue unpaid
+ * marks this occurrence paid (or undoes that). Overdue unpaid
  * occurrences render red and stay listed until marked paid.
  */
 function BillOccurrenceRow({
@@ -369,10 +377,10 @@ function BillOccurrenceRow({
   subline: string;
   setSheet: (s: Sheet) => void;
 }) {
-  const markPaid = useHubMutation((args: { billId: number; monthKey: string }) =>
+  const markPaid = useHubMutation((args: { billId: number; dueKey: string }) =>
     api.markBillPaid(args),
   );
-  const markUnpaid = useHubMutation((args: { billId: number; monthKey: string }) =>
+  const markUnpaid = useHubMutation((args: { billId: number; dueKey: string }) =>
     api.markBillUnpaid(args),
   );
   const { bill } = occ;
@@ -409,8 +417,8 @@ function BillOccurrenceRow({
       {occ.paid ? (
         <button
           type="button"
-          onClick={() => markUnpaid.mutate({ billId: bill.id, monthKey: occ.monthKey })}
-          aria-label={`Mark ${bill.name} for ${occ.monthKey} not paid`}
+          onClick={() => markUnpaid.mutate({ billId: bill.id, dueKey: occ.dueKey })}
+          aria-label={`Mark ${bill.name} for ${formatDayShort(occ.dueKey)} not paid`}
           className="flex shrink-0 items-center gap-1 rounded-full bg-teal-500/15 px-3 py-1.5 text-sm font-black text-teal-400"
         >
           <Check size={14} strokeWidth={3.5} /> Paid
@@ -418,7 +426,7 @@ function BillOccurrenceRow({
       ) : (
         <button
           type="button"
-          onClick={() => markPaid.mutate({ billId: bill.id, monthKey: occ.monthKey })}
+          onClick={() => markPaid.mutate({ billId: bill.id, dueKey: occ.dueKey })}
           aria-label={`Mark ${bill.name} paid`}
           className={`shrink-0 rounded-full px-3 py-1.5 text-sm font-black text-white ${
             occ.overdue ? "bg-red-600" : "bg-[var(--accent)]"
@@ -573,8 +581,10 @@ function BillsDueCard({
   );
   const overdueCount = dueNow.filter((o) => o.overdue).length;
   // Only bills that have started by this month count toward the total.
+  // Each bill counts its occurrences in the month times its amount, so
+  // a weekly bill counts about four times its amount, not once.
   const billsMonthlyTotal = billsActiveInMonth(data.bills, monthOf(today)).reduce(
-    (n, b) => n + b.amountCents,
+    (n, b) => n + billMonthlyAmountCents(b, monthOf(today)),
     0,
   );
 
@@ -3290,10 +3300,10 @@ function BudgetTab({
   const [budgetError, setBudgetError] = useState("");
   const deleteExpense = useHubMutation((args: { id: number }) => api.deleteExpense(args));
   const deleteBill = useHubMutation((args: { id: number }) => api.deleteBill(args));
-  const markBillPaid = useHubMutation((args: { billId: number; monthKey: string }) =>
+  const markBillPaid = useHubMutation((args: { billId: number; dueKey: string }) =>
     api.markBillPaid(args),
   );
-  const markBillUnpaid = useHubMutation((args: { billId: number; monthKey: string }) =>
+  const markBillUnpaid = useHubMutation((args: { billId: number; dueKey: string }) =>
     api.markBillUnpaid(args),
   );
   const setBudget = useHubMutation((args: { amountCents: number }) => api.setMonthlyBudget(args));
@@ -3322,8 +3332,10 @@ function BudgetTab({
     .filter((e) => e.shared || e.memberId == null)
     .reduce((n, e) => n + e.amountCents, 0);
   const sharedBills = activeBills.filter((b) => b.shared || b.memberId == null);
-  const sharedBillTotal = sharedBills.reduce((n, b) => n + b.amountCents, 0);
-  const billsMonthlyTotal = activeBills.reduce((n, b) => n + b.amountCents, 0);
+  // Each bill counts its occurrences in the month times its amount, so
+  // a weekly bill counts about four times its amount, not once.
+  const sharedBillTotal = sharedBills.reduce((n, b) => n + billMonthlyAmountCents(b, monthKey), 0);
+  const billsMonthlyTotal = activeBills.reduce((n, b) => n + billMonthlyAmountCents(b, monthKey), 0);
   // Equal share of the shared bills alone (e.g. 50% each for a couple).
   const sharedBillsPct = memberCount > 0 ? 100 / memberCount : 0;
   const responsibility = data.members.map((m) => {
@@ -3334,10 +3346,12 @@ function BudgetTab({
       personalExpenses + (memberCount > 0 ? sharedExpenseTotal / memberCount : 0);
     const personalBills = activeBills
       .filter((b) => !b.shared && b.memberId === m.id)
-      .reduce((n, b) => n + b.amountCents, 0);
-    // This member's share of the shared bills, bill by bill.
+      .reduce((n, b) => n + billMonthlyAmountCents(b, monthKey), 0);
+    // This member's share of the shared bills, bill by bill — each
+    // bill's share times its occurrence count in the month.
     const sharedSplit = sharedBills.reduce(
-      (n, b) => n + billShareCents(b, m.id, memberCount),
+      (n, b) =>
+        n + billShareCents(b, m.id, memberCount) * billOccurrenceKeysInMonth(b, monthKey).length,
       0,
     );
     const billsSpend = personalBills + sharedSplit;
@@ -3565,7 +3579,18 @@ function BudgetTab({
             <ul className="flex flex-col gap-2">
               {data.bills.map((b) => {
                 const owner = memberName(data.members, b.memberId);
-                const paidThisMonth = isBillPaid(data.billPayments, b.id, monthKey);
+                // Occurrences in the viewed month: "Paid" only when every
+                // one of them is paid; "Mark paid" pays the oldest unpaid
+                // one; tapping "Paid" undoes the latest paid one. Bills
+                // with no occurrence this month get no paid button.
+                const occKeys = billOccurrenceKeysInMonth(b, monthKey);
+                const unpaidKeys = occKeys.filter(
+                  (k) => !isBillOccurrencePaid(data.billPayments, b.id, k),
+                );
+                const paidKeys = occKeys.filter((k) =>
+                  isBillOccurrencePaid(data.billPayments, b.id, k),
+                );
+                const paidThisMonth = occKeys.length > 0 && unpaidKeys.length === 0;
                 const startsThisMonth = billStartMonth(b);
                 const notStarted = !billActiveInMonth(b, monthKey);
                 return (
@@ -3582,6 +3607,7 @@ function BudgetTab({
                       <span className="block truncate font-bold">{b.name}</span>
                       <span className="block text-sm font-semibold text-[var(--dim)]">
                         {b.category}
+                        {billFrequency(b) !== "monthly" ? ` · ${billFrequencyLabel(b)}` : ""}
                         {b.dueDay ? ` · Due day ${b.dueDay}` : ""} ·{" "}
                         {b.shared || b.memberId == null
                           ? "Shared split"
@@ -3589,7 +3615,7 @@ function BudgetTab({
                         {` · Starts ${formatMonthLong(startsThisMonth)}`}
                       </span>
                     </button>
-                    <span className="shrink-0 font-black tnum">{moneyExact(b.amountCents)}/mo</span>
+                    <span className="shrink-0 font-black tnum">{moneyExact(b.amountCents)}{billAmountSuffix(b)}</span>
                     {notStarted ? (
                       <span className="shrink-0 rounded-full bg-[var(--surface-3)] px-3 py-1.5 text-sm font-black text-[var(--dim)]">
                         Starts {formatMonthLong(startsThisMonth)}
@@ -3597,22 +3623,29 @@ function BudgetTab({
                     ) : paidThisMonth ? (
                       <button
                         type="button"
-                        onClick={() => markBillUnpaid.mutate({ billId: b.id, monthKey })}
-                        aria-label={`Mark ${b.name} not paid for ${formatMonthLong(monthKey)}`}
+                        onClick={() =>
+                          markBillUnpaid.mutate({
+                            billId: b.id,
+                            dueKey: paidKeys[paidKeys.length - 1],
+                          })
+                        }
+                        aria-label={`Mark ${b.name} not paid for ${formatDayShort(paidKeys[paidKeys.length - 1])}`}
                         className="flex shrink-0 items-center gap-1 rounded-full bg-teal-500/15 px-3 py-1.5 text-sm font-black text-teal-400"
                       >
                         <Check size={14} strokeWidth={3.5} /> Paid
                       </button>
-                    ) : (
+                    ) : unpaidKeys.length > 0 ? (
                       <button
                         type="button"
-                        onClick={() => markBillPaid.mutate({ billId: b.id, monthKey })}
-                        aria-label={`Mark ${b.name} paid for ${formatMonthLong(monthKey)}`}
+                        onClick={() =>
+                          markBillPaid.mutate({ billId: b.id, dueKey: unpaidKeys[0] })
+                        }
+                        aria-label={`Mark ${b.name} paid for ${formatDayShort(unpaidKeys[0])}`}
                         className="shrink-0 rounded-full bg-[var(--accent)] px-3 py-1.5 text-sm font-black text-white"
                       >
                         Mark paid
                       </button>
-                    )}
+                    ) : null}
                     <button
                       type="button"
                       aria-label={`Delete bill ${b.name}`}
@@ -5827,6 +5860,24 @@ function BillSheet({
   const [startMonth, setStartMonth] = useState<string>(
     initial ? billStartMonth(initial) : monthOf(todayKey()),
   );
+  // How often the bill recurs. Monthly is the old behavior; weekly,
+  // every 2 weeks, and every N days step forward from the due date in
+  // the starting month.
+  const [frequency, setFrequency] = useState<BillFrequency>(
+    initial ? billFrequency(initial) : "monthly",
+  );
+  const [frequencyDays, setFrequencyDays] = useState<string>(
+    initial?.frequencyDays ? String(initial.frequencyDays) : "10",
+  );
+  // The amount label follows the frequency.
+  const amountLabel =
+    frequency === "weekly"
+      ? "Amount ($/wk)"
+      : frequency === "biweekly"
+        ? "Amount ($/2 wks)"
+        : frequency === "every_x_days"
+          ? `Amount ($/${frequencyDays || "X"} days)`
+          : "Amount ($/mo)";
   // Starting month is picked with two dropdowns (month + year). Years run
   // from the bill's own start year (so editing an old bill still shows
   // it) through 10 years out; past months in the current year are
@@ -5867,6 +5918,14 @@ function BillSheet({
       setError("Enter a due day from 1 to 31.");
       return;
     }
+    const freqDays = frequency === "every_x_days" ? Number(frequencyDays) : null;
+    if (
+      frequency === "every_x_days" &&
+      (freqDays == null || !Number.isInteger(freqDays) || freqDays < 1)
+    ) {
+      setError("Enter how many days between bills (at least 1).");
+      return;
+    }
     if (reminderTime && !/^\d{2}:\d{2}$/.test(reminderTime)) {
       setError("Pick a reminder time.");
       return;
@@ -5898,6 +5957,8 @@ function BillSheet({
       dueDay: due,
       reminderTime: reminderTime || null,
       startMonth,
+      frequency,
+      frequencyDays: freqDays,
       splits: shared
         ? data.members.map((m) => ({ memberId: m.id, percent: splitPct(m.id) }))
         : [],
@@ -5921,6 +5982,7 @@ function BillSheet({
   return (
     <SheetShell title={initial ? "Edit Bill" : "Add Recurring Bill"} onClose={onClose}>
       <form onSubmit={submit} className="flex flex-col gap-3">
+        <SplitToggle shared={shared} onChange={setShared} />
         <div>
           <label htmlFor="bill-name" className={labelCls}>Bill name</label>
           <input
@@ -5934,7 +5996,7 @@ function BillSheet({
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label htmlFor="bill-amount" className={labelCls}>Amount ($/mo)</label>
+            <label htmlFor="bill-amount" className={labelCls}>{amountLabel}</label>
             <div className="relative">
               <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-bold text-[var(--dim)]" aria-hidden="true">$</span>
               <input
@@ -5959,18 +6021,49 @@ function BillSheet({
             />
           </div>
         </div>
-        {shared && data.members.length > 0 ? (
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="bill-reminder-time" className={labelCls}>Reminder time</label>
-              <input
-                id="bill-reminder-time"
-                type="time"
-                value={reminderTime}
-                onChange={(e) => setReminderTime(e.target.value)}
+        <div className={shared && data.members.length > 0 ? "grid grid-cols-2 gap-3" : ""}>
+          <div>
+            <label htmlFor="bill-reminder-time" className={labelCls}>Reminder time</label>
+            <input
+              id="bill-reminder-time"
+              type="time"
+              value={reminderTime}
+              onChange={(e) => setReminderTime(e.target.value)}
+              className={inputCls}
+            />
+            <div className="mt-3">
+              <label htmlFor="bill-frequency" className={labelCls}>Frequency</label>
+              <select
+                id="bill-frequency"
+                value={frequency}
+                onChange={(e) => setFrequency(e.target.value as BillFrequency)}
                 className={inputCls}
-              />
+              >
+                {BILL_FREQUENCIES.map((f) => (
+                  <option key={f.value} value={f.value}>{f.label}</option>
+                ))}
+              </select>
+              {frequency === "every_x_days" ? (
+                <div className="mt-2 flex items-center gap-2">
+                  <span className="text-sm font-bold text-[var(--dim)]">Every</span>
+                  <input
+                    id="bill-frequency-days"
+                    inputMode="numeric"
+                    value={frequencyDays}
+                    onChange={(e) => setFrequencyDays(e.target.value.replace(/[^0-9]/g, ""))}
+                    onBlur={(e) => {
+                      const v = Number.parseInt(e.target.value, 10);
+                      setFrequencyDays(String(Number.isFinite(v) && v >= 1 ? v : 10));
+                    }}
+                    aria-label="Days between bills"
+                    className={`${inputCls} w-20 text-right`}
+                  />
+                  <span className="text-sm font-bold text-[var(--dim)]">days</span>
+                </div>
+              ) : null}
             </div>
+          </div>
+          {shared && data.members.length > 0 ? (
             <div>
               <span className={labelCls}>Who pays what?</span>
               <div className="flex flex-col gap-2">
@@ -6025,19 +6118,8 @@ function BillSheet({
                 </button>
               </div>
             </div>
-          </div>
-        ) : (
-          <div>
-            <label htmlFor="bill-reminder-time" className={labelCls}>Reminder time</label>
-            <input
-              id="bill-reminder-time"
-              type="time"
-              value={reminderTime}
-              onChange={(e) => setReminderTime(e.target.value)}
-              className={inputCls}
-            />
-          </div>
-        )}
+          ) : null}
+        </div>
         <div>
           <span className={labelCls}>Starting month</span>
           <div className="grid grid-cols-2 gap-3">
@@ -6105,7 +6187,6 @@ function BillSheet({
             </select>
           </div>
         </div>
-        <SplitToggle shared={shared} onChange={setShared} />
         {dueDay ? (
           initial ? (
             <PersistedRemindersField data={data} itemType="bill" itemKey={String(initial.id)} />
@@ -6113,7 +6194,7 @@ function BillSheet({
             <StagedRemindersField value={stagedReminders} onChange={setStagedReminders} />
           )
         ) : (
-          <p className="text-sm font-semibold text-[var(--dim)]">Add a due day above to set reminders for this bill — they ring on the due day each month at the reminder time.</p>
+          <p className="text-sm font-semibold text-[var(--dim)]">Add a due day above to set reminders for this bill — they ring on each due date at the reminder time.</p>
         )}
         {error ? <p className="text-sm font-bold text-red-400">{error}</p> : null}
         <button type="submit" className="rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-white">
