@@ -2561,7 +2561,7 @@ function CalendarTab({
             const isOverdueDay =
               d < today &&
               (cellUnpaid.length > 0 || cellChoresOpen.length > 0 || cellAutoOpen.length > 0);
-            // Small bars under the date: one segment per person involved
+            // Little vertical bars under the date: one per person involved
             // that day — bill payers and event attendees, each color once.
             const cellColors: string[] = [];
             for (const b of cellBills) {
@@ -2584,7 +2584,7 @@ function CalendarTab({
                 }}
                 aria-label={`${formatDayLong(d)}: ${evs.length} events${cellBills.length > 0 ? `, ${cellBills.length} bill${cellBills.length === 1 ? "" : "s"} due${cellOverdue ? " (overdue)" : cellUnpaid.length === 0 ? " (paid)" : ""}` : ""}${cellAuto.length > 0 ? `, ${cellAuto.length} auto service${cellAuto.length === 1 ? "" : "s"} due${cellAutoOverdue ? " (overdue)" : cellAutoOpen.length === 0 ? " (done)" : ""}` : ""}${cellChores.length > 0 ? `, ${cellChores.length} chore${cellChores.length === 1 ? "" : "s"} due${cellChoresOverdue ? " (overdue)" : cellChoresOpen.length === 0 ? " (done)" : ""}` : ""}`}
                 aria-pressed={selected}
-                className={`relative flex min-h-16 flex-col items-center justify-center gap-0.5 rounded-xl py-1 ${
+                className={`flex min-h-16 flex-col items-center justify-center gap-0.5 rounded-xl py-1 ${
                   selected
                     ? "bg-[var(--accent)] text-white"
                     : isOverdueDay && inMonth
@@ -2623,11 +2623,11 @@ function CalendarTab({
                   </span>
                 ) : null}
                 {cellColors.length > 0 ? (
-                  <span className="absolute inset-y-0 left-0 flex w-1.5 flex-col overflow-hidden rounded-l-xl" aria-hidden="true">
+                  <span className="flex items-end gap-0.5" aria-hidden="true">
                     {cellColors.map((c) => (
                       <span
                         key={c}
-                        className="w-full flex-1"
+                        className="h-3 w-1 rounded-full"
                         style={{ backgroundColor: c }}
                       />
                     ))}
