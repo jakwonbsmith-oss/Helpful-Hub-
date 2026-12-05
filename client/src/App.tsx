@@ -8064,6 +8064,10 @@ export function App() {
                 <UserPlus size={18} className="mt-0.5 shrink-0 text-[var(--accent)]" />
                 <span>Invite your household from Settings → People &amp; Invites with an invite code.</span>
               </li>
+              <li className="flex items-start gap-2.5">
+                <Users size={18} className="mt-0.5 shrink-0 text-[var(--accent)]" />
+                <span>Child View: in Settings → Who can log in, you can mark a login as a Child, so children only see their own Home, Calendar, Chores, and Meals.</span>
+              </li>
             </ul>
             <button type="button" onClick={dismissWelcome} className="mt-5 w-full rounded-xl bg-[var(--accent)] px-4 py-3 font-black text-white">
               Get started
