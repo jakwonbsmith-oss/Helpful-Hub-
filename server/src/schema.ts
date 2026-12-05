@@ -335,6 +335,14 @@ export const accounts = sqliteTable("accounts", {
   emailVerified: integer("email_verified").notNull().default(0),
   role: text("role", { enum: ["owner", "member"] }).notNull().default("member"),
   invitedByName: text("invited_by_name"), // null for the owner / direct sign-ups
+  /** 1 when this login is a Kid — the kid view shows only their own
+      day and their own chores, and the server refuses kid accounts
+      from financial and admin actions. Only an owner can set this. */
+  isKid: integer("is_kid").notNull().default(0),
+  /** The family member this login is linked to (for Kid logins) — the
+      kid sees that member's chores and events. Null = not linked yet,
+      in which case the kid view is an empty state, not the household. */
+  memberId: integer("member_id"),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
