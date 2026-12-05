@@ -71,8 +71,19 @@ body {
   font-family: var(--font-sans);
 }
 
-.tnum {
-  font-variant-numeric: tabular-nums;
+/* iOS safe areas: the sticky header already uses the tailwindcss-safe-area
+   plugin's pt-safe (env(safe-area-inset-top)), and the sign-in page uses
+   pt-safe too, so the header clears the notch / Dynamic Island. The
+   bottom tab bar below uses pb-safe the same way (env(safe-area-inset-bottom))
+   to clear the home indicator. Where a browser does not support env(),
+   the plugin's --twsa-* variables resolve to nothing and the padding
+   falls back to 0 — the app simply renders without the inset. */
+.tab-bar-clearance {
+  /* Room for the fixed bottom tab bar (~60px) + the bottom safe-area
+     inset (up to ~34px on iPhones with a home indicator) + breathing
+     room, so the bar never covers page content. env() falls back to 0px
+     where safe-area insets are unsupported. */
+  padding-bottom: calc(7.5rem + env(safe-area-inset-bottom, 0px));
 }
 
 /* Phone tap targets: at least 32px tall. */
