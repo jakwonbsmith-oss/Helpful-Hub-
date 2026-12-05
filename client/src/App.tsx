@@ -4212,6 +4212,19 @@ function SettingsTab({
   // (older hubs), fall back to owners, mirroring the server's fallback.
   const isCreator =
     data.creatorAccountId != null ? myAccount?.id === data.creatorAccountId : isOwner;
+  // App usage totals (creator only): the query only runs for the hub
+  // creator of household 1, and the server refuses anyone else — so the
+  // numbers are never sent to another owner, a member, or a child. (The
+  // server also requires household 1, so the creator of some other hub
+  // can't see them either.)
+  const canSeeAppUsage = isCreator && isAppOwner;
+  const appUsage = useQuery({
+    queryKey: ["appUsage"],
+    queryFn: () => api.getAppUsage({}),
+    enabled: canSeeAppUsage,
+    staleTime: 5 * 60 * 1000,
+    retry: 1,
+  });
   // Push notifications on this device: on means due reminders and
   // past-due alerts reach this phone even when the hub is closed. This is
   // per device, not per hub — turning it off here leaves other devices
@@ -4486,6 +4499,33 @@ function SettingsTab({
           </>
         )}
       </section>
+
+      {canSeeAppUsage ? (
+        <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5" aria-label="App usage">
+          <h2 className="mb-2 flex items-center gap-2 text-lg font-black"><Users size={19} className="text-[var(--accent)]" /> App usage</h2>
+          <p className="text-sm font-semibold text-[var(--dim)]">How many people use Helpful Hub. Only you can see this.</p>
+          {appUsage.data ? (
+            <dl className="mt-3 grid grid-cols-3 gap-3">
+              <div>
+                <dt className="text-sm font-semibold text-[var(--dim)]">Accounts</dt>
+                <dd className="text-2xl font-black">{appUsage.data.totalAccounts}</dd>
+              </div>
+              <div>
+                <dt className="text-sm font-semibold text-[var(--dim)]">Households</dt>
+                <dd className="text-2xl font-black">{appUsage.data.totalHouseholds}</dd>
+              </div>
+              <div>
+                <dt className="text-sm font-semibold text-[var(--dim)]">New in 30 days</dt>
+                <dd className="text-2xl font-black">{appUsage.data.accountsLast30Days}</dd>
+              </div>
+            </dl>
+          ) : appUsage.isPending ? (
+            <p className="mt-3 text-sm font-semibold text-[var(--dim)]">Loading…</p>
+          ) : (
+            <p className="mt-3 text-sm font-semibold text-[var(--dim)]">Couldn&apos;t load usage right now.</p>
+          )}
+        </section>
+      ) : null}
 
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5" aria-label="Support Us">
         <h2 className="mb-2 flex items-center gap-2 text-lg font-black"><Heart size={19} className="text-[var(--accent)]" /> Support Us</h2>
