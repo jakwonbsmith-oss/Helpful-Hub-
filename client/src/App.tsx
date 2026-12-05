@@ -622,14 +622,14 @@ function BillsDueCard({
     <Card title="Bills Due" actionLabel="Budget" onAction={() => goTab("budget")}>
       {data.bills.length === 0 ? (
         <p className="text-[var(--dim)]">
-          No recurring bills yet — add rent, utilities, or subscriptions on the Budget
+          No recurring bills yet. Add rent, utilities, or subscriptions on the Budget
           tab and they&apos;ll show up here and on the calendar on their due day.
         </p>
       ) : (
         <>
           {overdueCount > 0 ? (
             <p className="mb-2 font-black text-red-400">
-              {overdueCount} bill{overdueCount === 1 ? " is" : "s are"} overdue — they
+              {overdueCount} bill{overdueCount === 1 ? " is" : "s are"} overdue. They
               stay here until marked paid.
             </p>
           ) : null}
@@ -637,7 +637,7 @@ function BillsDueCard({
             <p className="text-[var(--dim)]">
               No bills due right now
               {nextStartMonth
-                ? ` — the next bill starts in ${formatMonthLong(nextStartMonth)}.`
+                ? ` The next bill starts in ${formatMonthLong(nextStartMonth)}.`
                 : "."}
             </p>
           ) : null}
@@ -933,7 +933,7 @@ function WeatherCard({ data }: { data: HubData }) {
   const submitManual = (e: FormEvent) => {
     e.preventDefault();
     if (!draft.trim()) {
-      setFormError("Type a city, state, or ZIP first — or use automatic location above.");
+      setFormError("Type a city, state, or ZIP first, or use automatic location above.");
       return;
     }
     setFormError("");
@@ -958,7 +958,7 @@ function WeatherCard({ data }: { data: HubData }) {
                     ? "Automatic location isn't available on this device or browser. Type your location below instead."
                     : saved
                       ? "Change the location used for weather at the top of your hub."
-                      : "Weather for where you live, right at the top of your hub. We try your device location automatically — or type a place below."}
+                      : "Weather for where you live, right at the top of your hub. We try your device location automatically, or type a place below."}
             </p>
           </div>
         </div>
@@ -1100,7 +1100,7 @@ function WeatherCard({ data }: { data: HubData }) {
             </p>
           ) : null}
           {geoStatus === "denied" ? (
-            <p className="mt-2 text-sm font-bold text-[var(--dim)]">Location access was denied — your typed/detected location above is still being used.</p>
+            <p className="mt-2 text-sm font-bold text-[var(--dim)]">Location access was denied. Your typed/detected location above is still being used.</p>
           ) : null}
         </>
       ) : null}
@@ -1340,7 +1340,7 @@ function HubNewsCard({
         </h2>
       </div>
       {news.length === 0 ? (
-        <p className="text-[var(--dim)]">Nothing changed yet — new activity will show up here.</p>
+        <p className="text-[var(--dim)]">Nothing changed yet. New activity will show up here.</p>
       ) : (
         <ul className="flex flex-col gap-2">
           {news.map((item) => (
@@ -1421,7 +1421,7 @@ function StockCard({ data }: { data: HubData }) {
   const submitSymbol = (e: FormEvent) => {
     e.preventDefault();
     if (!symbolDraft.trim()) {
-      setSymbolError("Type a ticker first — like AAPL.");
+      setSymbolError("Type a ticker first, like AAPL.");
       return;
     }
     setSymbolError("");
@@ -1431,7 +1431,7 @@ function StockCard({ data }: { data: HubData }) {
     e.preventDefault();
     const price = Number(priceDraft);
     if (!Number.isFinite(price) || price <= 0) {
-      setAlertError("Type a target price first — like 200.");
+      setAlertError("Type a target price first, like 200.");
       return;
     }
     setAlertError("");
@@ -1468,7 +1468,7 @@ function StockCard({ data }: { data: HubData }) {
       {showAddForm ? (
         <form onSubmit={submitSymbol} className="flex flex-col gap-2">
           <p className="text-sm font-semibold text-[var(--dim)]">
-            Pick a stock to watch — type its ticker, like AAPL or TSLA. Everyone in the hub
+            Pick a stock to watch. Type its ticker, like AAPL or TSLA. Everyone in the hub
             picks their own.
           </p>
           <div className="flex gap-2">
@@ -1543,7 +1543,7 @@ function StockCard({ data }: { data: HubData }) {
                         ) : null}
                       </>
                     ) : (
-                      <p className="text-[var(--dim)]">No price right now — try reloading the hub.</p>
+                      <p className="text-[var(--dim)]">No price right now. Try reloading the hub.</p>
                     )}
                   </div>
                   <button
@@ -1653,7 +1653,7 @@ function StockCard({ data }: { data: HubData }) {
                     )
                   ) : (
                     <p className="mt-2 text-sm font-semibold text-[var(--dim)]">
-                      You have 3 price reminders — remove one to add another.
+                      You have 3 price reminders. Remove one to add another.
                     </p>
                   )}
                 </div>
@@ -1663,7 +1663,7 @@ function StockCard({ data }: { data: HubData }) {
           <p className="text-xs font-semibold text-[var(--dim)]">Prices delayed ~15 min · Yahoo Finance</p>
           {watched.length >= 5 ? (
             <p className="text-sm font-semibold text-[var(--dim)]">
-              You&apos;re watching 5 stocks — remove one to add another.
+              You&apos;re watching 5 stocks. Remove one to add another.
             </p>
           ) : null}
         </div>
@@ -1766,7 +1766,7 @@ function PastDueCard({
       {total === 0 ? (
         <p className="flex items-center gap-2 font-semibold text-[var(--dim)]">
           <Check size={16} className="shrink-0 text-teal-400" strokeWidth={3.5} aria-hidden="true" />
-          Nothing past due — you&apos;re all caught up.
+          Nothing past due. You&apos;re all caught up.
         </p>
       ) : (
         <div className="flex flex-col gap-4">
@@ -1901,7 +1901,7 @@ function AutoMaintenanceCard({
       </div>
       {vehicles.length === 0 ? (
         <div>
-          <p className="font-semibold text-[var(--dim)]">No vehicles yet — add your car, truck, or SUV to track oil changes, tires, brakes, inspections, and more.</p>
+          <p className="font-semibold text-[var(--dim)]">No vehicles yet. Add your car, truck, or SUV to track oil changes, tires, brakes, inspections, and more.</p>
           <button type="button" onClick={() => setSheet({ kind: "vehicle" })} className="mt-3 flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 font-black text-white">
             <Plus size={16} strokeWidth={3} /> Add Vehicle
           </button>
@@ -1918,9 +1918,9 @@ function AutoMaintenanceCard({
             ))}
           </div>
           {open.length === 0 ? (
-            <p className="flex items-center gap-2 font-semibold text-[var(--dim)]"><Check size={16} className="text-teal-400" strokeWidth={3.5} /> All caught up — no service due. {doneCount > 0 ? `${doneCount} completed.` : ""}</p>
+            <p className="flex items-center gap-2 font-semibold text-[var(--dim)]"><Check size={16} className="text-teal-400" strokeWidth={3.5} /> All caught up. No service due. {doneCount > 0 ? `${doneCount} completed.` : ""}</p>
           ) : nextUp.length === 0 ? (
-            <p className="font-semibold text-[var(--dim)]">{open.length} upcoming service{open.length === 1 ? "" : "s"} scheduled — nothing due in the next 30 days.</p>
+            <p className="font-semibold text-[var(--dim)]">{open.length} upcoming service{open.length === 1 ? "" : "s"} scheduled. Nothing due in the next 30 days.</p>
           ) : (
             <ul className="flex flex-col gap-2">
               {nextUp.map((t) => {
@@ -2147,7 +2147,7 @@ function HomeTab({
           <p className="text-[var(--dim)]">
             {isKid
               ? `Nothing planned for ${relativeDayLabel(viewDay).toLowerCase()} yet.`
-              : `Nothing planned for ${relativeDayLabel(viewDay).toLowerCase()} yet — tap Add Event to put something on the board.`}
+              : `Nothing planned for ${relativeDayLabel(viewDay).toLowerCase()} yet. Tap Add Event to put something on the board.`}
           </p>
         ) : (
           <div className="flex flex-col gap-2">
@@ -2323,7 +2323,7 @@ function HomeTab({
       <div style={{ order: homeOrder("chores") }} className={homeHidden.has("chores") ? "hidden" : ""}>
       <Card title="Priority Chores" actionLabel="All Chores" onAction={() => goTab("chores")}>
         {fallbackChores.length === 0 ? (
-          <p className="text-[var(--dim)]">No open chores — the house is in good shape.</p>
+          <p className="text-[var(--dim)]">No open chores. The house is in good shape.</p>
         ) : (
           <ul className="flex flex-col gap-2">
             {fallbackChores.map((c) => {
@@ -2572,7 +2572,7 @@ function CalendarTab({
         <section className="rounded-3xl border border-red-500/50 bg-[var(--surface)] p-4 sm:p-5">
           <h2 className="mb-1 text-lg font-black text-red-400">Overdue Bills</h2>
           <p className="mb-3 text-sm font-semibold text-[var(--dim)]">
-            Past their due date and not marked paid yet — they stay here until they are.
+            Past their due date and not marked paid yet. They stay here until they are.
           </p>
           <ul className="flex flex-col gap-2">
             {overdueBills.map((occ) => (
@@ -2594,7 +2594,7 @@ function CalendarTab({
             <Car size={19} aria-hidden="true" /> Overdue Auto Service
           </h2>
           <p className="mb-3 text-sm font-semibold text-[var(--dim)]">
-            Past its due date and not checked off yet — it stays here until it is.
+            Past its due date and not checked off yet. It stays here until it is.
           </p>
           <ul className="flex flex-col gap-2">
             {overdueAuto.map((t) => (
@@ -3178,7 +3178,7 @@ function ListCard({ list }: { list: HubList }) {
         </div>
       </div>
       {list.items.length === 0 ? (
-        <p className="mb-3 text-[var(--dim)]">This list is empty — add the first item below.</p>
+        <p className="mb-3 text-[var(--dim)]">This list is empty. Add the first item below.</p>
       ) : (
         <ul className="mb-3 flex flex-col gap-2">
           {list.items.map((i) => (
@@ -3344,8 +3344,8 @@ function ChoresTab({
           {filter === "done"
             ? "Nothing checked off yet."
             : isKid
-              ? "No open chores right now — nice work!"
-              : "No open chores — add one and assign it to someone in the house."}
+              ? "No open chores right now. Nice work!"
+              : "No open chores. Add one and assign it to someone in the house."}
         </p>
       ) : (
         groups.map((g) => (
@@ -3462,7 +3462,7 @@ function MealsTab({
       </div>
       {visibleDays.length === 0 ? (
         <p className="text-[var(--dim)]">
-          Past days aren&apos;t shown — tap Next to come back to this week.
+          Past days aren&apos;t shown. Tap Next to come back to this week.
         </p>
       ) : null}
       {visibleDays.map((d) => {
@@ -3802,7 +3802,7 @@ function BudgetTab({
         </div>
         {data.bills.length === 0 ? (
           <p className="text-[var(--dim)]">
-            No recurring bills yet — add rent, utilities, or subscriptions and mark each one
+            No recurring bills yet. Add rent, utilities, or subscriptions and mark each one
             personal or shared.
           </p>
         ) : (
@@ -4037,7 +4037,7 @@ function AutoTab({
         <div className="flex items-start justify-between gap-2">
           <div>
             <h1 className="text-3xl font-black">Auto</h1>
-            <p className="mt-1 text-[var(--dim)]">Oil, tires, brakes, inspections — keep every vehicle on schedule</p>
+            <p className="mt-1 text-[var(--dim)]">Oil, tires, brakes, inspections. Keep every vehicle on schedule</p>
           </div>
           <button type="button" onClick={() => setSheet({ kind: "vehicle" })} className="flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 font-black">
             <Car size={16} /> Add Vehicle
@@ -4086,7 +4086,7 @@ function AutoTab({
         <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 text-center">
           <Car size={36} className="mx-auto text-[var(--accent)]" />
           <h2 className="mt-2 text-lg font-black">No vehicles yet</h2>
-          <p className="mt-1 font-semibold text-[var(--dim)]">Add your first vehicle to start tracking maintenance — oil changes, tire rotations, brake checks, inspections, and more.</p>
+          <p className="mt-1 font-semibold text-[var(--dim)]">Add your first vehicle to start tracking maintenance, oil changes, tire rotations, brake checks, inspections, and more.</p>
           <button type="button" onClick={() => setSheet({ kind: "vehicle" })} className="mx-auto mt-4 flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-5 py-2.5 font-black text-white"><Plus size={18} strokeWidth={3} /> Add Vehicle</button>
         </section>
       )}
@@ -4099,7 +4099,7 @@ function AutoTab({
             ))}
           </div>
           {visible.length === 0 ? (
-            <p className="text-[var(--dim)]">{filter === "done" ? "No completed service yet — check off a task when it's done and it will show here with its cost and date." : "No open service due — tap Add Service to schedule oil, tires, brakes, or anything else."}</p>
+            <p className="text-[var(--dim)]">{filter === "done" ? "No completed service yet. Check off a task when it's done and it will show here with its cost and date." : "No open service due. Tap Add Service to schedule oil, tires, brakes, or anything else."}</p>
           ) : (
             groups.map((g) => (
               <section key={g.title}>
@@ -4131,7 +4131,7 @@ function AutoTab({
               <button key={s} type="button" onClick={() => setSheet({ kind: "autoTask" })} className="rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-sm font-bold text-[var(--dim)]">+ {s}</button>
             ))}
           </div>
-          <p className="text-sm font-semibold text-[var(--dim)]">Tap a suggestion or Add Service to schedule it — pick the vehicle, date, and mileage in the form.</p>
+          <p className="text-sm font-semibold text-[var(--dim)]">Tap a suggestion or Add Service to schedule it. Pick the vehicle, date, and mileage in the form.</p>
         </>
       ) : null}
     </div>
@@ -4222,7 +4222,7 @@ function SettingsTab({
         const p = await Notification.requestPermission().catch(() => "denied" as NotificationPermission);
         if (p !== "granted") {
           setPushState("denied");
-          setPushNote("Notifications are blocked — allow them in your browser settings first.");
+          setPushNote("Notifications are blocked. Allow them in your browser settings first.");
           return;
         }
       }
@@ -4230,14 +4230,14 @@ function SettingsTab({
       if (res === "on") setPushState("on");
       else if (res === "denied") {
         setPushState("denied");
-        setPushNote("Notifications are blocked — allow them in your browser settings first.");
+        setPushNote("Notifications are blocked. Allow them in your browser settings first.");
       } else {
         setPushState("off");
-        setPushNote("Push notifications aren't available on this browser — reminders still pop up while the hub is open.");
+        setPushNote("Push notifications aren't available on this browser. Reminders still pop up while the hub is open.");
       }
     } catch {
       setPushState("off");
-      setPushNote("Couldn't turn push notifications on — try again.");
+      setPushNote("Couldn't turn push notifications on. Try again.");
     }
   };
   // Google Calendar sync: the caller's own phone calendar. Imported
@@ -4272,7 +4272,7 @@ function SettingsTab({
     setGcalNote("");
     try {
       const res = await api.syncGoogleCalendar({ force: true });
-      setGcalNote(`Synced — ${res.imported} event${res.imported === 1 ? "" : "s"} from Google Calendar.`);
+      setGcalNote(`Synced. ${res.imported} event${res.imported === 1 ? "" : "s"} from Google Calendar.`);
       await qc.invalidateQueries({ queryKey: ["hub"] });
     } catch (err) {
       setGcalError(err instanceof Error && err.message ? err.message : "Couldn't sync with Google Calendar. Try again.");
@@ -4292,7 +4292,7 @@ function SettingsTab({
     try {
       await api.disconnectGoogleCalendar({});
       setGcalDisconnectArmed(false);
-      setGcalNote("Google Calendar disconnected — its imported events were removed from the hub.");
+      setGcalNote("Google Calendar disconnected. Its imported events were removed from the hub.");
       await qc.invalidateQueries({ queryKey: ["hub"] });
     } catch (err) {
       setGcalError(err instanceof Error && err.message ? err.message : "Couldn't disconnect. Try again.");
@@ -4344,7 +4344,7 @@ function SettingsTab({
   const submitTipJar = (e: FormEvent) => {
     e.preventDefault();
     const url = tipDraft.trim();
-    if (!url) { setTipError("Paste your tip page link first — Cash App, Venmo, PayPal, Ko-fi, or any tip page."); return; }
+    if (!url) { setTipError("Paste your tip page link first, Cash App, Venmo, PayPal, Ko-fi, or any tip page."); return; }
     setTipError(""); setTipNote("");
     setTipJar.mutate({ url });
   };
@@ -4374,7 +4374,7 @@ function SettingsTab({
   const submitContact = (e: FormEvent) => {
     e.preventDefault();
     const email = contactDraft.trim();
-    if (!email) { setContactError("Add a contact email first — the address people should email to reach you."); return; }
+    if (!email) { setContactError("Add a contact email first. The address people should email to reach you."); return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { setContactError("That doesn't look like a valid email address. Check it and try again."); return; }
     setContactError(""); setContactNote("");
     setContact.mutate({ contactEmail: email });
@@ -4387,7 +4387,7 @@ function SettingsTab({
   const homeHiddenSet = new Set<HomeHubSectionId>(homeLayout.hidden);
   const setLayout = useMutation({
     mutationFn: async (args: { order: HomeHubSectionId[]; hidden: HomeHubSectionId[] }) => await api.setHomeHubLayout(args),
-    onSuccess: () => { setLayoutNote("Home Hub updated — check the Home Hub to see your new layout."); setLayoutError(""); void qc.invalidateQueries({ queryKey: ["hub"] }); },
+    onSuccess: () => { setLayoutNote("Home Hub updated. Check the Home Hub to see your new layout."); setLayoutError(""); void qc.invalidateQueries({ queryKey: ["hub"] }); },
     onError: (e) => setLayoutError(e.message || "Couldn't save that change. Try again."),
   });
   const resetLayout = useMutation({
@@ -4461,7 +4461,7 @@ function SettingsTab({
                 <button type="button" disabled={setTipJar.isPending} onClick={() => { setTipNote(""); setTipError(""); setTipJar.mutate({ url: "" }); }} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-black text-red-400 disabled:opacity-50">Remove tip jar</button>
               </div>
             ) : (
-              <p className="text-sm font-semibold text-[var(--dim)]">Set by Helpful Hub — only the app owner can change this.</p>
+              <p className="text-sm font-semibold text-[var(--dim)]">Set by Helpful Hub. Only the app owner can change this.</p>
             )}
           </div>
         ) : (
@@ -4473,7 +4473,7 @@ function SettingsTab({
             </div>
             {tipError ? <p className="text-sm font-bold text-red-400">{tipError}</p> : null}
             {tipNote ? <p className="text-sm font-bold text-teal-400">{tipNote}</p> : null}
-            {!isAppOwner ? <p className="text-sm font-semibold text-[var(--dim)]">Set by Helpful Hub — only the app owner can change this.</p> : null}
+            {!isAppOwner ? <p className="text-sm font-semibold text-[var(--dim)]">Set by Helpful Hub. Only the app owner can change this.</p> : null}
             <div className="flex flex-wrap gap-2">
               <button type="submit" disabled={setTipJar.isPending || !isAppOwner} className="rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-white disabled:opacity-60">Save Tip Link</button>
               {data.tipJarUrl ? <button type="button" onClick={() => setTipEditing(false)} className="rounded-xl bg-[var(--surface-2)] px-4 py-2.5 font-black">Cancel</button> : null}
@@ -4498,7 +4498,7 @@ function SettingsTab({
                 <button type="button" disabled={setContact.isPending} onClick={() => { setContactNote(""); setContactError(""); setContact.mutate({ contactEmail: "" }); }} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-black text-red-400 disabled:opacity-50">Remove contact email</button>
               </div>
             ) : (
-              <p className="text-sm font-semibold text-[var(--dim)]">Set by Helpful Hub — only the app owner can change this.</p>
+              <p className="text-sm font-semibold text-[var(--dim)]">Set by Helpful Hub. Only the app owner can change this.</p>
             )}
           </div>
         ) : (
@@ -4510,7 +4510,7 @@ function SettingsTab({
             </div>
             {contactError ? <p className="text-sm font-bold text-red-400">{contactError}</p> : null}
             {contactNote ? <p className="text-sm font-bold text-teal-400">{contactNote}</p> : null}
-            {!isAppOwner ? <p className="text-sm font-semibold text-[var(--dim)]">Set by Helpful Hub — only the app owner can change this.</p> : null}
+            {!isAppOwner ? <p className="text-sm font-semibold text-[var(--dim)]">Set by Helpful Hub. Only the app owner can change this.</p> : null}
             <div className="flex flex-wrap gap-2">
               <button type="submit" disabled={setContact.isPending || !isAppOwner} className="rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-white disabled:opacity-60">Save Contact Email</button>
               {data.contactEmail ? <button type="button" onClick={() => setContactEditing(false)} className="rounded-xl bg-[var(--surface-2)] px-4 py-2.5 font-black">Cancel</button> : null}
@@ -4556,7 +4556,7 @@ function SettingsTab({
           <h2 className="flex items-center gap-2 text-lg font-black"><LayoutGrid size={19} className="text-[var(--accent)]" /> Customize Home Hub</h2>
           <button type="button" onClick={() => goTab("home")} className="shrink-0 rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-sm font-black">Preview Hub</button>
         </div>
-        <p className="mb-3 text-sm font-semibold text-[var(--dim)]">Move cards up or down to change the order on your Home Hub, or hide a card you don&apos;t want there. Hiding a card also removes its entry from the menu — Meals, Chores, Auto, and Lists &amp; Budget have menu entries. Hiding only hides the card — your bills, chores, meals, and other data stay saved in their own tabs, and you can add the card back here anytime. Only the hub creator can change the Home Hub layout.</p>
+        <p className="mb-3 text-sm font-semibold text-[var(--dim)]">Move cards up or down to change the order on your Home Hub, or hide a card you don&apos;t want there. Hiding a card also removes its entry from the menu. Meals, Chores, Auto, and Lists &amp; Budget have menu entries. Hiding only hides the card. Your bills, chores, meals, and other data stay saved in their own tabs, and you can add the card back here anytime. Only the hub creator can change the Home Hub layout.</p>
         {!isCreator ? (
           <p className="mb-3 text-sm font-semibold text-[var(--dim)]">Only the hub creator can change the Home Hub layout.</p>
         ) : null}
@@ -4606,7 +4606,7 @@ function SettingsTab({
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
         <h2 className="mb-3 flex items-center gap-2 text-lg font-black"><Settings size={19} className="text-[var(--accent)]" /> Appearance &amp; Weather</h2>
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-3">
-          <div><p className="font-black">Theme</p><p className="text-sm font-semibold text-[var(--dim)]">{themePref === "system" ? `System — follows your phone (currently ${theme === "dark" ? "Dark" : "Light"})` : themePref === "dark" ? "Dark — deep navy" : "Light — light blue"}</p></div>
+          <div><p className="font-black">Theme</p><p className="text-sm font-semibold text-[var(--dim)]">{themePref === "system" ? `System. Follows your phone (currently ${theme === "dark" ? "Dark" : "Light"})` : themePref === "dark" ? "Dark. Deep navy." : "Light. Light blue."}</p></div>
           <div className="flex shrink-0 gap-1 rounded-full bg-[var(--surface)] p-1" role="group" aria-label="Theme">
             {(["system", "dark", "light"] as const).map((p) => (
               <button key={p} type="button" aria-pressed={themePref === p} onClick={() => onThemePref(p)} className={`rounded-full px-3 py-1.5 text-sm font-black ${themePref === p ? "bg-[var(--accent)] text-white" : ""}`}>{p === "system" ? "System" : p === "dark" ? "Dark" : "Light"}</button>
@@ -4614,17 +4614,17 @@ function SettingsTab({
           </div>
         </div>
         <div className="mt-2 flex items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-3">
-          <div className="min-w-0"><p className="font-black">Weather location</p><p className="truncate text-sm font-semibold text-[var(--dim)]">{data.weatherLocation ?? "Not set — Home Hub will try to detect it"}</p></div>
+          <div className="min-w-0"><p className="font-black">Weather location</p><p className="truncate text-sm font-semibold text-[var(--dim)]">{data.weatherLocation ?? "Not set. Home Hub will try to detect it."}</p></div>
           <div className="flex shrink-0 gap-1">
             <button type="button" onClick={() => goTab("home")} className="rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-black">Change on Hub</button>
             {data.weatherLocation ? <button type="button" onClick={() => clearWeather.mutate()} className="rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-black text-red-400">Clear</button> : null}
           </div>
         </div>
         <div className="mt-2 flex items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-3">
-          <div className="min-w-0"><p className="font-black">Push notifications</p><p className="text-sm font-semibold text-[var(--dim)]">{pushState === "unsupported" ? "Not available on this browser" : pushState === "denied" ? "Blocked — allow notifications in your browser settings" : pushState === "on" ? "On — reminders reach this phone even when the hub is closed" : "Off — reminders only pop up while the hub is open"}</p>{pushNote ? <p className="mt-1 text-sm font-semibold text-red-400">{pushNote}</p> : null}</div>
+          <div className="min-w-0"><p className="font-black">Push notifications</p><p className="text-sm font-semibold text-[var(--dim)]">{pushState === "unsupported" ? "Not available on this browser" : pushState === "denied" ? "Blocked. Allow notifications in your browser settings." : pushState === "on" ? "On. Reminders reach this phone even when the hub is closed." : "Off. Reminders only pop up while the hub is open."}</p>{pushNote ? <p className="mt-1 text-sm font-semibold text-red-400">{pushNote}</p> : null}</div>
           <button type="button" onClick={togglePush} disabled={pushState === "unsupported" || pushState === "busy"} className="shrink-0 rounded-full bg-[var(--surface)] px-4 py-2 font-black disabled:opacity-40">{pushState === "on" ? "On" : "Off"}</button>
         </div>
-        <p className="mt-3 text-sm font-semibold text-[var(--dim)]">Reminders ring from the Home Hub — up to 3 per event, chore, bill, or meal. Notifications are on automatically: when a reminder fires, a notification pops up while the hub is open, and anything past due — an unpaid bill, an unfinished chore, or overdue auto service — notifies once a day while it stays past due, even if no reminder was set on it (your browser may ask once to allow them). With push notifications on, those same alerts also reach this phone when the hub is closed. Past-due and due-reminder alerts also show in a Notifications banner at the top of the hub. On iPhone, push only works once Helpful Hub is added to the Home Screen.</p>
+        <p className="mt-3 text-sm font-semibold text-[var(--dim)]">Reminders ring from the Home Hub, up to 3 per event, chore, bill, or meal. Notifications are on automatically: when a reminder fires, a notification pops up while the hub is open, and anything past due, an unpaid bill, an unfinished chore, or overdue auto service, notifies once a day while it stays past due, even if no reminder was set on it (your browser may ask once to allow them). With push notifications on, those same alerts also reach this phone when the hub is closed. Past-due and due-reminder alerts also show in a Notifications banner at the top of the hub. On iPhone, push only works once Helpful Hub is added to the Home Screen.</p>
       </section>
 
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
@@ -4654,7 +4654,7 @@ function SettingsTab({
             )}
           </div>
         </div>
-        <p className="mt-3 text-sm font-semibold text-[var(--dim)]">Your phone events show on the hub calendar and Home Hub for everyone in the hub, labeled with your name — and when someone else in the hub connects their calendar, you see theirs the same way. Events you add in the hub are copied to your Google Calendar. Imported events can&apos;t be edited or deleted from the hub; change them in Google Calendar instead, then Refresh here. If you edit a hub event on Google, the hub won&apos;t pick that edit up. The next time you edit it in the hub, the hub&apos;s copy overwrites Google&apos;s.</p>
+        <p className="mt-3 text-sm font-semibold text-[var(--dim)]">Your phone events show on the hub calendar and Home Hub for everyone in the hub, labeled with your name, and when someone else in the hub connects their calendar, you see theirs the same way. Events you add in the hub are copied to your Google Calendar. Imported events can&apos;t be edited or deleted from the hub; change them in Google Calendar instead, then Refresh here. If you edit a hub event on Google, the hub won&apos;t pick that edit up. The next time you edit it in the hub, the hub&apos;s copy overwrites Google&apos;s.</p>
       </section>
 
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
@@ -4675,13 +4675,13 @@ function SettingsTab({
         <p className="text-sm font-semibold text-[var(--dim)]">
           {authUser.email}
           {authUser.id != null
-            ? ` · Your login${authUser.role === "owner" ? " (owner)" : ""} — sign in with it on any phone or browser`
+            ? ` · Your login${authUser.role === "owner" ? " (owner)" : ""}. Sign in with it on any phone or browser`
             : " · Signed in on this device (older device-only sign-in)"}
         </p>
         <p className="mt-2 text-sm font-semibold text-[var(--dim)]">
           {authUser.id != null
-            ? "Your login is saved on the Helpful Hub server, and everyone you've invited signs in with their own. Your hub data is shared and stays saved when anyone signs out — signing out never deletes bills, chores, meals, or auto records."
-            : "Your hub data is saved in Helpful Hub and stays there when you sign out — signing out never deletes bills, chores, meals, or auto records. See People & Invites above to move this login onto the server."}
+            ? "Your login is saved on the Helpful Hub server, and everyone you've invited signs in with their own. Your hub data is shared and stays saved when anyone signs out. Signing out never deletes bills, chores, meals, or auto records."
+            : "Your hub data is saved in Helpful Hub and stays there when you sign out. Signing out never deletes bills, chores, meals, or auto records. See People & Invites above to move this login onto the server."}
         </p>
         <button type="button" onClick={onRequestSignOut} className="mt-3 flex items-center gap-2 rounded-xl border border-red-500/40 px-4 py-2.5 font-black text-red-400"><LogOut size={16} /> Sign out</button>
       </section>
@@ -4690,7 +4690,7 @@ function SettingsTab({
         <h2 className="mb-2 flex items-center gap-2 text-lg font-black text-red-400"><TriangleAlert size={19} /> Delete hub</h2>
         {!deleteArmed ? (
           <>
-            <p className="text-sm font-semibold text-[var(--dim)]">Permanently delete this entire hub — everything in it, for everyone in it. This can&apos;t be undone.</p>
+            <p className="text-sm font-semibold text-[var(--dim)]">Permanently delete this entire hub. Everything in it, for everyone in it. This can&apos;t be undone.</p>
             {isCreator ? (
               <button type="button" onClick={() => { setDeleteArmed(true); setDeleteError(""); setDeleteConfirmText(""); }} className="mt-3 rounded-xl bg-red-600 px-4 py-2.5 font-black text-white">Delete hub…</button>
             ) : (
@@ -4699,12 +4699,12 @@ function SettingsTab({
           </>
         ) : (
           <>
-            <p className="text-sm font-bold text-red-400">Warning — this permanently deletes the whole hub, and it can&apos;t be undone:</p>
+            <p className="text-sm font-bold text-red-400">Warning. This permanently deletes the whole hub, and it can&apos;t be undone:</p>
             <ul className="mt-2 list-disc space-y-1 pl-5 text-sm font-semibold text-[var(--dim)]">
               <li>All bills, chores, meals, lists, events, reminders, expenses, and budgets</li>
               <li>All vehicles and auto services</li>
               <li>All family members&apos; access to this hub</li>
-              <li>All logins for this hub, including yours — everyone will be signed out</li>
+              <li>All logins for this hub, including yours. Everyone will be signed out</li>
               <li>All invites for this hub</li>
             </ul>
             {data.householdId === 1 ? (
@@ -4771,7 +4771,7 @@ function InviteManager({
     mutationFn: async (args: { createdByName: string; createdByEmail: string; inviteeName: string; inviteeEmail: string }) => await api.createInvite(args),
     onSuccess: (result) => {
       setLastInviteCode(result.code);
-      setInviteNote("Invite created — share the code below with them. It works for 24 hours.");
+      setInviteNote("Invite created. Share the code below with them. It works for 24 hours.");
       setInviteError("");
       setInviteForName("");
       setInviteForEmail("");
@@ -4781,7 +4781,7 @@ function InviteManager({
   });
   const revokeInvite = useMutation({
     mutationFn: async (args: { id: number }) => await api.revokeInvite(args),
-    onSuccess: () => { setInviteNote("Invite cancelled — that code can no longer be used."); void qc.invalidateQueries({ queryKey: ["hub"] }); },
+    onSuccess: () => { setInviteNote("Invite cancelled. That code can no longer be used."); void qc.invalidateQueries({ queryKey: ["hub"] }); },
     onError: (e) => setInviteError(e.message || "Couldn't cancel that invite. Try again."),
   });
   const removeAccount = useMutation({
@@ -4824,7 +4824,7 @@ function InviteManager({
   const [kidLinkName, setKidLinkName] = useState("");
   const [kidLinkFor, setKidLinkFor] = useState<number | null>(null);
   const inviteShareText = (code: string) =>
-    `You're invited to join our Helpful Hub! Tap to join: https://helpful-hub.onrender.com/?invite=${encodeURIComponent(code)} — or enter code ${code} in the app. This code works for 24 hours.`;
+    `You're invited to join our Helpful Hub! Tap to join: https://helpful-hub.onrender.com/?invite=${encodeURIComponent(code)}, or enter code ${code} in the app. This code works for 24 hours.`;
   const copyInvite = async (code: string) => {
     const text = inviteShareText(code);
     try {
@@ -4842,7 +4842,7 @@ function InviteManager({
         document.body.removeChild(ta);
         setCopiedCode(code);
       } catch {
-        setInviteError("Copy didn't work on this device — long-press the code to copy it instead.");
+        setInviteError("Copy didn't work on this device. Long-press the code to copy it instead.");
       }
     }
   };
@@ -4862,7 +4862,7 @@ function InviteManager({
     e.preventDefault();
     const email = inviteForEmail.trim();
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      setInviteError("That email doesn't look right — check it, or leave the email blank and share the code with anyone.");
+      setInviteError("That email doesn't look right. Check it, or leave the email blank and share the code with anyone.");
       return;
     }
     setInviteError("");
@@ -4879,7 +4879,7 @@ function InviteManager({
   return (
     <>
       <p className="text-sm font-semibold text-[var(--dim)]">
-        Multiple people can log in — each person gets their own email and password, and every
+        Multiple people can log in. Each person gets their own email and password, and every
         login opens this same shared hub. Here&apos;s the loop: you create an invite code and
         share it, they join from the sign-in page with their own login, and once they&apos;re
         in they can invite the next person.
@@ -4888,7 +4888,7 @@ function InviteManager({
       {!myAccount ? (
         <p className="mt-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-sm font-bold">
           Heads up: this device is still signed in with your older device-only sign-in, so your
-          login isn&apos;t on the server yet. It still works here — and to sign in on another
+          login isn&apos;t on the server yet. It still works here, and to sign in on another
           phone and invite people as yourself, sign out once, then use Create account on the
           sign-in page with your email ({authUser.email}) to make your server login.
         </p>
@@ -4900,7 +4900,7 @@ function InviteManager({
       {accounts.length === 0 ? (
         <p className="text-sm font-semibold text-[var(--dim)]">
           No server logins yet. The first person to create an account from the sign-in page
-          becomes the owner — after that, invite everyone else from here.
+          becomes the owner. After that, invite everyone else from here.
         </p>
       ) : (
         <ul className="flex flex-col gap-2">
@@ -4982,8 +4982,8 @@ function InviteManager({
                 </div>
                 <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
                   {a.memberId == null
-                    ? "Not linked yet — this login sees an empty kid view until you link them to someone in the family."
-                    : "They see only this person's chores and events — no bills, budget, or settings."}
+                    ? "Not linked yet. This login sees an empty kid view until you link them to someone in the family."
+                    : "They see only this person's chores and events. No bills, budget, or settings."}
                 </p>
                 <form
                   onSubmit={(e) => {
@@ -5019,7 +5019,7 @@ function InviteManager({
         </ul>
       )}
       <p className="mt-2 text-sm font-semibold text-[var(--dim)]">
-        Removing a login only stops that person signing in — the shared hub and everything in
+        Removing a login only stops that person signing in. The shared hub and everything in
         it stay untouched.
       </p>
 
@@ -5038,7 +5038,7 @@ function InviteManager({
           </div>
         </div>
         <p className="text-sm font-semibold text-[var(--dim)]">
-          Helpful Hub doesn&apos;t send the invite for you — you&apos;ll get a code to share by
+          Helpful Hub doesn&apos;t send the invite for you. You&apos;ll get a code to share by
           text, message, or in person. Leave both blank to make a code anyone can use once.
         </p>
         {inviteError ? <p className="text-sm font-bold text-red-400">{inviteError}</p> : null}
@@ -5062,7 +5062,7 @@ function InviteManager({
             </button>
           </div>
           <p className="mt-2 text-sm font-semibold text-[var(--dim)]">
-            They tap the link and the code fills itself in — or they open Helpful Hub, tap
+            They tap the link and the code fills itself in, or they open Helpful Hub, tap
             “Have an invite code? Join your hub” on the sign-in page, and enter the code.
           </p>
         </div>
@@ -5110,7 +5110,7 @@ function InviteManager({
 
       {acceptedInvites.length > 0 ? (
         <p className="mt-4 text-sm font-semibold text-[var(--dim)]">
-          Joined through invites: {acceptedInvites.map((i) => i.acceptedByName ?? "Someone").join(", ")} — the loop is working.
+          Joined through invites: {acceptedInvites.map((i) => i.acceptedByName ?? "Someone").join(", ")}. The loop is working.
         </p>
       ) : null}
     </>
@@ -5160,7 +5160,7 @@ function PasskeyManager() {
     mutationFn: async (args: { id: string }) => await api.removePasskey(args),
     onSuccess: () => {
       setConfirmingRemoveId(null);
-      setNote("Fingerprint sign-in removed — your password still works.");
+      setNote("Fingerprint sign-in removed. Your password still works.");
       setError("");
       void passkeysQuery.refetch();
     },
@@ -5178,7 +5178,7 @@ function PasskeyManager() {
         optionsJSON: options as PublicKeyCredentialCreationOptionsJSON,
       });
       await api.passkeyRegister({ name, response });
-      setNote(`"${name}" added — you can now sign in with your fingerprint or face on this device.`);
+      setNote(`"${name}" added. You can now sign in with your fingerprint or face on this device.`);
       setPasskeyName("This device");
       await passkeysQuery.refetch();
     } catch (err: any) {
@@ -5197,7 +5197,7 @@ function PasskeyManager() {
     <>
       <p className="text-sm font-semibold text-[var(--dim)]">
         Sign in with your fingerprint or face on this device instead of typing your password. Your
-        password keeps working too — this is an extra way in, not a replacement.
+        password keeps working too. This is an extra way in, not a replacement.
       </p>
       {passkeys.length === 0 ? (
         <p className="mt-3 text-sm font-semibold text-[var(--dim)]">No fingerprint sign-in on this login yet.</p>
@@ -5323,7 +5323,7 @@ function FamilyTab({
       </form>
 
       {data.members.length === 0 ? (
-        <p className="text-[var(--dim)]">No family members yet — add the first person above.</p>
+        <p className="text-[var(--dim)]">No family members yet. Add the first person above.</p>
       ) : (
         <ul className="flex flex-col gap-2">
           {data.members.map((m) => {
@@ -5563,7 +5563,7 @@ function EventSheet({
       return;
     }
     if (!date || date < todayKey()) {
-      setError("Pick today or a future date — past dates can't be used.");
+      setError("Pick today or a future date. Past dates can't be used.");
       return;
     }
     if (!allDay && !time) {
@@ -5687,7 +5687,7 @@ function EventSheet({
                 className={inputCls}
               />
               <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
-                {eventRepeatLabel({ repeatPattern })} — changes apply to all dates, and deleting it deletes the whole series.
+                {eventRepeatLabel({ repeatPattern })}. Changes apply to all dates, and deleting it deletes the whole series.
               </p>
             </div>
           ) : null}
@@ -5818,7 +5818,7 @@ function ChoreSheet({
       return;
     }
     if (!dueDate || dueDate < todayKey()) {
-      setError("Pick today or a future due date — past dates can't be used.");
+      setError("Pick today or a future due date. Past dates can't be used.");
       return;
     }
     if (recurrence === "custom_days" && recurrenceDays.length === 0) {
@@ -5967,7 +5967,7 @@ function ChoreSheet({
           ) : recurrence !== "none" ? (
             <p className="mt-1 flex items-center gap-1.5 text-sm font-semibold text-[var(--dim)]">
               <Repeat size={14} aria-hidden="true" />
-              Checking it off schedules the next one automatically — this one stays in Done.
+              Checking it off schedules the next one automatically. This one stays in Done.
             </p>
           ) : null}
         </div>
@@ -6013,11 +6013,11 @@ function MealSheet({
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (isPastDate) {
-      setError("Meals can only be added or edited for today and future dates — past dates can't be used.");
+      setError("Meals can only be added or edited for today and future dates. Past dates can't be used.");
       return;
     }
     if (!dish.trim()) {
-      setError("Type a dish first — or clear the slot below.");
+      setError("Type a dish first, or clear the slot below.");
       return;
     }
     if (existing) {
@@ -6052,7 +6052,7 @@ function MealSheet({
         </div>
         {isPastDate ? (
           <p className="text-sm font-bold text-red-400">
-            This date is in the past — meals can only be added or edited for today and future dates.
+            This date is in the past. Meals can only be added or edited for today and future dates.
             {existing ? " You can still clear this meal below." : ""}
           </p>
         ) : existing ? (
@@ -6212,7 +6212,7 @@ function ExpenseSheet({
       return;
     }
     if (!date || date < todayKey()) {
-      setError("Pick today or a future date — past dates can't be used.");
+      setError("Pick today or a future date. Past dates can't be used.");
       return;
     }
     const payload = {
@@ -6439,7 +6439,7 @@ function BillSheet({
       startMonth < monthOf(todayKey()) &&
       (!initial || startMonth !== billStartMonth(initial))
     ) {
-      setError("Pick this month or a future month — bills can't start in the past.");
+      setError("Pick this month or a future month. Bills can't start in the past.");
       return;
     }
     if (shared && splitTotal !== 100) {
@@ -6692,7 +6692,7 @@ function BillSheet({
             <StagedRemindersField value={stagedReminders} onChange={setStagedReminders} />
           )
         ) : (
-          <p className="text-sm font-semibold text-[var(--dim)]">Add a due day above to set reminders for this bill — they ring on each due date at the reminder time.</p>
+          <p className="text-sm font-semibold text-[var(--dim)]">Add a due day above to set reminders for this bill. They ring on each due date at the reminder time.</p>
         )}
         {error ? <p className="text-sm font-bold text-red-400">{error}</p> : null}
         <button type="submit" className="rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-white">
@@ -6816,7 +6816,7 @@ function VehicleSheet({
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) { setError("Give the vehicle a name first — e.g. My Camry or Family SUV."); return; }
+    if (!name.trim()) { setError("Give the vehicle a name first, e.g. My Camry or Family SUV."); return; }
     const yr = year.trim() ? Number(year) : null;
     if (yr != null && (!Number.isInteger(yr) || yr < 1950 || yr > 2100)) { setError("Enter a valid year between 1950 and 2100, or leave it blank."); return; }
     const mi = mileage.trim() ? Number(mileage.replace(/,/g, "")) : null;
@@ -6889,8 +6889,8 @@ function AutoTaskSheet({
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!vehicleId) { setError("Pick a vehicle first — add one from the Auto tab if you haven't yet."); return; }
-    if (!title.trim()) { setError("Name the service first — e.g. Oil Change."); return; }
+    if (!vehicleId) { setError("Pick a vehicle first. Add one from the Auto tab if you haven't yet."); return; }
+    if (!title.trim()) { setError("Name the service first, e.g. Oil Change."); return; }
     if (!dueDate) { setError("Pick a due date."); return; }
     const dm = dueMileage.trim() ? Number(dueMileage.replace(/,/g, "")) : null;
     if (dm != null && (!Number.isFinite(dm) || dm < 0)) { setError("Enter a due mileage of 0 or more, or leave it blank."); return; }
@@ -6911,7 +6911,7 @@ function AutoTaskSheet({
             <option value="">Select a vehicle…</option>
             {vehicles.map((v) => <option key={v.id} value={v.id}>{vehicleLabel(v)}</option>)}
           </select>
-          {vehicles.length === 0 ? <p className="mt-1 text-sm font-bold text-red-400">No vehicles yet — close this and tap Add Vehicle on the Auto tab first.</p> : null}
+          {vehicles.length === 0 ? <p className="mt-1 text-sm font-bold text-red-400">No vehicles yet. Close this and tap Add Vehicle on the Auto tab first.</p> : null}
         </div>
         <div>
           <label htmlFor="auto-title" className={labelCls}>Service</label>
@@ -7191,10 +7191,10 @@ export function App() {
       /* the notice still shows — the URL just keeps the param */
     }
     if (gcal === "connected") {
-      setGcalNotice({ kind: "ok", text: "Google Calendar connected — your phone events now show on the hub calendar for everyone in the hub." });
+      setGcalNotice({ kind: "ok", text: "Google Calendar connected. Your phone events now show on the hub calendar for everyone in the hub." });
       void qc.invalidateQueries({ queryKey: ["hub"] });
     } else {
-      setGcalNotice({ kind: "error", text: "Google Calendar couldn't connect — try again from Settings." });
+      setGcalNotice({ kind: "error", text: "Google Calendar couldn't connect. Try again from Settings." });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -7895,7 +7895,7 @@ export function App() {
                 </div>
                 <h2 id="rating-popup-title" className="mt-3 text-center text-xl font-black">Thanks for rating us!</h2>
                 <p className="mt-1 text-center font-semibold text-[var(--dim)]">
-                  You gave Helpful Hub {ratingStars} star{ratingStars === 1 ? "" : "s"} — thank you! Leaving the same rating on the app store really helps other families find us.
+                  You gave Helpful Hub {ratingStars} star{ratingStars === 1 ? "" : "s"}. Thank you! Leaving the same rating on the app store really helps other families find us.
                 </p>
                 <button type="button" onClick={() => setRatingPrompt("hidden")} className="mt-4 w-full rounded-xl bg-[var(--accent)] px-4 py-3 font-black text-white">
                   Done
@@ -7951,12 +7951,12 @@ export function App() {
             <h2 id="welcome-popup-title" className="text-xl font-black">Welcome to Helpful Hub</h2>
             <p className="mt-1 font-black text-[var(--accent)]">Your life in one place</p>
             <p className="mt-2 font-semibold text-[var(--dim)]">
-              Here&apos;s the quick tour — it only takes a minute:
+              Here&apos;s the quick tour. It only takes a minute:
             </p>
             <ul className="mt-3 flex flex-col gap-3 font-semibold">
               <li className="flex items-start gap-2.5">
                 <Home size={18} className="mt-0.5 shrink-0 text-[var(--accent)]" />
-                <span>Your hub is shared — everyone you invite sees the same bills, calendar, lists, and chores.</span>
+                <span>Your hub is shared. Everyone you invite sees the same bills, calendar, lists, and chores.</span>
               </li>
               <li className="flex items-start gap-2.5">
                 <Menu size={18} className="mt-0.5 shrink-0 text-[var(--accent)]" />
@@ -7964,7 +7964,7 @@ export function App() {
               </li>
               <li className="flex items-start gap-2.5">
                 <Plus size={18} className="mt-0.5 shrink-0 text-[var(--accent)]" />
-                <span>Add bills in Budget, chores in Chores, and meals in Meals — they&apos;ll show up on your Home Hub and Calendar.</span>
+                <span>Add bills in Budget, chores in Chores, and meals in Meals. They&apos;ll show up on your Home Hub and Calendar.</span>
               </li>
               <li className="flex items-start gap-2.5">
                 <UserPlus size={18} className="mt-0.5 shrink-0 text-[var(--accent)]" />
@@ -7983,7 +7983,7 @@ export function App() {
           <div className="w-full max-w-sm rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-xl">
             <h2 id="signout-popup-title" className="text-xl font-black">Sign out?</h2>
             <p className="mt-1 font-semibold text-[var(--dim)]">
-              Are you sure you want to log out? You&apos;ll need your email and password — or fingerprint — to sign back in. Your hub data stays saved.
+              Are you sure you want to log out? You&apos;ll need your email and password, or fingerprint, to sign back in. Your hub data stays saved.
             </p>
             <button type="button" onClick={() => { setSignOutConfirm(false); signOut(); }} className="mt-4 w-full rounded-xl bg-red-600 px-4 py-3 font-black text-white">
               Log out
