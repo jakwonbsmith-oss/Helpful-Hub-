@@ -358,6 +358,7 @@ const choreRecurrence = z.enum([
   "monthly",
   "custom_days",
   "every_n_days",
+  "yearly",
 ]);
 const choreOut = z.object({
   id: z.number(),
@@ -388,6 +389,14 @@ function addMonthKey(key: string): string {
   const dt = new Date(y, m, Math.min(d, daysInNext));
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
 }
+/** One year forward from `fromKey`, same month and day — a Feb 29 due
+    date falls back to Feb 28 in non-leap years. */
+function addYearKey(key: string): string {
+  const [y = 1970, m = 1, d = 1] = key.split("-").map(Number);
+  const daysInMonth = new Date(y + 1, m, 0).getDate();
+  const day = Math.min(d, daysInMonth);
+  return `${y + 1}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
 /** One step forward from `fromKey` under the recurrence rule. */
 function stepRecurrence(
   fromKey: string,
@@ -404,6 +413,8 @@ function stepRecurrence(
       return addDaysKey(fromKey, 14);
     case "monthly":
       return addMonthKey(fromKey);
+    case "yearly":
+      return addYearKey(fromKey);
     case "every_n_days":
       return addDaysKey(fromKey, Math.max(2, intervalDays ?? 2));
     case "custom_days": {
@@ -1042,7 +1053,7 @@ async function saveEventAttendees(ctx: Ctx, eventId: number, attendeeIds: number
 
 // How often a bill recurs: monthly, weekly, every 2 weeks, or every N
 // days (frequencyDays). Monthly is the old behavior.
-const billFrequencyInput = z.enum(["monthly", "weekly", "biweekly", "every_x_days"]);
+const billFrequencyInput = z.enum(["monthly", "weekly", "biweekly", "every_x_days", "yearly"]);
 
 // One split entry per member: their percent share of a shared bill.
 const billSplitInput = z.array(
@@ -3105,8 +3116,8 @@ export const Actions = {
       allDay: z.boolean().default(false),
       attendeeIds: z.array(z.number().int().positive()).max(50).default([]),
       notes: z.string().trim().max(300).default(""),
-      /** Repeat rule: none | daily | weekly | biweekly | monthly. */
-      repeatPattern: z.enum(["none", "daily", "weekly", "biweekly", "monthly"]).default("none"),
+      /** Repeat rule: none | daily | weekly | biweekly | monthly | yearly. */
+      repeatPattern: z.enum(["none", "daily", "weekly", "biweekly", "monthly", "yearly"]).default("none"),
       /** Last date the rule repeats on (YYYY-MM-DD), or null for forever. */
       repeatUntil: dateStr.nullable().default(null),
     }),
@@ -3183,7 +3194,7 @@ export const Actions = {
       allDay: z.boolean().default(false),
       attendeeIds: z.array(z.number().int().positive()).max(50).default([]),
       notes: z.string().trim().max(300).default(""),
-      repeatPattern: z.enum(["none", "daily", "weekly", "biweekly", "monthly"]).default("none"),
+      repeatPattern: z.enum(["none", "daily", "weekly", "biweekly", "monthly", "yearly"]).default("none"),
       repeatUntil: dateStr.nullable().default(null),
     }),
     response: okWithGoogleSyncResponse,
@@ -3343,7 +3354,7 @@ export const Actions = {
 
   addChore: defineAction({
     description:
-      "Adds a chore with a due date, priority, optional assignee, and an optional recurrence (daily, weekly, every 2 weeks, monthly, by chosen days of the week, or every N days).",
+      "Adds a chore with a due date, priority, optional assignee, and an optional recurrence (daily, weekly, every 2 weeks, monthly, yearly, by chosen days of the week, or every N days).",
     request: z.object({
       title: z.string().trim().min(1).max(120),
       assigneeMemberId: z.number().int().positive().nullable(),
@@ -3752,7 +3763,7 @@ export const Actions = {
   }),
 
   addBill: defineAction({
-    description: "Adds a recurring bill, personal to one member or shared across the household. The bill only shows up and counts from its starting month (YYYY-MM) onward, repeating at its frequency (monthly, weekly, every 2 weeks, or every N days) from the due date in that month.",
+    description: "Adds a recurring bill, personal to one member or shared across the household. The bill only shows up and counts from its starting month (YYYY-MM) onward, repeating at its frequency (monthly, weekly, every 2 weeks, yearly, or every N days) from the due date in that month.",
     request: z.object({
       name: z.string().trim().min(1).max(120),
       amountCents: z.number().int().positive().max(100_000_000),
