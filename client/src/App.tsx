@@ -6510,6 +6510,17 @@ const TABS: { id: Tab; label: string; icon: typeof Home }[] = [
   { id: "settings", label: "Settings", icon: Settings },
 ];
 
+// The fixed bottom tab bar shows only the primary sections, with short
+// labels. Chores, Meals, Auto, and Settings stay reachable from the
+// hamburger menu exactly as today.
+const PRIMARY_TABS: { id: Tab; label: string; icon: typeof Home }[] = [
+  { id: "home", label: "Home", icon: Home },
+  { id: "calendar", label: "Calendar", icon: CalendarDays },
+  { id: "lists", label: "Lists", icon: ShoppingCart },
+  { id: "budget", label: "Budget", icon: Wallet },
+  { id: "family", label: "Family", icon: Users },
+];
+
 export function App() {
   const [tab, setTab] = useState<Tab>("home");
   // Theme: a per-device choice stored in localStorage ("system" is the
@@ -7191,7 +7202,7 @@ export function App() {
         ) : null}
       </header>
 
-      <main className="mx-auto max-w-3xl px-4 pt-5 pb-10">
+      <main className="mx-auto max-w-3xl px-4 pt-5 tab-bar-clearance">
         {hub.isPending ? (
           <p className="py-16 text-center font-bold text-[var(--dim)]">Loading your hub…</p>
         ) : hub.isError || !data ? (
@@ -7333,6 +7344,47 @@ export function App() {
           </>
         )}
       </main>
+
+      {/* Native-feeling bottom tab bar for the primary sections. Fixed to
+          the bottom with pb-safe so it clears the iPhone home indicator.
+          Same tab switching as the hamburger menu (setTab, close menu and
+          quick-add, close any open sheet, scroll to top). Tabs the user
+          hid in Customize Home Hub stay hidden here too, matching the menu. */}
+      <nav
+        aria-label="Primary sections"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--surface)] pb-safe"
+      >
+        <div className="mx-auto flex max-w-3xl items-stretch px-2 pt-2">
+          {PRIMARY_TABS.filter(({ id }) => !hiddenMenuTabs.has(id)).map(({ id, label, icon: Icon }) => {
+            const active = tab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  setTab(id);
+                  setMenuOpen(false);
+                  setQuickOpen(false);
+                  setSheet(null);
+                  try {
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  } catch {
+                    /* scroll unavailable in this webview */
+                  }
+                }}
+                aria-current={active ? "page" : undefined}
+                aria-label={label}
+                className={`flex flex-1 flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] leading-4 font-black ${
+                  active ? "text-[var(--accent)]" : "text-[var(--dim)] hover:text-[var(--text)]"
+                }`}
+              >
+                <Icon size={22} strokeWidth={active ? 2.5 : 2} />
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
 
       {sheet && data ? (
         sheet.kind === "event" ? (
