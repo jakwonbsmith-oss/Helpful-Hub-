@@ -189,7 +189,7 @@ async function recordHubActivity(ctx: Ctx, entry: HubActivityEntry): Promise<voi
 type ActionsModule = Record<string, any>;
 const defineAction = <T>(def: T): T => def;
 
-import { and, asc, desc, eq, isNull, or } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, lt, or } from "drizzle-orm";
 import * as schema from "./schema";
 import { createSession, deleteSession, randomHex, sha256Hex } from "./session";
 import { sendMail } from "./mailer";
@@ -198,6 +198,15 @@ import * as googleCal from "./googleCalendar";
 import { fetchLocalNews } from "./news";
 import { verifyGoogleIdToken } from "./googleSignIn";
 import { MAX_WATCHED_STOCKS, fetchQuote, normalizeSymbol, priceToCents } from "./stocks";
+import {
+  PASSKEY_CHALLENGE_TTL_MS,
+  base64urlToPublicKey,
+  newAuthenticationOptions,
+  newRegistrationOptions,
+  publicKeyToBase64url,
+  verifyNewPasskey,
+  verifyPasskeySignIn,
+} from "./passkey";
 
 const dateStr = z
   .string()
@@ -661,6 +670,44 @@ const inviteCheckResponse = z.object({
   message: z.string(),
 });
 const createInviteResponse = z.object({ id: z.number(), code: z.string() });
+/** One registered passkey on a login, as Settings shows it. */
+const passkeyOut = z.object({
+  /** The credential id (base64url) — also the remove key. */
+  id: z.string(),
+  /** The name the person gave this device's passkey. */
+  name: z.string(),
+  createdAtMs: z.number(),
+});
+/** The credential response the browser sends back after the device
+    signs a registration challenge. Zod guards the envelope; the
+    WebAuthn library re-validates every field cryptographically. */
+const passkeyRegistrationResponse = z.object({
+  id: z.string().min(1).max(1024),
+  rawId: z.string().min(1).max(1024),
+  type: z.literal("public-key"),
+  response: z.object({
+    attestationObject: z.string().min(1),
+    clientDataJSON: z.string().min(1),
+    transports: z.array(z.string()).optional(),
+  }),
+  clientExtensionResults: z.record(z.string(), z.unknown()).optional(),
+  authenticatorAttachment: z.string().optional(),
+});
+/** The credential response the browser sends back after the device
+    signs an authentication challenge. Same note as above. */
+const passkeyAuthenticationResponse = z.object({
+  id: z.string().min(1).max(1024),
+  rawId: z.string().min(1).max(1024),
+  type: z.literal("public-key"),
+  response: z.object({
+    authenticatorData: z.string().min(1),
+    clientDataJSON: z.string().min(1),
+    signature: z.string().min(1),
+    userHandle: z.string().optional(),
+  }),
+  clientExtensionResults: z.record(z.string(), z.unknown()).optional(),
+  authenticatorAttachment: z.string().optional(),
+});
 
 function normaliseEmail(v: string): string {
   return v.trim().toLowerCase();
@@ -1067,6 +1114,59 @@ async function deleteRemindersFor(ctx: Ctx, itemType: string, itemKey: string) {
 }
 
 const okResponse = z.object({ ok: z.literal(true) });
+
+/** Stores a one-time WebAuthn challenge. Registration challenges use
+    the id `reg-<accountId>` (one outstanding per account — a fresh
+    options call replaces the last); authentication challenges use a
+    random id that goes back to the client. Expired rows are swept on
+    the way in so abandoned attempts don't pile up. */
+async function storePasskeyChallenge(
+  db: any,
+  opts: { id: string; accountId: number | null; purpose: "registration" | "authentication"; challenge: string },
+): Promise<string> {
+  await db.delete(schema.passkeyChallenges).where(lt(schema.passkeyChallenges.expiresAt, new Date()));
+  await db.delete(schema.passkeyChallenges).where(eq(schema.passkeyChallenges.id, opts.id));
+  await db.insert(schema.passkeyChallenges).values({
+    id: opts.id,
+    accountId: opts.accountId,
+    purpose: opts.purpose,
+    challenge: opts.challenge,
+    expiresAt: new Date(Date.now() + PASSKEY_CHALLENGE_TTL_MS),
+    createdAt: new Date(),
+  });
+  return opts.id;
+}
+
+/** Takes a stored challenge (single-use: the row is deleted whether
+    the check succeeds or not) and returns its challenge string plus
+    the account it belonged to, or throws when there is none, it is
+    for the other purpose, or it expired. */
+async function takePasskeyChallenge(
+  db: any,
+  id: string,
+  purpose: "registration" | "authentication",
+): Promise<{ challenge: string; accountId: number | null }> {
+  const rows = await db
+    .select()
+    .from(schema.passkeyChallenges)
+    .where(eq(schema.passkeyChallenges.id, id));
+  const row = rows[0];
+  if (row) {
+    await db.delete(schema.passkeyChallenges).where(eq(schema.passkeyChallenges.id, id));
+  }
+  if (!row || row.purpose !== purpose || row.expiresAt.getTime() < Date.now()) {
+    throw new Error("That fingerprint step expired — start again.");
+  }
+  return { challenge: row.challenge, accountId: row.accountId };
+}
+
+/** Deletes every passkey and outstanding challenge for one account —
+    used when a login is removed or leaves, so its fingerprints die
+    with it. Called with the account id from the removal handlers. */
+async function deletePasskeysForAccount(db: any, accountId: number): Promise<void> {
+  await db.delete(schema.passkeys).where(eq(schema.passkeys.accountId, accountId));
+  await db.delete(schema.passkeyChallenges).where(eq(schema.passkeyChallenges.accountId, accountId));
+}
 const idResponse = z.object({ id: z.number() });
 /** Event save responses also carry the Google mirror outcome: null
     when there is no Google connection or the mirror worked, otherwise
@@ -1535,6 +1635,194 @@ export const Actions = {
     response: okResponse,
     async handler(ctx: Ctx): Promise<z.infer<typeof okResponse>> {
       await deleteSession(ctx.db(), ctx.sessionToken);
+      return { ok: true };
+    },
+  }),
+
+  /* ------------------------- Passkeys (fingerprint / face sign-in) ------------------------- */
+  /* A passkey lets a person sign in with their device's fingerprint or
+     face instead of typing a password. The flows are the standard
+     WebAuthn ceremonies, via @simplewebauthn/server — no hand-rolled
+     crypto. Registration happens while signed in (Settings); sign-in
+     happens from the sign-in page without an email, because a
+     discoverable credential says which account answered. Every step is
+     verified server-side against a single-use challenge that dies
+     after 5 minutes, and a passkey only ever signs in the account it
+     was registered to. Password and Google sign-in are untouched. */
+
+  passkeyRegistrationOptions: defineAction({
+    description:
+      "Starts adding a fingerprint/face sign-in to the caller's own login: returns WebAuthn registration options for the device to sign. The challenge is stored server-side for 5 minutes and must come back signed. Only the signed-in person can add a passkey to their own login.",
+    request: z.object({}),
+    response: z.object({ options: z.any() }),
+    async handler(ctx): Promise<{ options: unknown }> {
+      const account = await callerAccount(ctx);
+      const db = ctx.db<typeof schema>();
+      const existing = await db
+        .select({ id: schema.passkeys.id })
+        .from(schema.passkeys)
+        .where(eq(schema.passkeys.accountId, account.id));
+      const options = await newRegistrationOptions(
+        account,
+        existing.map((p) => p.id),
+      );
+      await storePasskeyChallenge(db, {
+        id: `reg-${account.id}`,
+        accountId: account.id,
+        purpose: "registration",
+        challenge: options.challenge,
+      });
+      return { options };
+    },
+  }),
+
+  passkeyRegister: defineAction({
+    description:
+      "Finishes adding a fingerprint/face sign-in: verifies the device's signed registration response against the stored challenge and saves the passkey's public key to the caller's own login. The private key never leaves the device. Fails when the challenge expired or the response doesn't verify.",
+    request: z.object({
+      name: z.string().trim().min(1).max(60),
+      response: passkeyRegistrationResponse,
+    }),
+    response: passkeyOut,
+    async handler(ctx, args): Promise<z.infer<typeof passkeyOut>> {
+      const account = await callerAccount(ctx);
+      const db = ctx.db<typeof schema>();
+      const { challenge } = await takePasskeyChallenge(db, `reg-${account.id}`, "registration");
+      const credential = await verifyNewPasskey(challenge, args.response);
+      const dup = await db
+        .select({ id: schema.passkeys.id })
+        .from(schema.passkeys)
+        .where(eq(schema.passkeys.id, credential.id));
+      if (dup[0]) {
+        throw new Error("That fingerprint is already added to this login.");
+      }
+      const now = new Date();
+      await db.insert(schema.passkeys).values({
+        id: credential.id,
+        accountId: account.id,
+        publicKey: publicKeyToBase64url(credential.publicKey),
+        counter: credential.counter,
+        transports: credential.transports ? JSON.stringify(credential.transports) : null,
+        name: args.name,
+        createdAt: now,
+      });
+      ctx.invalidateQueries();
+      return { id: credential.id, name: args.name, createdAtMs: now.getTime() };
+    },
+  }),
+
+  passkeyAuthenticationOptions: defineAction({
+    description:
+      "Starts a fingerprint/face sign-in from the sign-in page: returns WebAuthn authentication options plus a challenge id to send back with the answer. No email needed — the device's passkey says which account is signing in. The challenge lives for 5 minutes and is single-use.",
+    request: z.object({}),
+    response: z.object({ challengeId: z.string(), options: z.any() }),
+    async handler(ctx): Promise<{ challengeId: string; options: unknown }> {
+      const db = ctx.db<typeof schema>();
+      const options = await newAuthenticationOptions();
+      const challengeId = await storePasskeyChallenge(db, {
+        id: randomHex(16),
+        accountId: null,
+        purpose: "authentication",
+        challenge: options.challenge,
+      });
+      return { challengeId, options };
+    },
+  }),
+
+  passkeyAuthenticate: defineAction({
+    description:
+      "Finishes a fingerprint/face sign-in: verifies the device's signed answer against the stored challenge and the stored public key for the passkey that answered. Only the account that passkey was registered to is signed in — a passkey can never open anyone else's login. Returns the account with a session token, exactly like password sign-in. Fails when the challenge expired, the passkey isn't known, or the signature doesn't verify.",
+    request: z.object({
+      challengeId: z.string().min(1).max(128),
+      response: passkeyAuthenticationResponse,
+    }),
+    response: authResponse,
+    async handler(ctx, args): Promise<z.infer<typeof authResponse>> {
+      const db = ctx.db<typeof schema>();
+      const { challenge } = await takePasskeyChallenge(db, args.challengeId, "authentication");
+      const rows = await db
+        .select()
+        .from(schema.passkeys)
+        .where(eq(schema.passkeys.id, args.response.id));
+      const passkey = rows[0];
+      if (!passkey) {
+        throw new Error("No fingerprint is set up for that login yet — sign in with your password first, then add one in Settings.");
+      }
+      const accountRows = await db
+        .select()
+        .from(schema.accounts)
+        .where(eq(schema.accounts.id, passkey.accountId));
+      const account = accountRows[0];
+      if (!account) {
+        throw new Error("That fingerprint sign-in couldn't be verified. Try again.");
+      }
+      // Belt and braces on top of the signature check: when the
+      // authenticator says which user answered, it must be the account
+      // this passkey was registered to. (Discoverable credentials
+      // always carry it; a missing one still verifies by credential
+      // id alone, which is already bound to this account.)
+      const userHandle = args.response.response.userHandle;
+      if (userHandle) {
+        const answeredAccountId = Buffer.from(userHandle, "base64url").toString("utf-8");
+        if (answeredAccountId !== String(account.id)) {
+          throw new Error("That fingerprint sign-in couldn't be verified. Try again.");
+        }
+      }
+      const { newCounter } = await verifyPasskeySignIn(
+        challenge,
+        {
+          id: passkey.id,
+          publicKey: base64urlToPublicKey(passkey.publicKey),
+          counter: passkey.counter,
+          transports: passkey.transports ? (JSON.parse(passkey.transports) as string[]) : undefined,
+        },
+        args.response,
+      );
+      await db
+        .update(schema.passkeys)
+        .set({ counter: newCounter })
+        .where(eq(schema.passkeys.id, passkey.id));
+      await db
+        .update(schema.accounts)
+        .set({ lastLoginAt: new Date() })
+        .where(eq(schema.accounts.id, account.id));
+      ctx.invalidateQueries();
+      const sessionToken = await createSession(ctx.db(), account.id);
+      return { id: account.id, name: account.name, email: account.email, role: account.role, isKid: account.isKid === 1, sessionToken };
+    },
+  }),
+
+  listPasskeys: defineAction({
+    description:
+      "Lists the fingerprint/face sign-ins on the caller's own login, so Settings can show them with a remove button. A person only ever sees their own passkeys.",
+    request: z.object({}),
+    response: z.object({ passkeys: z.array(passkeyOut) }),
+    async handler(ctx): Promise<{ passkeys: z.infer<typeof passkeyOut>[] }> {
+      const account = await callerAccount(ctx);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.passkeys)
+        .where(eq(schema.passkeys.accountId, account.id))
+        .orderBy(asc(schema.passkeys.createdAt));
+      return {
+        passkeys: rows.map((p) => ({ id: p.id, name: p.name, createdAtMs: p.createdAt.getTime() })),
+      };
+    },
+  }),
+
+  removePasskey: defineAction({
+    description:
+      "Removes a fingerprint/face sign-in from the caller's own login. The passkey stops working immediately; the password (and Google sign-in) keep working, and the login itself stays. Removing someone else's passkey is impossible — the delete is scoped to the caller's own account.",
+    request: z.object({ id: z.string().min(1).max(1024) }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const account = await callerAccount(ctx);
+      const db = ctx.db<typeof schema>();
+      await db
+        .delete(schema.passkeys)
+        .where(and(eq(schema.passkeys.id, args.id), eq(schema.passkeys.accountId, account.id)));
+      ctx.invalidateQueries();
       return { ok: true };
     },
   }),
@@ -2106,6 +2394,7 @@ export const Actions = {
       await db.delete(schema.googleCalendarEvents).where(eq(schema.googleCalendarEvents.accountId, args.id));
       await db.delete(schema.googleCalendarConnections).where(eq(schema.googleCalendarConnections.accountId, args.id));
       await db.delete(schema.googleCalendarOauthStates).where(eq(schema.googleCalendarOauthStates.accountId, args.id));
+      await deletePasskeysForAccount(db, args.id);
       await db
         .delete(schema.accounts)
         .where(and(eq(schema.accounts.id, args.id), eq(schema.accounts.householdId, hid(ctx))));
@@ -2193,6 +2482,7 @@ export const Actions = {
       await db.delete(schema.googleCalendarEvents).where(eq(schema.googleCalendarEvents.accountId, me.id));
       await db.delete(schema.googleCalendarConnections).where(eq(schema.googleCalendarConnections.accountId, me.id));
       await db.delete(schema.googleCalendarOauthStates).where(eq(schema.googleCalendarOauthStates.accountId, me.id));
+      await deletePasskeysForAccount(db, me.id);
       await db
         .delete(schema.accounts)
         .where(and(eq(schema.accounts.id, me.id), eq(schema.accounts.householdId, hid(ctx))));
@@ -2230,6 +2520,7 @@ export const Actions = {
           await tx.delete(schema.googleCalendarEvents).where(eq(schema.googleCalendarEvents.accountId, a.id));
           await tx.delete(schema.googleCalendarConnections).where(eq(schema.googleCalendarConnections.accountId, a.id));
           await tx.delete(schema.googleCalendarOauthStates).where(eq(schema.googleCalendarOauthStates.accountId, a.id));
+          await deletePasskeysForAccount(tx, a.id);
         }
         await tx.delete(schema.familyMembers).where(eq(schema.familyMembers.householdId, householdId));
         // Attendee rows have no household column of their own — clear
