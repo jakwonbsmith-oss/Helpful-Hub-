@@ -155,12 +155,12 @@ export const events = sqliteTable("events", {
   /** Google Calendar event id of this hub event's mirrored copy on the
       connected account's primary calendar, if it was mirrored. */
   googleEventId: text("google_event_id"),
-  /** Repeat rule: none | daily | weekly | biweekly | monthly. A rule is
+  /** Repeat rule: none | daily | weekly | biweekly | monthly | yearly. A rule is
       stored once on its start date and expands into virtual occurrences
       on the client (see displayEventsOnDay); editing or deleting the
       event always edits or deletes the whole series. */
   repeatPattern: text("repeat_pattern", {
-    enum: ["none", "daily", "weekly", "biweekly", "monthly"],
+    enum: ["none", "daily", "weekly", "biweekly", "monthly", "yearly"],
   })
     .notNull()
     .default("none"),
@@ -204,11 +204,12 @@ export const chores = sqliteTable("chores", {
   priority: text("priority", { enum: ["low", "normal", "high"] })
     .notNull()
     .default("normal"),
-  // Recurrence: none | daily | weekly | biweekly | monthly | custom_days | every_n_days.
+  // Recurrence: none | daily | weekly | biweekly | monthly | custom_days | every_n_days | yearly.
   // custom_days repeats on the weekdays in recurrenceDays (comma-separated
-  // Mon=0..Sun=6); every_n_days repeats every recurrenceIntervalDays days.
+  // Mon=0..Sun=6); every_n_days repeats every recurrenceIntervalDays days;
+  // yearly repeats on the same month and day each year.
   recurrence: text("recurrence", {
-    enum: ["none", "daily", "weekly", "biweekly", "monthly", "custom_days", "every_n_days"],
+    enum: ["none", "daily", "weekly", "biweekly", "monthly", "custom_days", "every_n_days", "yearly"],
   })
     .notNull()
     .default("none"),
@@ -275,7 +276,7 @@ export const bills = sqliteTable("bills", {
   dueDay: integer("due_day"),
   reminderTime: text("reminder_time"), // "HH:MM" — when the bill reminder rings on the due day; null = 09:00
   startMonth: text("start_month"), // YYYY-MM — first month the bill counts/shows; null = month it was added
-  frequency: text("frequency").notNull().default("monthly"), // monthly | weekly | biweekly | every_x_days
+  frequency: text("frequency").notNull().default("monthly"), // monthly | weekly | biweekly | every_x_days | yearly
   frequencyDays: integer("frequency_days"), // only for every_x_days — days between occurrences
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
