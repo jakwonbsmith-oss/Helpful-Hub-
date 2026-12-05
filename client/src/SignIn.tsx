@@ -1042,6 +1042,9 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
               hub itself (bills, calendar, lists, all of it) is shared, so it&apos;s still here for
               everyone when you come back.
             </p>
+            <p className="mt-3 text-center text-sm font-semibold">
+              <a href="/privacy" target="_blank" rel="noreferrer" className="font-black text-[var(--accent)]">Privacy Policy</a>
+            </p>
           </>
         )}
       </section>
