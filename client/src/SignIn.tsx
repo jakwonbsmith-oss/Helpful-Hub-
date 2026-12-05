@@ -4,8 +4,8 @@ import { Eye, EyeOff, Home, Moon, Sun, Ticket, User, X } from "lucide-react";
 import { FIELDS } from "./fields";
 
 import type { Actions } from "../../server/src/actions";
-import homeInteriorUrl from "./assets/home-interior.jpg";
 import { api, type ApiResponse } from "./api";
+import { signinPhotoForDate } from "./signinPhoto";
 
 
 
@@ -91,6 +91,10 @@ export function SignInGate({
   onToggleTheme: () => void;
 }) {
   const urlCode = inviteCodeFromUrl();
+  // The top photo follows the season: a holiday photo in the two weeks
+  // before a holiday, otherwise one of the default home interiors that
+  // changes day to day.
+  const signinPhoto = signinPhotoForDate();
   const [view, setView] = useState<"auth" | "reset" | "join">(urlCode ? "join" : "auth");
   const [mode, setMode] = useState<"signin" | "create">("signin");
   const [name, setName] = useState("");
@@ -505,8 +509,8 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
 
       <div className="mt-2 overflow-hidden rounded-3xl border border-[var(--border)]">
         <img
-          src={homeInteriorUrl}
-          alt="Sunlit living room inside a cozy home, with a cream sofa, rust cushion, wooden coffee table, plants, and a fireplace"
+          src={signinPhoto.src}
+          alt={signinPhoto.alt}
           className="h-44 w-full object-cover sm:h-56"
         />
       </div>
