@@ -115,7 +115,7 @@ async function callerAccount(ctx: Ctx): Promise<AccountRow> {
 async function requireNotKid(ctx: Ctx): Promise<void> {
   const account = await callerAccount(ctx);
   if (account.isKid === 1) {
-    throw new Error("Kids can't do that — ask a parent.");
+    throw new Error("Children can't do that — ask a parent.");
   }
 }
 /** After an event, bill, or auto service is added, tell every OTHER
@@ -2442,7 +2442,7 @@ export const Actions = {
 
   setKidFlag: defineAction({
     description:
-      "Marks a login as a Kid (or unmarks it) and links it to one of the household's family members. Only a hub OWNER can do this — a kid can never change their own flag or anyone else's. A Kid login sees only its linked member's chores and events, and the server refuses kid accounts from financial and admin actions. Owners (including the hub creator) can never be marked as kids. A kid with no linked member sees an empty state, not the household's data. Unmarking a kid clears the link.",
+      "Marks a login as a Child (or unmarks it) and links it to one of the household's family members. Only a hub OWNER can do this — a child can never change their own flag or anyone else's. A Child login sees only its linked member's chores and events, and the server refuses child accounts from financial and admin actions. Owners (including the hub creator) can never be marked as children. A child with no linked member sees an empty state, not the household's data. Unmarking a child clears the link.",
     request: z.object({
       id: z.number().int().positive(),
       isKid: z.boolean(),
@@ -2461,7 +2461,7 @@ export const Actions = {
         throw new Error("That login isn't in this hub anymore.");
       }
       if (target.role === "owner") {
-        throw new Error("Owners can't be marked as kids — only regular member logins can.");
+        throw new Error("Owners can't be marked as children — only regular member logins can.");
       }
       if (args.isKid) {
         if (args.memberId != null) {
@@ -3455,7 +3455,7 @@ export const Actions = {
           throw new Error("Ask a parent to link your login to your name in the family first.");
         }
         if (chore && chore.assigneeMemberId !== caller.memberId) {
-          throw new Error("Kids can only check off their own chores.");
+          throw new Error("Children can only check off their own chores.");
         }
       }
       await db
