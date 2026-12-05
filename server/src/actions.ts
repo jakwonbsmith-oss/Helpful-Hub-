@@ -660,6 +660,11 @@ const authResponse = z.object({
   /** Session token for this device — sent as `Authorization: Bearer`
       with every later call. The client stores it with the signed-in user. */
   sessionToken: z.string(),
+  /** Only googleAccount sets this: true when the Google sign-in just
+      created the account (first time), false when it signed into an
+      existing one. Lets the client offer fingerprint setup once, at
+      creation time only — never on a returning sign-in. */
+  isNewAccount: z.boolean().optional(),
 });
 const inviteCheckResponse = z.object({
   valid: z.boolean(),
@@ -1612,10 +1617,10 @@ export const Actions = {
           .where(eq(schema.accounts.id, account.id));
         ctx.invalidateQueries();
         const sessionToken = await createSession(ctx.db(), account.id);
-        return { id: account.id, name: account.name, email: account.email, role: account.role, isKid: account.isKid === 1, sessionToken };
+        return { id: account.id, name: account.name, email: account.email, role: account.role, isKid: account.isKid === 1, sessionToken, isNewAccount: false };
       }
       const householdId = await createHousehold(ctx, null);
-      return createAccountRow(ctx, {
+      const created = await createAccountRow(ctx, {
         name,
         email,
         password: randomHex(24),
@@ -1625,6 +1630,7 @@ export const Actions = {
         // Google already verified this email address — no code needed.
         emailVerified: true,
       });
+      return { ...created, isNewAccount: true };
     },
   }),
 
