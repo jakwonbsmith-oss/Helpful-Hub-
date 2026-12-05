@@ -190,6 +190,12 @@ Bun.serve({
       return new Response(Bun.file(path.join(distDir, "privacy.html")));
     }
 
+    // Public about page: /about serves the static about page
+    // (client/public/about.html, copied to dist by the build).
+    if (req.method === "GET" && url.pathname === "/about") {
+      return new Response(Bun.file(path.join(distDir, "about.html")));
+    }
+
     let filePath = path.join(distDir, url.pathname === "/" ? "index.html" : url.pathname);
     if (existsSync(filePath) && !filePath.endsWith("/")) {
       return new Response(Bun.file(filePath));
