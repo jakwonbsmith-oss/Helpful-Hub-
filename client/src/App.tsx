@@ -403,10 +403,12 @@ function ColorSwatchPicker({
  * marks this occurrence paid (or undoes that). Overdue unpaid
  * occurrences render red and stay listed until marked paid. The amount
  * shown is what is still owed on the occurrence — the full amount minus
- * the shares already paid, or $0.00 when it is paid in full — so paying
- * drops the amount and un-paying puts it back. A shared bill split
- * between two or more people also shows each person's share as a small
- * toggle, so one person can mark just their share paid.
+ * the shares already paid — except when it is paid in full, when the row
+ * shows what was actually paid, so you can see how much you paid. Every
+ * total still counts a paid occurrence as $0 — only the row's own number
+ * changes. A shared bill split between two or more people also shows
+ * each person's share as a small toggle, so one person can mark just
+ * their share paid.
  */
 function BillOccurrenceRow({
   data,
@@ -442,6 +444,11 @@ function BillOccurrenceRow({
     occ.dueKey,
     memberIds,
   );
+  // A bill paid in full shows what was paid, so you can see how much you
+  // paid; a bill still owed (in full or in part) shows the remainder.
+  // Totals are computed from the remaining amount elsewhere, so a paid
+  // bill still counts $0 toward them.
+  const shownCents = occ.paid ? bill.amountCents : remainingCents;
   // Per-member share toggles, only for a shared bill split between two
   // or more people and not yet paid in full — a bill with a single
   // paying share is covered by the Mark paid button alone.
@@ -476,7 +483,7 @@ function BillOccurrenceRow({
           {subline}
         </span>
       </button>
-      <span className="shrink-0 font-black tnum">{moneyExact(remainingCents)}</span>
+      <span className="shrink-0 font-black tnum">{moneyExact(shownCents)}</span>
       {occ.paid ? (
         <button
           type="button"
