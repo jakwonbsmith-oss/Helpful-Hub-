@@ -61,6 +61,8 @@ const PUBLIC_ACTIONS = new Set([
   "resetPassword",
   "requestEmailVerification",
   "verifyEmailCode",
+  "passkeyAuthenticationOptions",
+  "passkeyAuthenticate",
 ]);
 
 const port = Number(process.env.PORT || 3000);
