@@ -632,7 +632,7 @@ export type HubEventRow = {
 export function recurrenceRule(event: HubEventRow): string | null {
   const pattern = event.repeatPattern ?? "none";
   if (pattern === "none") return null;
-  const freq = pattern === "daily" ? "DAILY" : pattern === "monthly" ? "MONTHLY" : "WEEKLY";
+  const freq = pattern === "daily" ? "DAILY" : pattern === "monthly" ? "MONTHLY" : pattern === "yearly" ? "YEARLY" : "WEEKLY";
   const interval = pattern === "biweekly" ? ";INTERVAL=2" : "";
   let until = "";
   if (event.repeatUntil) {
