@@ -220,18 +220,21 @@ function Card({
   title,
   actionLabel,
   onAction,
+  headerAction,
   children,
 }: {
   title: string;
   actionLabel?: string;
   onAction?: () => void;
+  /** Optional node shown at the far right of the title row (e.g. a + button). */
+  headerAction?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
       <div className="mb-3 flex items-center justify-between gap-2">
         <h2 className="text-lg font-black">{title}</h2>
-        {actionLabel && onAction ? (
+        {headerAction ?? (actionLabel && onAction ? (
           <button
             type="button"
             onClick={onAction}
@@ -239,7 +242,7 @@ function Card({
           >
             {actionLabel} <ArrowRight size={14} />
           </button>
-        ) : null}
+        ) : null)}
       </div>
       {children}
     </section>
@@ -2487,6 +2490,8 @@ function CalendarTab({
   onSelectDay,
   setSheet,
   isKid,
+  quickOpen,
+  onQuickAdd,
 }: {
   data: HubData;
   selectedDay: string;
@@ -2494,6 +2499,10 @@ function CalendarTab({
   setSheet: (s: Sheet) => void;
   /** Kid Safe View: a kid's rows are plain text — no edit forms. */
   isKid: boolean;
+  /** Whether the quick-add menu is open (mirrors the header + button). */
+  quickOpen: boolean;
+  /** Same action as the header + button: toggles the quick-add menu. */
+  onQuickAdd: () => void;
 }) {
   const [monthKey, setMonthKey] = useState(() => monthOf(todayKey()));
   // The card under the grid shows Upcoming by default; tapping a day swaps
@@ -2970,7 +2979,23 @@ function CalendarTab({
         )}
       </Card>
       ) : (
-      <Card title="Upcoming">
+      <Card
+        title="Upcoming"
+        headerAction={
+          /* Kid Safe View: kids can't add anything, so no quick-add. */
+          !isKid ? (
+            <button
+              type="button"
+              aria-label="Quick add"
+              aria-expanded={quickOpen}
+              onClick={onQuickAdd}
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[var(--accent)] text-white"
+            >
+              <Plus size={22} strokeWidth={3} />
+            </button>
+          ) : undefined
+        }
+      >
         {upcomingDays.length === 0 ? (
           <p className="text-[var(--dim)]">Nothing coming up.</p>
         ) : (
@@ -7864,7 +7889,7 @@ export function App() {
               />
             )}
             {tab === "calendar" && (
-              <CalendarTab data={data} selectedDay={selectedDay} onSelectDay={selectDay} setSheet={setSheet} isKid={isKid} />
+              <CalendarTab data={data} selectedDay={selectedDay} onSelectDay={selectDay} setSheet={setSheet} isKid={isKid} quickOpen={quickOpen} onQuickAdd={() => { setQuickOpen((o) => !o); setMenuOpen(false); }} />
             )}
             {tab === "lists" && <ListsTab data={data} />}
             {tab === "chores" && <ChoresTab data={data} setSheet={setSheet} isKid={isKid} kidMemberId={kidMemberId} />}
