@@ -122,7 +122,8 @@ function shiftDayKey(key: string, n: number): string {
 }
 
 /** Does this event rule have an occurrence on `day`? Mirrors
-    client/src/hub.ts eventOccursOnDay. */
+    client/src/hub.ts eventOccursOnDay. Yearly repeats on the same
+    month and day, with Feb 29 falling back to Feb 28 in non-leap years. */
 function eventOccursOnDay(
   ev: { date: string; repeatPattern?: string | null; repeatUntil?: string | null },
   day: string,
@@ -134,6 +135,7 @@ function eventOccursOnDay(
     return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
   };
   const dom = (key: string) => Number(key.split("-")[2]);
+  const isLeapYear = (y: number) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
   switch (ev.repeatPattern ?? "none") {
     case "daily":
       return true;
@@ -145,6 +147,13 @@ function eventOccursOnDay(
     }
     case "monthly":
       return dom(day) === dom(ev.date);
+    case "yearly": {
+      const [sm, sd] = ev.date.slice(5).split("-").map(Number);
+      const [dy, dm, dd] = day.split("-").map(Number);
+      if (dm !== sm) return false;
+      if (dd === sd) return true;
+      return sd === 29 && sm === 2 && dd === 28 && !isLeapYear(dy);
+    }
     default:
       return day === ev.date;
   }
@@ -240,12 +249,15 @@ function billDueKeyForMonth(bill: any, monthKey: string): string | null {
 }
 
 function billFrequency(bill: any): string {
-  return bill.frequency === "weekly" || bill.frequency === "biweekly" || bill.frequency === "every_x_days"
+  return bill.frequency === "weekly" ||
+    bill.frequency === "biweekly" ||
+    bill.frequency === "every_x_days" ||
+    bill.frequency === "yearly"
     ? bill.frequency
     : "monthly";
 }
 
-/** Days between occurrences for non-monthly bills (null = monthly). */
+/** Days between occurrences for non-monthly bills (null = monthly or yearly). */
 function billFrequencyStepDays(bill: any): number | null {
   const f = billFrequency(bill);
   if (f === "weekly") return 7;
@@ -263,10 +275,26 @@ function billAnchorKey(bill: any): string | null {
   return billDueKeyForMonth(bill, billStartMonth(bill));
 }
 
+/** A yearly bill's due date in `year`: same month and day as the
+    anchor, with Feb 29 falling back to Feb 28 in non-leap years. */
+function billYearlyKeyForYear(bill: any, year: number): string | null {
+  const anchor = billAnchorKey(bill);
+  if (!anchor) return null;
+  const [, am, ad] = anchor.split("-").map(Number);
+  const daysInMonth = new Date(Date.UTC(year, am, 0)).getUTCDate();
+  const day = Math.min(ad, daysInMonth);
+  return `${year}-${String(am).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
 /** True when `dateKey` is an occurrence date of the bill. */
 function billOccursOn(bill: any, dateKey: string): boolean {
   const anchor = billAnchorKey(bill);
   if (!anchor) return false;
+  if (billFrequency(bill) === "yearly") {
+    if (dateKey < anchor) return false;
+    const [y] = dateKey.split("-").map(Number);
+    return billYearlyKeyForYear(bill, y) === dateKey;
+  }
   const step = billFrequencyStepDays(bill);
   if (step == null) return billDueKeyForMonth(bill, monthOf(dateKey)) === dateKey;
   if (dateKey < anchor) return false;
@@ -277,6 +305,16 @@ function billOccursOn(bill: any, dateKey: string): boolean {
 function billOccurrenceKeysInRange(bill: any, fromKey: string, throughKey: string, maxCount = 400): string[] {
   const anchor = billAnchorKey(bill);
   if (!anchor) return [];
+  if (billFrequency(bill) === "yearly") {
+    const out: string[] = [];
+    const startYear = Number(anchor.slice(0, 4));
+    const endYear = Number(throughKey.slice(0, 4));
+    for (let y = startYear; y <= endYear && out.length < maxCount; y++) {
+      const dk = billYearlyKeyForYear(bill, y);
+      if (dk && dk >= fromKey && dk <= throughKey) out.push(dk);
+    }
+    return out;
+  }
   const step = billFrequencyStepDays(bill);
   if (step == null) {
     const out: string[] = [];
@@ -341,6 +379,13 @@ function nextBillDueKey(bill: any, fromKey: string): string | null {
   if (bill.dueDay == null) return null;
   const anchor = billAnchorKey(bill);
   if (!anchor) return null;
+  if (billFrequency(bill) === "yearly") {
+    if (fromKey <= anchor) return anchor;
+    const [fy] = fromKey.split("-").map(Number);
+    const thisYear = billYearlyKeyForYear(bill, fy);
+    if (thisYear && thisYear >= fromKey) return thisYear;
+    return billYearlyKeyForYear(bill, fy + 1);
+  }
   const step = billFrequencyStepDays(bill);
   if (step == null) {
     const startMonth = billStartMonth(bill);
