@@ -5,6 +5,8 @@ import {
   browserSupportsWebAuthn,
   platformAuthenticatorIsAvailable,
   startAuthentication,
+  startRegistration,
+  type PublicKeyCredentialCreationOptionsJSON,
   type PublicKeyCredentialRequestOptionsJSON,
 } from "@simplewebauthn/browser";
 import { FIELDS } from "./fields";
@@ -116,6 +118,21 @@ export function SignInGate({
   // otherwise, with no error — the password still works.
   const [passkeySupported, setPasskeySupported] = useState(false);
   const [passkeyBusy, setPasskeyBusy] = useState(false);
+  // The Google callback below lives inside a useEffect, so it would
+  // capture a stale passkeySupported — the ref always holds the
+  // current value for the creation-time offer.
+  const passkeySupportedRef = useRef(false);
+  useEffect(() => {
+    passkeySupportedRef.current = passkeySupported;
+  }, [passkeySupported]);
+  // Fingerprint offer at account creation: after a new account is
+  // created (email, Google, or invite join), the account waits here
+  // while the person is offered fingerprint setup — once, at creation
+  // time only, never on a returning sign-in. Skipping (or a failed
+  // setup) always goes straight into the hub.
+  const [pendingAccount, setPendingAccount] = useState<AuthUser | null>(null);
+  const [offerBusy, setOfferBusy] = useState(false);
+  const [offerError, setOfferError] = useState("");
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -253,6 +270,63 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
     }
   };
 
+  /** After a new account is created: offer fingerprint setup once, if
+      this browser can do it — otherwise go straight into the hub, like
+      today. The passkey registration calls send the session token the
+      api proxy reads from localStorage, so the session is stored first
+      (the same value App's signIn writes again when the offer is
+      resolved); the account is already created and signed in at this
+      point, the offer only decides whether a passkey is added now. */
+  const enterHubAfterCreation = (account: AuthUser) => {
+    if (!passkeySupportedRef.current) {
+      onSignIn(account);
+      return;
+    }
+    try {
+      localStorage.setItem("hearth-auth-user", JSON.stringify(account));
+    } catch {
+      // Storage unavailable — registration will fail and the offer
+      // falls back to entering the hub, so this never traps anyone.
+    }
+    setOfferError("");
+    setPendingAccount(account);
+  };
+
+  /** Runs the same passkey registration Settings uses (same server
+      actions, same "This device" name), then enters the hub. A
+      cancelled or failed setup shows a plain message and a way in —
+      it never blocks getting to the hub. */
+  const setUpFingerprintNow = async () => {
+    if (!pendingAccount) return;
+    setOfferError("");
+    setOfferBusy(true);
+    try {
+      const { options } = await api.passkeyRegistrationOptions({});
+      const response = await startRegistration({
+        optionsJSON: options as PublicKeyCredentialCreationOptionsJSON,
+      });
+      await api.passkeyRegister({ name: "This device", response });
+      setOfferBusy(false);
+      const account = pendingAccount;
+      setPendingAccount(null);
+      onSignIn(account);
+    } catch (err: any) {
+      setOfferBusy(false);
+      setOfferError(
+        err?.name === "NotAllowedError"
+          ? "Fingerprint setup was cancelled."
+          : err?.message || "Couldn't add fingerprint sign-in. You can add it later in Settings.",
+      );
+    }
+  };
+
+  const skipFingerprintOffer = () => {
+    if (!pendingAccount) return;
+    const account = pendingAccount;
+    setPendingAccount(null);
+    onSignIn(account);
+  };
+
   const resetJoinVerifyState = () => {
     setJoinVerifyStep("form");
     setJoinVerifyCode("");
@@ -295,7 +369,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
       await api.verifyEmailCode({ email: email.trim(), code });
       const account = await api.registerAccount({ name: name.trim(), email: email.trim(), password });
       setVerifyBusy(false);
-      onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role, isKid: account.isKid, sessionToken: account.sessionToken });
+      enterHubAfterCreation({ id: account.id, name: account.name, email: account.email, role: account.role, isKid: account.isKid, sessionToken: account.sessionToken });
     } catch (err) {
       setVerifyBusy(false);
       setVerifyError(
@@ -407,7 +481,12 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
         // token or a client-supplied email here.
         const account = await api.googleAccount({ credential: response.credential });
         setBusy(false);
-        onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role, isKid: account.isKid, sessionToken: account.sessionToken });
+        const user = { id: account.id, name: account.name, email: account.email, role: account.role, isKid: account.isKid, sessionToken: account.sessionToken };
+        // Google sign-in only offers fingerprint setup when the account
+        // was just created (isNewAccount) — a returning sign-in goes
+        // straight in, like today.
+        if (account.isNewAccount) enterHubAfterCreation(user);
+        else onSignIn(user);
       } catch (err) {
         setBusy(false);
         setFormError(
@@ -531,7 +610,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
         password: joinPassword,
       });
       setJoinVerifyBusy(false);
-      onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role, isKid: account.isKid, sessionToken: account.sessionToken });
+      enterHubAfterCreation({ id: account.id, name: account.name, email: account.email, role: account.role, isKid: account.isKid, sessionToken: account.sessionToken });
     } catch (err) {
       setJoinVerifyBusy(false);
       setJoinVerifyError(
@@ -568,7 +647,38 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
       </div>
 
       <section className="mt-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-6">
-        {view === "reset" ? (
+        {pendingAccount ? (
+          <>
+            <span className="grid h-12 w-12 place-items-center rounded-2xl bg-[var(--accent)]/15" aria-hidden="true">
+              <Fingerprint size={26} className="text-[var(--accent)]" />
+            </span>
+            <h1 className="mt-3 text-2xl font-black">Want to sign in with your fingerprint next time?</h1>
+            <p className="mt-1 font-semibold text-[var(--dim)]">
+              Set it up now and your fingerprint or face signs you in on this device — no password
+              to type. Your password still works too.
+            </p>
+            {offerError ? <p className="mt-3 text-sm font-bold text-red-400" role="alert">{offerError}</p> : null}
+            <button
+              type="button"
+              onClick={() => void setUpFingerprintNow()}
+              disabled={offerBusy}
+              className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-3 font-black text-white disabled:opacity-60"
+            >
+              <Fingerprint size={18} /> {offerBusy ? "Waiting for your fingerprint…" : "Set up fingerprint"}
+            </button>
+            <button
+              type="button"
+              onClick={skipFingerprintOffer}
+              disabled={offerBusy}
+              className="mt-3 w-full rounded-xl border border-[var(--border)] px-4 py-3 font-black disabled:opacity-60"
+            >
+              {offerError ? "Continue to your hub" : "Not now"}
+            </button>
+            <p className="mt-4 text-center text-sm font-semibold text-[var(--dim)]">
+              You can add it later in Settings → Fingerprint sign-in.
+            </p>
+          </>
+        ) : view === "reset" ? (
           <>
             <h1 className="text-2xl font-black">Reset your password</h1>
             {resetStep === "email" ? (
