@@ -322,14 +322,16 @@ export function billDueKeyForMonth(bill: Bill, monthKey: string): string | null 
 }
 
 /** How often a bill recurs. Monthly is the old behavior; weekly, every
-    2 weeks, and every N days step forward from the anchor. */
-export type BillFrequency = "monthly" | "weekly" | "biweekly" | "every_x_days";
+    2 weeks, and every N days step forward from the anchor. Yearly repeats
+    on the same month and day each year. */
+export type BillFrequency = "monthly" | "weekly" | "biweekly" | "every_x_days" | "yearly";
 
 export const BILL_FREQUENCIES: { value: BillFrequency; label: string }[] = [
   { value: "monthly", label: "Monthly" },
   { value: "weekly", label: "Weekly" },
   { value: "biweekly", label: "Every 2 weeks" },
   { value: "every_x_days", label: "Every X days" },
+  { value: "yearly", label: "Yearly" },
 ];
 
 /** The bill's frequency, defaulting to monthly for bills saved before
@@ -337,31 +339,34 @@ export const BILL_FREQUENCIES: { value: BillFrequency; label: string }[] = [
 export function billFrequency(bill: Bill): BillFrequency {
   return bill.frequency === "weekly" ||
     bill.frequency === "biweekly" ||
-    bill.frequency === "every_x_days"
+    bill.frequency === "every_x_days" ||
+    bill.frequency === "yearly"
     ? bill.frequency
     : "monthly";
 }
 
-/** "Weekly", "Every 2 weeks", "Every 10 days", or "Monthly". */
+/** "Weekly", "Every 2 weeks", "Every 10 days", "Yearly", or "Monthly". */
 export function billFrequencyLabel(bill: Bill): string {
   const f = billFrequency(bill);
   if (f === "weekly") return "Weekly";
   if (f === "biweekly") return "Every 2 weeks";
   if (f === "every_x_days") return `Every ${bill.frequencyDays ?? "X"} days`;
+  if (f === "yearly") return "Yearly";
   return "Monthly";
 }
 
 /** Amount suffix for a bill's per-occurrence amount: "/mo", "/wk",
-    "/2 wks", or "/10 days". */
+    "/2 wks", "/10 days", or "/yr". */
 export function billAmountSuffix(bill: Bill): string {
   const f = billFrequency(bill);
   if (f === "weekly") return "/wk";
   if (f === "biweekly") return "/2 wks";
   if (f === "every_x_days") return `/${bill.frequencyDays ?? "X"} days`;
+  if (f === "yearly") return "/yr";
   return "/mo";
 }
 
-/** Days between occurrences for non-monthly bills (null = monthly). */
+/** Days between occurrences for non-monthly bills (null = monthly or yearly). */
 export function billFrequencyStepDays(bill: Bill): number | null {
   const f = billFrequency(bill);
   if (f === "weekly") return 7;
@@ -379,10 +384,26 @@ export function billAnchorKey(bill: Bill): string | null {
   return billDueKeyForMonth(bill, billStartMonth(bill));
 }
 
+/** A yearly bill's due date in `year`: same month and day as the
+    anchor, with Feb 29 falling back to Feb 28 in non-leap years. */
+function billYearlyKeyForYear(bill: Bill, year: number): string | null {
+  const anchor = billAnchorKey(bill);
+  if (!anchor) return null;
+  const [, am, ad] = anchor.split("-").map(Number);
+  const daysInMonth = new Date(year, am, 0).getDate();
+  const day = Math.min(ad, daysInMonth);
+  return `${year}-${String(am).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
 /** True when `dateKey` is an occurrence date of the bill. */
 export function billOccursOn(bill: Bill, dateKey: string): boolean {
   const anchor = billAnchorKey(bill);
   if (!anchor) return false;
+  if (billFrequency(bill) === "yearly") {
+    if (dateKey < anchor) return false;
+    const [y] = dateKey.split("-").map(Number);
+    return billYearlyKeyForYear(bill, y) === dateKey;
+  }
   const step = billFrequencyStepDays(bill);
   if (step == null) return billDueKeyForMonth(bill, monthOf(dateKey)) === dateKey;
   if (dateKey < anchor) return false;
@@ -398,6 +419,16 @@ export function billOccurrenceKeysInRange(
 ): string[] {
   const anchor = billAnchorKey(bill);
   if (!anchor) return [];
+  if (billFrequency(bill) === "yearly") {
+    const out: string[] = [];
+    const startYear = Number(anchor.slice(0, 4));
+    const endYear = Number(throughKey.slice(0, 4));
+    for (let y = startYear; y <= endYear && out.length < maxCount; y++) {
+      const dk = billYearlyKeyForYear(bill, y);
+      if (dk && dk >= fromKey && dk <= throughKey) out.push(dk);
+    }
+    return out;
+  }
   const step = billFrequencyStepDays(bill);
   if (step == null) {
     const out: string[] = [];
@@ -504,6 +535,13 @@ export function nextBillDueKey(bill: Bill, fromKey: string): string | null {
   if (bill.dueDay == null) return null;
   const anchor = billAnchorKey(bill);
   if (!anchor) return null;
+  if (billFrequency(bill) === "yearly") {
+    if (fromKey <= anchor) return anchor;
+    const [fy] = fromKey.split("-").map(Number);
+    const thisYear = billYearlyKeyForYear(bill, fy);
+    if (thisYear && thisYear >= fromKey) return thisYear;
+    return billYearlyKeyForYear(bill, fy + 1);
+  }
   const step = billFrequencyStepDays(bill);
   if (step == null) {
     const startMonth = billStartMonth(bill);
@@ -685,7 +723,8 @@ export function pastDueItems(data: HubData, throughKey: string = todayKey()): Pa
 
 /* ---------------------------- Chore recurrence ---------------------------- */
 /* A chore can repeat: every day, every week (same weekday), every 2 weeks,
-   every month (same day, clamped), on chosen days of the week
+   every month (same day, clamped), every year (same month and day,
+   Feb 29 falling back to Feb 28), on chosen days of the week
    (recurrenceDays, comma-separated Mon=0..Sun=6), or every N days.
    Checking a recurring chore off keeps that occurrence in Done and the
    server schedules the next open occurrence. */
@@ -700,6 +739,7 @@ export const CHORE_RECURRENCE_OPTIONS: { value: ChoreRecurrence; label: string }
   { value: "biweekly", label: "Every 2 weeks" },
   { value: "monthly", label: "Every month" },
   { value: "every_n_days", label: "Every N days" },
+  { value: "yearly", label: "Yearly" },
 ];
 
 /** Short weekday labels, Mon-first (index 0 = Monday). */
@@ -728,6 +768,8 @@ export function choreRecurrenceLabel(c: {
       return "Repeats every 2 weeks";
     case "monthly":
       return "Repeats monthly";
+    case "yearly":
+      return "Repeats yearly";
     case "every_n_days":
       return `Repeats every ${c.recurrenceIntervalDays ?? 2} days`;
     case "custom_days": {
@@ -920,7 +962,7 @@ export type DisplayEvent =
 /** Repeat rules for events, mirroring the chore recurrence style:
     a rule is stored once on its start date and expands into virtual
     occurrences. "none" means a one-off event. */
-export type EventRepeatPattern = "none" | "daily" | "weekly" | "biweekly" | "monthly";
+export type EventRepeatPattern = "none" | "daily" | "weekly" | "biweekly" | "monthly" | "yearly";
 
 export const EVENT_REPEAT_OPTIONS: { value: EventRepeatPattern; label: string }[] = [
   { value: "none", label: "Does not repeat" },
@@ -928,6 +970,7 @@ export const EVENT_REPEAT_OPTIONS: { value: EventRepeatPattern; label: string }[
   { value: "weekly", label: "Weekly" },
   { value: "biweekly", label: "Every 2 weeks" },
   { value: "monthly", label: "Monthly" },
+  { value: "yearly", label: "Yearly" },
 ];
 
 /** Whole days between two YYYY-MM-DD keys (UTC math, so DST can't shift it). */
@@ -937,10 +980,16 @@ function dayDiff(a: string, b: string): number {
   return Math.round((Date.UTC(by, bm - 1, bd) - Date.UTC(ay, am - 1, ad)) / 86_400_000);
 }
 
+/** True when `year` is a leap year (for the Feb 29 yearly fallback). */
+function isLeapYear(year: number): boolean {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
 /** Does this event rule have an occurrence on `day`? Never before its
     start date or after its repeat-until date. Monthly repeats on the
     same day-of-month, so a rule starting on the 31st skips months that
-    don't have a 31st. */
+    don't have a 31st. Yearly repeats on the same month and day, with
+    Feb 29 falling back to Feb 28 in non-leap years. */
 export function eventOccursOnDay(
   ev: { date: string; repeatPattern?: string | null; repeatUntil?: string | null },
   day: string,
@@ -958,6 +1007,13 @@ export function eventOccursOnDay(
     }
     case "monthly":
       return dateFromKey(day).getDate() === dateFromKey(ev.date).getDate();
+    case "yearly": {
+      const [sm, sd] = ev.date.slice(5).split("-").map(Number);
+      const [dy, dm, dd] = day.split("-").map(Number);
+      if (dm !== sm) return false;
+      if (dd === sd) return true;
+      return sd === 29 && sm === 2 && dd === 28 && !isLeapYear(dy);
+    }
     default:
       return day === ev.date;
   }
@@ -996,6 +1052,8 @@ export function eventRepeatLabel(ev: { repeatPattern?: string | null }): string 
       return "Repeats every 2 weeks";
     case "monthly":
       return "Repeats monthly";
+    case "yearly":
+      return "Repeats yearly";
     default:
       return null;
   }
