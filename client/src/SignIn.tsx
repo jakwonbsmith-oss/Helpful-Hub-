@@ -1223,6 +1223,8 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
               everyone when you come back.
             </p>
             <p className="mt-3 text-center text-sm font-semibold">
+              <a href="/about" target="_blank" rel="noreferrer" className="font-black text-[var(--accent)]">About Helpful Hub</a>
+              <span className="mx-2 text-[var(--dim)]">·</span>
               <a href="/privacy" target="_blank" rel="noreferrer" className="font-black text-[var(--accent)]">Privacy Policy</a>
             </p>
           </>
