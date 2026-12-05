@@ -110,7 +110,7 @@ function offlineResponse() {
 <body>
 <main>
 <h1>You're offline</h1>
-<p>Helpful Hub needs a connection to load your hub. Check your connection and try again — your hub data is safe, nothing is lost.</p>
+<p>Helpful Hub needs a connection to load your hub. Check your connection and try again. Your hub data is safe, nothing is lost.</p>
 <button type="button" onclick="location.reload()">Retry</button>
 </main>
 </body>
