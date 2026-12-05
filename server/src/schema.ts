@@ -404,10 +404,12 @@ export const accounts = sqliteTable("accounts", {
 /** One row per invite into a household — the invite loop. A signed-in person
     creates an invite and shares its code; the invited person enters the
     code on the sign-in page, creates their own login in the inviter's
-    household, and the invite is marked accepted. Codes are valid for
-    24 hours from creation, then stop working (see INVITE_TTL_MS).
-    They can then create invites of their own, so the loop continues
-    person to person. */
+    household, and the invite is consumed (marked accepted) in the same
+    transaction, so the code can never be used again — a used code
+    reports as expired, exactly like one past its 24 hours. Codes are
+    valid for 24 hours from creation, then stop working (see
+    INVITE_TTL_MS). They can then create invites of their own, so the
+    loop continues person to person. */
 export const invites = sqliteTable("invites", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   householdId: integer("household_id").notNull(),
