@@ -14,6 +14,9 @@ export type AuthUser = {
   name: string;
   email: string;
   role?: "owner" | "member";
+  /** True when this login is flagged as a Kid — the kid view shows only
+      their own day and their own chores. */
+  isKid?: boolean;
   /** Session token for this device — stored with the user and sent with
       every call so the server knows whose household to serve. */
   sessionToken?: string;
@@ -175,7 +178,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
     try {
       const account = await api.loginAccount({ email: email.trim(), password });
       setBusy(false);
-      onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role, sessionToken: account.sessionToken });
+      onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role, isKid: account.isKid, sessionToken: account.sessionToken });
     } catch (err) {
       setBusy(false);
       setFormError(
@@ -236,7 +239,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
       await api.verifyEmailCode({ email: email.trim(), code });
       const account = await api.registerAccount({ name: name.trim(), email: email.trim(), password });
       setVerifyBusy(false);
-      onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role, sessionToken: account.sessionToken });
+      onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role, isKid: account.isKid, sessionToken: account.sessionToken });
     } catch (err) {
       setVerifyBusy(false);
       setVerifyError(
@@ -348,7 +351,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
         // token or a client-supplied email here.
         const account = await api.googleAccount({ credential: response.credential });
         setBusy(false);
-        onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role, sessionToken: account.sessionToken });
+        onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role, isKid: account.isKid, sessionToken: account.sessionToken });
       } catch (err) {
         setBusy(false);
         setFormError(
@@ -472,7 +475,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
         password: joinPassword,
       });
       setJoinVerifyBusy(false);
-      onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role, sessionToken: account.sessionToken });
+      onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role, isKid: account.isKid, sessionToken: account.sessionToken });
     } catch (err) {
       setJoinVerifyBusy(false);
       setJoinVerifyError(
