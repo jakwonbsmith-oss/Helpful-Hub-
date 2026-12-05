@@ -665,12 +665,39 @@ const createInviteResponse = z.object({ id: z.number(), code: z.string() });
 function normaliseEmail(v: string): string {
   return v.trim().toLowerCase();
 }
-async function hashPassword(password: string, salt: string): Promise<string> {
-  const buf = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(`${salt}:${password}`),
-  );
-  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+/** Passwords are hashed with bcrypt (Bun's built-in) — the salt is
+    embedded in the hash, so `password_salt` is empty for bcrypt rows.
+    Older rows hold a single SHA-256 of `salt:password` (the Dec 3
+    audit's finding). `verifyPassword` knows both formats: a legacy
+    match upgrades the row to bcrypt on the spot, so nobody's login
+    ever breaks and every password ends up bcrypt the next time its
+    owner signs in. */
+async function hashPassword(password: string): Promise<string> {
+  return Bun.password.hash(password, { algorithm: "bcrypt", cost: 10 });
+}
+function legacyHashPassword(password: string, salt: string): Promise<string> {
+  return crypto.subtle
+    .digest("SHA-256", new TextEncoder().encode(`${salt}:${password}`))
+    .then(
+      (buf) =>
+        [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join(""),
+    );
+}
+/** "bcrypt" = the stored hash is bcrypt and the password matched.
+    "legacy" = the stored hash is the old SHA-256 format and the
+    password matched — the caller should re-hash with bcrypt.
+    null = no match. Bcrypt hashes start with `$2`, the old format is
+    64 lowercase hex chars, so the format is unambiguous. */
+async function verifyPassword(
+  password: string,
+  account: { passwordHash: string; passwordSalt: string },
+): Promise<"bcrypt" | "legacy" | null> {
+  const stored = account.passwordHash;
+  if (stored.startsWith("$2")) {
+    return (await Bun.password.verify(password, stored)) ? "bcrypt" : null;
+  }
+  const legacy = await legacyHashPassword(password, account.passwordSalt);
+  return legacy === stored ? "legacy" : null;
 }
 const INVITE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 function newInviteCode(): string {
@@ -678,6 +705,16 @@ function newInviteCode(): string {
   crypto.getRandomValues(arr);
   const body = [...arr].map((b) => INVITE_ALPHABET[b % INVITE_ALPHABET.length] ?? "A").join("");
   return `HUB-${body}`;
+}
+
+/** Invite codes live for 24 hours from creation, then stop working —
+    the owner just creates a fresh code. Enforced server-side in
+    checkInvite and joinWithInvite, so typed codes and the clickable
+    invite link (?invite=) both go through it. Any code older than 24
+    hours when this deploys stops working immediately. */
+const INVITE_TTL_MS = 24 * 60 * 60 * 1000;
+function isInviteExpired(invite: { createdAt: Date | null }): boolean {
+  return !invite.createdAt || invite.createdAt.getTime() < Date.now() - INVITE_TTL_MS;
 }
 
 /** Password-reset codes: valid for 15 minutes, single-use, dead after
@@ -786,8 +823,7 @@ async function createAccountRow(
       "An account with that email already exists — sign in with it instead, or use a different email.",
     );
   }
-  const salt = randomHex(16);
-  const passwordHash = await hashPassword(args.password, salt);
+  const passwordHash = await hashPassword(args.password);
   const rows = await db
     .insert(schema.accounts)
     .values({
@@ -795,7 +831,7 @@ async function createAccountRow(
       name: args.name.trim(),
       email,
       passwordHash,
-      passwordSalt: salt,
+      passwordSalt: "",
       emailVerified: args.emailVerified ? 1 : 0,
       role: args.role,
       invitedByName: args.invitedByName,
@@ -1429,9 +1465,18 @@ export const Actions = {
           "No account for that email yet — create an account, or join with an invite code if someone invited you.",
         );
       }
-      const hash = await hashPassword(args.password, account.passwordSalt);
-      if (hash !== account.passwordHash) {
+      const check = await verifyPassword(args.password, account);
+      if (!check) {
         throw new Error("That password doesn't match this account. Check it and try again.");
+      }
+      if (check === "legacy") {
+        // Old SHA-256 row and the password just proved itself — upgrade
+        // the stored hash to bcrypt now, so the next sign-in is bcrypt.
+        const passwordHash = await hashPassword(args.password);
+        await db
+          .update(schema.accounts)
+          .set({ passwordHash, passwordSalt: "" })
+          .where(eq(schema.accounts.id, account.id));
       }
       await db
         .update(schema.accounts)
@@ -1829,12 +1874,11 @@ export const Actions = {
       if (!account) {
         throw new Error("That account no longer exists — create a new one instead.");
       }
-      const salt = randomHex(16);
-      const passwordHash = await hashPassword(args.newPassword, salt);
+      const passwordHash = await hashPassword(args.newPassword);
       await db.transaction(async (tx) => {
         await tx
           .update(schema.accounts)
-          .set({ passwordHash, passwordSalt: salt })
+          .set({ passwordHash, passwordSalt: "" })
           .where(eq(schema.accounts.id, account.id));
         await tx
           .update(schema.passwordResetCodes)
@@ -1848,7 +1892,7 @@ export const Actions = {
 
   createInvite: defineAction({
     description:
-      "Creates an invite into the caller's own household for the invite loop: returns a shareable invite code (like HUB-K7M2QX). The signed-in person shares the code however they like; the invited person enters it on the sign-in page and creates their own login in that household. Optionally addressed to one person's name/email.",
+      "Creates an invite into the caller's own household for the invite loop: returns a shareable invite code (like HUB-K7M2QX), valid for 24 hours. The signed-in person shares the code however they like; the invited person enters it on the sign-in page and creates their own login in that household. Optionally addressed to one person's name/email.",
     request: z.object({
       createdByName: z.string().trim().min(1).max(60),
       createdByEmail: z.string().trim().email().max(200),
@@ -1934,6 +1978,16 @@ export const Actions = {
           message: "That invite was cancelled by the person who sent it. Ask them for a new code.",
         };
       }
+      if (isInviteExpired(invite)) {
+        return {
+          valid: false,
+          inviterName: invite.createdByName,
+          householdName,
+          inviteeName: invite.inviteeName ?? null,
+          inviteeEmail: invite.inviteeEmail ?? null,
+          message: "This invite expired — ask for a new one.",
+        };
+      }
       return {
         valid: true,
         inviterName: invite.createdByName,
@@ -1971,6 +2025,9 @@ export const Actions = {
       }
       if (invite.status === "revoked") {
         throw new Error("That invite was cancelled. Ask the person who invited you for a new code.");
+      }
+      if (isInviteExpired(invite)) {
+        throw new Error("This invite expired — ask for a new one.");
       }
       // Email verification first — no proof, no account.
       const email = normaliseEmail(args.email);
