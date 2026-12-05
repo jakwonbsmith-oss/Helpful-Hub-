@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
-import { Eye, EyeOff, Home, Moon, Sun, Ticket, User, X } from "lucide-react";
+import { Eye, EyeOff, Fingerprint, Home, Moon, Sun, Ticket, User, X } from "lucide-react";
+import {
+  browserSupportsWebAuthn,
+  platformAuthenticatorIsAvailable,
+  startAuthentication,
+  type PublicKeyCredentialRequestOptionsJSON,
+} from "@simplewebauthn/browser";
 import { FIELDS } from "./fields";
 
 import type { Actions } from "../../server/src/actions";
@@ -105,6 +111,25 @@ export function SignInGate({
   const [formError, setFormError] = useState("");
   const [busy, setBusy] = useState(false);
   const [googleOpen, setGoogleOpen] = useState(false);
+  // Fingerprint / face sign-in (passkeys): only offered when this
+  // browser can do platform authentication. The button stays hidden
+  // otherwise, with no error — the password still works.
+  const [passkeySupported, setPasskeySupported] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const ok = browserSupportsWebAuthn() && (await platformAuthenticatorIsAvailable());
+        if (!cancelled) setPasskeySupported(ok);
+      } catch {
+        if (!cancelled) setPasskeySupported(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   // Forgot password: two steps — ask for a 6-digit code by email, then
   // enter the code with a new password. Codes are emailed by the server
   // from the app owner's Gmail and expire after 15 minutes.
@@ -199,6 +224,33 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
     setVerifyError("");
     setVerifyNote("");
     setVerifyCooldown(0);
+  };
+
+  /** Fingerprint / face sign-in: the device signs a one-time challenge
+      the server issued, and the server verifies it against the stored
+      passkey — no email typed, no password. A cancelled prompt is a
+      plain message, not an error. */
+  const signInWithPasskey = async () => {
+    setFormError("");
+    setPasskeyBusy(true);
+    try {
+      const { challengeId, options } = await api.passkeyAuthenticationOptions({});
+      const response = await startAuthentication({
+        optionsJSON: options as PublicKeyCredentialRequestOptionsJSON,
+      });
+      const account = await api.passkeyAuthenticate({ challengeId, response });
+      setPasskeyBusy(false);
+      onSignIn({ id: account.id, name: account.name, email: account.email, role: account.role, isKid: account.isKid, sessionToken: account.sessionToken });
+    } catch (err: any) {
+      setPasskeyBusy(false);
+      setFormError(
+        err?.name === "NotAllowedError"
+          ? "Fingerprint sign-in was cancelled."
+          : err instanceof Error && err.message
+            ? err.message
+            : "Fingerprint sign-in didn't work. Try your password instead.",
+      );
+    }
   };
 
   const resetJoinVerifyState = () => {
@@ -877,6 +929,17 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
             </div>
 
                         <div ref={googleBtnRef} className="mt-4 flex min-h-[44px] w-full justify-center" />
+
+            {!creating && passkeySupported ? (
+              <button
+                type="button"
+                onClick={() => void signInWithPasskey()}
+                disabled={passkeyBusy}
+                className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border)] px-4 py-3 font-black disabled:opacity-60"
+              >
+                <Fingerprint size={18} className="text-[var(--accent)]" /> {passkeyBusy ? "Waiting for your fingerprint…" : "Sign in with fingerprint"}
+              </button>
+            ) : null}
 
             <button
               type="button"
