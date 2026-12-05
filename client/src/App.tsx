@@ -14,6 +14,7 @@ saveThemePreference,
 systemPrefersDark,
 type ThemePreference,
 } from "./theme";
+import { useInstallPrompt, type InstallPromptState } from "./installPrompt";
 
 import {
 AlertCircle,
@@ -4154,6 +4155,7 @@ function SettingsTab({
   onSignOut,
   onRequestSignOut,
   goTab,
+  install,
 }: {
   data: HubData;
   theme: "dark" | "light";
@@ -4165,6 +4167,8 @@ function SettingsTab({
   // used by leave-hub / delete-hub success, which must not warn.
   onRequestSignOut: () => void;
   goTab: (t: Tab) => void;
+  // Add to Home Screen state (web app only — installed hides it).
+  install: InstallPromptState;
 }) {
   const qc = useQueryClient();
   // The caller's role, fresh from the server's account list (falling back
@@ -4554,6 +4558,21 @@ function SettingsTab({
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5" aria-label="Fingerprint sign-in">
         <h2 className="mb-2 flex items-center gap-2 text-lg font-black"><Fingerprint size={19} className="text-[var(--accent)]" /> Fingerprint sign-in</h2>
         <PasskeyManager />
+      </section>
+
+      <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5" aria-label="Add to Home Screen">
+        <h2 className="mb-2 flex items-center gap-2 text-lg font-black"><Home size={19} className="text-[var(--accent)]" /> Add to Home Screen</h2>
+        {install.installed ? (
+          <p className="flex items-center gap-2 text-sm font-semibold text-[var(--dim)]"><Check size={17} className="shrink-0 text-teal-400" /> Helpful Hub is installed on your home screen.</p>
+        ) : install.isIOS ? (
+          <p className="flex items-start gap-2 text-sm font-semibold text-[var(--dim)]"><Share2 size={17} className="mt-0.5 shrink-0 text-[var(--accent)]" /><span>Open Helpful Hub in Safari, tap Share, then Add to Home Screen.</span></p>
+        ) : (
+          <>
+            <p className="text-sm font-semibold text-[var(--dim)]">Open Helpful Hub like an app, straight from your home screen.</p>
+            <button type="button" onClick={() => { void install.promptInstall(); }} className="mt-3 rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-white">Add to Home Screen</button>
+            {!install.canPrompt ? <p className="mt-2 text-sm font-semibold text-[var(--dim)]">If nothing pops up, open Helpful Hub in Chrome on your phone and come back here.</p> : null}
+          </>
+        )}
       </section>
 
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5" aria-label="Customize Home Hub">
@@ -7126,6 +7145,31 @@ export function App() {
     }
     setWelcomePrompt(false);
   };
+  // Add to Home Screen (web app only — the hook reports installed when
+  // the app runs standalone, so nothing here ever shows once installed).
+  const install = useInstallPrompt();
+  const [installPopup, setInstallPopup] = useState(false);
+  // Once per session: the popup shows a moment after Home Hub opens, and
+  // only when the browser can actually install (Android prompt ready, or
+  // iOS with its manual steps). It waits out the welcome and rating
+  // pop-ups so two never stack.
+  const installPopupShownRef = useRef(false);
+  useEffect(() => {
+    if (tab !== "home") return;
+    if (installPopupShownRef.current) return;
+    if (install.installed || install.dismissed) return;
+    if (welcomePrompt || ratingPrompt !== "hidden") return;
+    if (!install.canPrompt && !install.isIOS) return;
+    const t = window.setTimeout(() => {
+      installPopupShownRef.current = true;
+      setInstallPopup(true);
+    }, 1500);
+    return () => window.clearTimeout(t);
+  }, [tab, install.installed, install.dismissed, install.canPrompt, install.isIOS, welcomePrompt, ratingPrompt]);
+  const dismissInstallPopup = () => {
+    install.dismiss();
+    setInstallPopup(false);
+  };
   const signOut = () => {
     // Tell the server this session is done, so its token stops working.
     // The token is still in storage at this point, so the call carries it.
@@ -7428,12 +7472,12 @@ export function App() {
   // page stays locked until the last one closes.
   useEffect(() => {
     const openCount =
-      (ratingPrompt !== "hidden" ? 1 : 0) + (welcomePrompt ? 1 : 0);
+      (ratingPrompt !== "hidden" ? 1 : 0) + (welcomePrompt ? 1 : 0) + (installPopup ? 1 : 0);
     for (let i = 0; i < openCount; i++) lockBackgroundScroll();
     return () => {
       for (let i = 0; i < openCount; i++) unlockBackgroundScroll();
     };
-  }, [ratingPrompt, welcomePrompt]);
+  }, [ratingPrompt, welcomePrompt, installPopup]);
 
   const setThemePref = (pref: ThemePreference) => {
     setThemePrefState(pref);
@@ -7831,7 +7875,7 @@ export function App() {
             {tab === "family" && <FamilyTab data={data} setSheet={setSheet} authUser={authUser} onRemoveSelf={signOut} />}
             {tab === "auto" && <AutoTab data={data} setSheet={setSheet} />}
             {tab === "settings" && (
-              <SettingsTab data={data} theme={theme} themePref={themePref} onThemePref={setThemePref} authUser={authUser} onSignOut={signOut} onRequestSignOut={() => setSignOutConfirm(true)} goTab={setTab} />
+              <SettingsTab data={data} theme={theme} themePref={themePref} onThemePref={setThemePref} authUser={authUser} onSignOut={signOut} onRequestSignOut={() => setSignOutConfirm(true)} goTab={setTab} install={install} />
             )}
           </>
         )}
@@ -7997,6 +8041,42 @@ export function App() {
             </ul>
             <button type="button" onClick={dismissWelcome} className="mt-5 w-full rounded-xl bg-[var(--accent)] px-4 py-3 font-black text-white">
               Get started
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {installPopup && !install.installed ? (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-labelledby="install-popup-title">
+          <div className="w-full max-w-sm rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-xl">
+            <h2 id="install-popup-title" className="text-xl font-black">Add Helpful Hub to your home screen</h2>
+            <p className="mt-2 font-semibold text-[var(--dim)]">
+              Open it like an app, straight from your home screen.
+            </p>
+            {install.isIOS ? (
+              <p className="mt-3 flex items-start gap-2 font-semibold">
+                <Share2 size={18} className="mt-0.5 shrink-0 text-[var(--accent)]" />
+                <span>Tap Share, then Add to Home Screen.</span>
+              </p>
+            ) : null}
+            <button
+              type="button"
+              onClick={async () => {
+                if (install.isIOS) {
+                  dismissInstallPopup();
+                  return;
+                }
+                // The hook remembers the choice either way, so the
+                // popup never comes back after this.
+                await install.promptInstall();
+                setInstallPopup(false);
+              }}
+              className="mt-4 w-full rounded-xl bg-[var(--accent)] px-4 py-3 font-black text-white"
+            >
+              {install.isIOS ? "Got it" : "Add to Home Screen"}
+            </button>
+            <button type="button" onClick={dismissInstallPopup} className="mt-2 w-full rounded-xl bg-[var(--surface-2)] px-4 py-2.5 font-black text-[var(--dim)]">
+              Not now
             </button>
           </div>
         </div>
