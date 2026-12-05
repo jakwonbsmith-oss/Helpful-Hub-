@@ -9,10 +9,21 @@ import * as schema from "./schema";
    `Authorization: Bearer <token>` with every action call; the server
    resolves it to the account and that account's household, and every
    data action is scoped to that household only. Sessions expire after
-   90 days; signing out deletes the session row. */
+   90 days no matter what — and they also end after 30 days without
+   any use (see INACTIVITY_TTL_MS): every successful validation
+   refreshes `last_active`, so people who open the app regularly never
+   notice the inactivity limit, and only a full month away logs
+   someone out. Signing out deletes the session row. */
 
 const SESSION_PREFIX = "hh_";
 const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+/** A session ends after this long without any use, even before its
+    90-day absolute expiry. */
+const INACTIVITY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** How often a validation refreshes `last_active` at most — the stamp
+    only needs day-level accuracy for a 30-day limit, so a write on
+    every single call would be waste for no benefit. */
+const TOUCH_INTERVAL_MS = 60 * 60 * 1000;
 
 export function randomHex(bytes: number): string {
   const arr = new Uint8Array(bytes);
@@ -36,6 +47,7 @@ export async function createSession(db: any, accountId: number): Promise<string>
     tokenHash,
     accountId,
     expiresAt: new Date(Date.now() + SESSION_TTL_MS),
+    lastActive: new Date(),
   });
   return token;
 }
@@ -52,6 +64,26 @@ export async function resolveSession(
     .where(eq(schema.sessions.tokenHash, tokenHash));
   const session = rows[0];
   if (!session || session.expiresAt.getTime() < Date.now()) return null;
+  // Inactivity logout: 30 days without any use ends the session even
+  // before its 90-day absolute expiry. Sessions created before
+  // `last_active` existed count as last active at creation (the
+  // migration backfills it that way, and null falls back to it here).
+  const lastActiveMs = session.lastActive ? session.lastActive.getTime() : session.createdAt.getTime();
+  if (lastActiveMs < Date.now() - INACTIVITY_TTL_MS) return null;
+  // This call proves the app is being used — refresh the stamp so an
+  // active person never trips the limit. Throttled to once an hour so
+  // validation doesn't write on every single call, and best-effort:
+  // a failed touch must never break a valid sign-in.
+  if (lastActiveMs < Date.now() - TOUCH_INTERVAL_MS) {
+    try {
+      await db
+        .update(schema.sessions)
+        .set({ lastActive: new Date() })
+        .where(eq(schema.sessions.tokenHash, tokenHash));
+    } catch {
+      // Ignore — the session is still valid; the stamp just stays old.
+    }
+  }
   const accounts = await db
     .select()
     .from(schema.accounts)
