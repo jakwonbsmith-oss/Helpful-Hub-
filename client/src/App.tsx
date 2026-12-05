@@ -2549,6 +2549,7 @@ function CalendarTab({
     events: DisplayEvent[];
     meals: Meal[];
     chores: Chore[];
+    holidays: Holiday[];
   }[] = [];
   for (let i = 0; i < 60 && upcomingDays.length < 10; i++) {
     const d = addDays(today, i);
@@ -2559,8 +2560,9 @@ function CalendarTab({
     const events = displayEventsOnDay(data, d);
     const meals = data.meals.filter((m) => m.date === d);
     const chores = data.chores.filter((c) => c.dueDate === d);
-    if (bills.length + autos.length + events.length + meals.length + chores.length > 0) {
-      upcomingDays.push({ date: d, bills, autos, events, meals, chores });
+    const holidays = holidaysOnDay(d);
+    if (bills.length + autos.length + events.length + meals.length + chores.length + holidays.length > 0) {
+      upcomingDays.push({ date: d, bills, autos, events, meals, chores, holidays });
     }
   }
 
@@ -3107,6 +3109,9 @@ function CalendarTab({
                       </li>
                     );
                   })}
+                  {day.holidays.map((h) => (
+                    <HolidayRow key={`up-holiday-${h.dateKey}-${h.name}`} holiday={h} />
+                  ))}
                 </ul>
               </div>
             ))}
