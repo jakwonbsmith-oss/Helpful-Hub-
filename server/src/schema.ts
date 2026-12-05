@@ -33,6 +33,55 @@ export const sessions = sqliteTable("sessions", {
     .notNull()
     .$defaultFn(() => new Date()),
   expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+  /** Last time this session was used (any authenticated action call
+      refreshes it). A session also ends after 30 days without any
+      activity, even though its absolute expiry is 90 days — see
+      server/src/session.ts. Null for sessions created before this
+      column existed; those count as last active at creation. */
+  lastActive: integer("last_active", { mode: "timestamp_ms" }),
+});
+
+/** One row per registered passkey (WebAuthn) — sign in with the
+    device's fingerprint or face instead of typing a password. Only
+    the public key is stored; the private key never leaves the
+    person's device. A passkey only ever signs in the account it was
+    registered to. Password sign-in is untouched and keeps working. */
+export const passkeys = sqliteTable("passkeys", {
+  /** The credential id, base64url — also the lookup key at sign-in. */
+  id: text("id").primaryKey(),
+  accountId: integer("account_id").notNull(),
+  /** The credential's public key, base64url. */
+  publicKey: text("public_key").notNull(),
+  /** Signature counter from the authenticator — updated on every
+      successful sign-in; a counter that goes backwards means a cloned
+      credential, and sign-in is refused. */
+  counter: integer("counter").notNull().default(0),
+  /** Transports the authenticator reported (e.g. ["internal","hybrid"]),
+      as a JSON array — null when it reported none. */
+  transports: text("transports"),
+  /** A name for this device's passkey, shown in Settings so the person
+      can tell their passkeys apart. */
+  name: text("name").notNull().default("This device"),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+/** One row per outstanding WebAuthn challenge — a single-use value the
+    server issued and must see signed back. Dead after 5 minutes.
+    Registration challenges belong to a signed-in account; authentication
+    challenges are anonymous (the account is only known once the
+    authenticator answers) and are keyed by a random id the client sends
+    back with its response. */
+export const passkeyChallenges = sqliteTable("passkey_challenges", {
+  id: text("id").primaryKey(),
+  accountId: integer("account_id"),
+  purpose: text("purpose").notNull(), // "registration" | "authentication"
+  challenge: text("challenge").notNull(),
+  expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
 });
 
 /** One row per emailed password-reset code. Only the SHA-256 hash of the
