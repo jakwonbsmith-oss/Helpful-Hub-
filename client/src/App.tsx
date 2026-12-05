@@ -4595,7 +4595,7 @@ function InviteManager({
     onError: (e) => setInviteError(e.message || "Couldn't remove that login. Try again."),
   });
   const inviteShareText = (code: string) =>
-    `You're invited to join our Helpful Hub! Open Helpful Hub, tap "Have an invite code? Join your hub" on the sign-in page, and enter this code: ${code}`;
+    `You're invited to join our Helpful Hub! Tap to join: https://helpful-hub.onrender.com/?invite=${encodeURIComponent(code)} — or enter code ${code} in the app.`;
   const copyInvite = async (code: string) => {
     const text = inviteShareText(code);
     try {
@@ -4749,8 +4749,8 @@ function InviteManager({
             </button>
           </div>
           <p className="mt-2 text-sm font-semibold text-[var(--dim)]">
-            They open Helpful Hub, tap “Have an invite code? Join your hub” on the sign-in page,
-            enter the code, and create their own login.
+            They tap the link and the code fills itself in — or they open Helpful Hub, tap
+            “Have an invite code? Join your hub” on the sign-in page, and enter the code.
           </p>
         </div>
       ) : null}
