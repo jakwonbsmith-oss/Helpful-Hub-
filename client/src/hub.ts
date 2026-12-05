@@ -187,6 +187,101 @@ export function relativeDayLabel(key: string): string {
   return formatDayShort(key);
 }
 
+/* -------------------- Holidays & daylight saving time -------------------- */
+/* US holidays and daylight saving time are computed client-side from
+   fixed rules — no feed, no API, no database rows. They show as
+   read-only all-day rows on the calendar, never as events: no reminders,
+   no push, no Hub News, no Google mirroring, and they never tint a day
+   (they are not to-dos). Works for any year the user navigates to. */
+
+export type HolidayKind = "federal" | "fun" | "dst";
+
+export type Holiday = {
+  /** YYYY-MM-DD. */
+  dateKey: string;
+  name: string;
+  kind: HolidayKind;
+};
+
+/** "Holiday" for federal + fun observances, "Daylight Saving" for DST. */
+export function holidayKindLabel(kind: HolidayKind): string {
+  return kind === "dst" ? "Daylight Saving" : "Holiday";
+}
+
+/** Date of the nth weekday (0 = Sunday) of a month. */
+function nthWeekdayOfMonth(year: number, month: number, weekday: number, n: number): Date {
+  const first = new Date(year, month - 1, 1);
+  const offset = (weekday - first.getDay() + 7) % 7;
+  return new Date(year, month - 1, 1 + offset + (n - 1) * 7);
+}
+
+/** Date of the last weekday (0 = Sunday) of a month. */
+function lastWeekdayOfMonth(year: number, month: number, weekday: number): Date {
+  const last = new Date(year, month, 0);
+  const offset = (last.getDay() - weekday + 7) % 7;
+  return new Date(year, month - 1, last.getDate() - offset);
+}
+
+/** Easter Sunday by the Anonymous Gregorian computus algorithm. */
+export function easterSunday(year: number): Date {
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31); // 3 = March, 4 = April
+  const day = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(year, month - 1, day);
+}
+
+/** Every US holiday + DST change for a year, in date order. A day can
+    carry two (e.g. Juneteenth and Father's Day when June 19 is a
+    Sunday), so callers take the whole list for the day. */
+export function holidaysForYear(year: number): Holiday[] {
+  const thanksgiving = nthWeekdayOfMonth(year, 11, 4, 4); // 4th Thursday Nov
+  const fixed = (month: number, day: number): string => toKey(new Date(year, month - 1, day));
+  const at = (d: Date): string => toKey(d);
+  const list: Holiday[] = [
+    { dateKey: fixed(1, 1), name: "New Year's Day", kind: "federal" },
+    { dateKey: at(nthWeekdayOfMonth(year, 1, 1, 3)), name: "Martin Luther King Jr. Day", kind: "federal" },
+    { dateKey: at(nthWeekdayOfMonth(year, 2, 1, 3)), name: "Presidents Day", kind: "federal" },
+    { dateKey: at(lastWeekdayOfMonth(year, 5, 1)), name: "Memorial Day", kind: "federal" },
+    { dateKey: fixed(6, 19), name: "Juneteenth", kind: "federal" },
+    { dateKey: fixed(7, 4), name: "Independence Day", kind: "federal" },
+    { dateKey: at(nthWeekdayOfMonth(year, 9, 1, 1)), name: "Labor Day", kind: "federal" },
+    { dateKey: at(nthWeekdayOfMonth(year, 10, 1, 2)), name: "Columbus Day", kind: "federal" },
+    { dateKey: fixed(11, 11), name: "Veterans Day", kind: "federal" },
+    { dateKey: at(thanksgiving), name: "Thanksgiving Day", kind: "federal" },
+    { dateKey: fixed(12, 25), name: "Christmas Day", kind: "federal" },
+    { dateKey: fixed(2, 14), name: "Valentine's Day", kind: "fun" },
+    { dateKey: fixed(3, 17), name: "St. Patrick's Day", kind: "fun" },
+    { dateKey: at(easterSunday(year)), name: "Easter Sunday", kind: "fun" },
+    { dateKey: at(nthWeekdayOfMonth(year, 5, 0, 2)), name: "Mother's Day", kind: "fun" },
+    { dateKey: at(nthWeekdayOfMonth(year, 6, 0, 3)), name: "Father's Day", kind: "fun" },
+    { dateKey: fixed(10, 31), name: "Halloween", kind: "fun" },
+    { dateKey: addDays(at(thanksgiving), 1), name: "Black Friday", kind: "fun" },
+    { dateKey: fixed(12, 24), name: "Christmas Eve", kind: "fun" },
+    { dateKey: fixed(12, 31), name: "New Year's Eve", kind: "fun" },
+    { dateKey: at(nthWeekdayOfMonth(year, 3, 0, 2)), name: "Daylight Saving Time Begins", kind: "dst" },
+    { dateKey: at(nthWeekdayOfMonth(year, 11, 0, 1)), name: "Daylight Saving Time Ends", kind: "dst" },
+  ];
+  return list.sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+}
+
+/** Holidays on one day (YYYY-MM-DD) — usually one, sometimes two. */
+export function holidaysOnDay(dateKey: string): Holiday[] {
+  const year = Number(dateKey.slice(0, 4));
+  if (!Number.isInteger(year)) return [];
+  return holidaysForYear(year).filter((h) => h.dateKey === dateKey);
+}
+
 /* ------------------------------ Bills on dates ----------------------------- */
 /* Recurring bills carry a due day of the month (1–31, nullable) and a
    starting month (YYYY-MM, nullable). A bill is due on its due day each
