@@ -116,6 +116,8 @@ formatMonthLong,
 formatTime,
 formatWeekRange,
 homeDayKey,
+holidayKindLabel,
+holidaysOnDay,
 mondayOf,
 money,
 moneyExact,
@@ -148,6 +150,7 @@ type DisplayEvent,
 type Expense,
 type EventRepeatPattern,
 type GoogleCalendarEvent,
+type Holiday,
 type HubData,
 type HubEvent,
 type HubList,
@@ -313,6 +316,26 @@ function AttendeeBars({ colors }: { colors: string[] }) {
         <span key={i} className="w-full flex-1" style={{ backgroundColor: c }} />
       ))}
     </span>
+  );
+}
+
+/**
+ * A holiday or daylight-saving change as a read-only all-day row. There is
+ * no event behind it, so it is not a button and never opens the event
+ * sheet — it just labels the day.
+ */
+function HolidayRow({ holiday }: { holiday: Holiday }) {
+  return (
+    <li className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
+      <CalendarDays size={16} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-bold">{holiday.name}</span>
+      </span>
+      <span className="shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-black text-[var(--dim)]">
+        {holidayKindLabel(holiday.kind)}
+      </span>
+      <span className="shrink-0 font-bold text-[var(--dim)] tnum">All day</span>
+    </li>
   );
 }
 
@@ -1983,7 +2006,8 @@ function HomeTab({
   type Row =
     | { kind: "event"; time: string; event: HubEvent; colors: string[] }
     | { kind: "googleEvent"; time: string; googleEvent: GoogleCalendarEvent; colors: string[] }
-    | { kind: "meal"; time: string; slot: MealSlot; dish: string };
+    | { kind: "meal"; time: string; slot: MealSlot; dish: string }
+    | { kind: "holiday"; time: string; holiday: Holiday };
   const rows: Row[] = [
     ...dayEvents.map((d): Row =>
       d.source === "hub"
@@ -1994,6 +2018,8 @@ function HomeTab({
       const meta = MEAL_SLOTS.find((s) => s.slot === m.slot);
       return { kind: "meal", time: meta?.time ?? "12:00", slot: m.slot, dish: m.dish };
     }),
+    // Holidays are all-day, so they sort first with the all-day events.
+    ...holidaysOnDay(viewDay).map((holiday): Row => ({ kind: "holiday", time: "", holiday })),
   ].sort((a, b) => a.time.localeCompare(b.time));
 
   const priorityChores = data.chores
@@ -2163,6 +2189,8 @@ function HomeTab({
                     {r.googleEvent.allDay ? "All day" : formatTime(r.googleEvent.time ?? "")}
                   </span>
                 </li>
+              ) : r.kind === "holiday" ? (
+                <HolidayRow key={`h-${r.holiday.dateKey}-${r.holiday.name}`} holiday={r.holiday} />
               ) : (
                 <li key={`m${r.slot}`}>
                   <button
@@ -2415,6 +2443,7 @@ function CalendarTab({
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   // Everything planned for the selected day, shown when a day is tapped.
   const dayEvents = displayEventsOnDay(data, selectedDay);
+  const dayHolidays = holidaysOnDay(selectedDay);
   const dayMeals = data.meals.filter((m) => m.date === selectedDay);
   const dayChores = data.chores.filter((c) => c.dueDate === selectedDay);
   const dayBillOccs: BillOccurrence[] = billOccurrencesOnDay(data.bills, data.billPayments, selectedDay);
@@ -2526,6 +2555,7 @@ function CalendarTab({
             const inMonth = monthOf(d) === monthKey;
             const evs = displayEventsOnDay(data, d);
             const cellBills = billsShownOnDay(data.bills, data.billPayments, d);
+            const cellHolidays = holidaysOnDay(d);
             const cellUnpaid = cellBills.filter(
               (b) => !isBillPaidOnDay(data.billPayments, b.id, d),
             );
@@ -2581,7 +2611,7 @@ function CalendarTab({
                   onSelectDay(d);
                   setDetailDay(d);
                 }}
-                aria-label={`${formatDayLong(d)}: ${evs.length} events${cellBills.length > 0 ? `, ${cellBills.length} bill${cellBills.length === 1 ? "" : "s"}${cellOverdue ? " due (overdue)" : cellUnpaid.length === 0 ? " paid" : " due"}` : ""}${cellAuto.length > 0 ? `, ${cellAuto.length} auto service${cellAuto.length === 1 ? "" : "s"} due${cellAutoOverdue ? " (overdue)" : cellAutoOpen.length === 0 ? " (done)" : ""}` : ""}${cellChores.length > 0 ? `, ${cellChores.length} chore${cellChores.length === 1 ? "" : "s"} due${cellChoresOverdue ? " (overdue)" : cellChoresOpen.length === 0 ? " (done)" : ""}` : ""}`}
+                aria-label={`${formatDayLong(d)}: ${evs.length} events${cellBills.length > 0 ? `, ${cellBills.length} bill${cellBills.length === 1 ? "" : "s"}${cellOverdue ? " due (overdue)" : cellUnpaid.length === 0 ? " paid" : " due"}` : ""}${cellAuto.length > 0 ? `, ${cellAuto.length} auto service${cellAuto.length === 1 ? "" : "s"} due${cellAutoOverdue ? " (overdue)" : cellAutoOpen.length === 0 ? " (done)" : ""}` : ""}${cellChores.length > 0 ? `, ${cellChores.length} chore${cellChores.length === 1 ? "" : "s"} due${cellChoresOverdue ? " (overdue)" : cellChoresOpen.length === 0 ? " (done)" : ""}` : ""}${cellHolidays.length > 0 ? `, ${cellHolidays.map((h) => h.name).join(", ")}` : ""}`}
                 aria-pressed={selected}
                 className={`flex min-h-16 flex-col items-center justify-center gap-0.5 rounded-xl py-1 ${
                   selected
@@ -2621,6 +2651,22 @@ function CalendarTab({
                     {money(shownTotalCents)}
                   </span>
                 ) : null}
+                {cellHolidays.length > 0 ? (
+                  <span
+                    className={`max-w-full truncate px-1 text-center text-[10px] font-bold leading-tight ${
+                      selected
+                        ? "text-white"
+                        : isOverdueDay && inMonth
+                          ? "text-[#7f1d1d]"
+                          : hasPlans && inMonth
+                            ? "text-[#0c1d38]"
+                            : "text-[var(--dim)]"
+                    }`}
+                  >
+                    {cellHolidays[0]?.name}
+                    {cellHolidays.length > 1 ? ` +${cellHolidays.length - 1}` : ""}
+                  </span>
+                ) : null}
                 {cellColors.length > 0 ? (
                   <span className="flex h-2 items-center gap-0.5" aria-hidden="true">
                     {cellColors.map((c) => (
@@ -2656,7 +2702,8 @@ function CalendarTab({
         dayBillOccs.length === 0 &&
         overdueCarry.length === 0 &&
         dayAuto.length === 0 &&
-        overdueAutoCarry.length === 0 ? (
+        overdueAutoCarry.length === 0 &&
+        dayHolidays.length === 0 ? (
           <div className="flex flex-col items-start gap-3">
             <p className="text-[var(--dim)]">Nothing planned for this day yet.</p>
             <div className="flex flex-col gap-2">
@@ -2758,6 +2805,9 @@ function CalendarTab({
                 </li>
               );
             })}
+            {dayHolidays.map((h) => (
+              <HolidayRow key={`h-${h.dateKey}-${h.name}`} holiday={h} />
+            ))}
             {selectedDay < today ? null : dayMeals.map((m) => (
               <li key={`m${m.id}`}>
                 <button
