@@ -4574,6 +4574,7 @@ function InviteManager({
   const [lastInviteCode, setLastInviteCode] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [confirmingRemoveId, setConfirmingRemoveId] = useState<number | null>(null);
+  const [confirmingLeave, setConfirmingLeave] = useState(false);
   const createInvite = useMutation({
     mutationFn: async (args: { createdByName: string; createdByEmail: string; inviteeName: string; inviteeEmail: string }) => await api.createInvite(args),
     onSuccess: (result) => {
@@ -4599,6 +4600,18 @@ function InviteManager({
       if (authUser.id != null && vars.id === authUser.id) onRemoveSelf?.();
     },
     onError: (e) => setInviteError(e.message || "Couldn't remove that login. Try again."),
+  });
+  // Any member can leave the hub themself — the server only ever
+  // removes the caller's own login, and blocks the last login / last
+  // owner from leaving. On success the session is gone server-side,
+  // so sign out locally to land on the sign-in page.
+  const leaveHousehold = useMutation({
+    mutationFn: async () => await api.leaveHousehold({}),
+    onSuccess: () => {
+      setConfirmingLeave(false);
+      onRemoveSelf?.();
+    },
+    onError: (e) => setInviteError(e.message || "Couldn't leave the hub. Try again."),
   });
   const inviteShareText = (code: string) =>
     `You're invited to join our Helpful Hub! Tap to join: https://helpful-hub.onrender.com/?invite=${encodeURIComponent(code)} — or enter code ${code} in the app.`;
@@ -4703,6 +4716,15 @@ function InviteManager({
                   <button type="button" disabled={removeAccount.isPending} onClick={() => removeAccount.mutate({ id: a.id })} className="rounded-full bg-red-600 px-3 py-1.5 text-sm font-black text-white disabled:opacity-50">Remove login</button>
                   <button type="button" onClick={() => setConfirmingRemoveId(null)} className="rounded-full bg-[var(--surface)] px-3 py-1.5 text-sm font-bold">Keep</button>
                 </span>
+              ) : myAccount && a.id === myAccount.id ? (
+                confirmingLeave ? (
+                  <span className="flex shrink-0 items-center gap-1">
+                    <button type="button" disabled={leaveHousehold.isPending} onClick={() => leaveHousehold.mutate()} className="rounded-full bg-red-600 px-3 py-1.5 text-sm font-black text-white disabled:opacity-50">Leave hub</button>
+                    <button type="button" onClick={() => setConfirmingLeave(false)} className="rounded-full bg-[var(--surface)] px-3 py-1.5 text-sm font-bold">Stay</button>
+                  </span>
+                ) : (
+                  <button type="button" aria-label="Leave this hub" onClick={() => { setConfirmingLeave(true); setInviteError(""); }} className="shrink-0 rounded-full bg-[var(--surface)] px-3 py-1.5 text-sm font-bold text-red-400">Leave hub</button>
+                )
               ) : isOwner ? (
                 <button type="button" aria-label={`Remove ${a.name}'s login`} onClick={() => { setConfirmingRemoveId(a.id); setInviteError(""); }} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--surface)] text-[var(--dim)]">
                   <Trash2 size={16} />
@@ -4812,10 +4834,12 @@ function FamilyTab({
   data,
   setSheet,
   authUser,
+  onRemoveSelf,
 }: {
   data: HubData;
   setSheet: (s: Sheet) => void;
   authUser: AuthUser;
+  onRemoveSelf?: () => void;
 }) {
   const [name, setName] = useState("");
   const [color, setColor] = useState<string | null>(null);
@@ -4856,7 +4880,7 @@ function FamilyTab({
         <h2 className="flex items-center gap-2 text-lg font-black">
           <UserPlus size={19} className="text-[var(--accent)]" /> Invite family to log in
         </h2>
-        <InviteManager data={data} authUser={authUser} idPrefix="family-invite" />
+        <InviteManager data={data} authUser={authUser} onRemoveSelf={onRemoveSelf} idPrefix="family-invite" />
       </section>
       <form
         onSubmit={submit}
@@ -7336,7 +7360,7 @@ export function App() {
               <MealsTab data={data} weekStart={weekStart} onShiftWeek={shiftWeek} setSheet={setSheet} />
             )}
             {tab === "budget" && <BudgetTab data={data} setSheet={setSheet} />}
-            {tab === "family" && <FamilyTab data={data} setSheet={setSheet} authUser={authUser} />}
+            {tab === "family" && <FamilyTab data={data} setSheet={setSheet} authUser={authUser} onRemoveSelf={signOut} />}
             {tab === "auto" && <AutoTab data={data} setSheet={setSheet} />}
             {tab === "settings" && (
               <SettingsTab data={data} theme={theme} themePref={themePref} onThemePref={setThemePref} authUser={authUser} onSignOut={signOut} goTab={setTab} />
