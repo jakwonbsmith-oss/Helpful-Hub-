@@ -309,6 +309,23 @@ export const billPayments = sqliteTable("bill_payments", {
     .$defaultFn(() => new Date()),
 });
 
+/** One row per member share paid toward one occurrence of a shared bill.
+    The calendar amount for the occurrence is the bill minus the shares
+    paid so far. When every share with an amount above 0 is paid, the
+    server also records the whole occurrence paid (bill_payments), so the
+    bill moves to its paid date like any other paid bill. */
+export const billSharePayments = sqliteTable("bill_share_payments", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  householdId: integer("household_id").notNull(),
+  billId: integer("bill_id").notNull(),
+  monthKey: text("month_key").notNull(), // YYYY-MM
+  dueKey: text("due_key"), // YYYY-MM-DD of the occurrence the share was paid for
+  memberId: integer("member_id").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 /** Up to 3 reminders per dated item. item_type is event | chore | bill | meal.
     item_key is the stable item identifier: the numeric id as a string for
     events, chores and bills, and "YYYY-MM-DD:slot" for meals. A reminder
