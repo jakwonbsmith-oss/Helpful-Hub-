@@ -4472,6 +4472,21 @@ function SettingsTab({
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2">
+      <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5" aria-label="Add to Home Screen">
+        <h2 className="mb-2 flex items-center gap-2 text-lg font-black"><Home size={19} className="text-[var(--accent)]" /> Add to Home Screen</h2>
+        {install.installed ? (
+          <p className="flex items-center gap-2 text-sm font-semibold text-[var(--dim)]"><Check size={17} className="shrink-0 text-teal-400" /> Helpful Hub is installed on your home screen.</p>
+        ) : install.isIOS ? (
+          <p className="flex items-start gap-2 text-sm font-semibold text-[var(--dim)]"><Share2 size={17} className="mt-0.5 shrink-0 text-[var(--accent)]" /><span>Open Helpful Hub in Safari, tap Share, then Add to Home Screen.</span></p>
+        ) : (
+          <>
+            <p className="text-sm font-semibold text-[var(--dim)]">Open Helpful Hub like an app, straight from your home screen.</p>
+            <button type="button" onClick={() => { void install.promptInstall(); }} className="mt-3 rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-white">Add to Home Screen</button>
+            {!install.canPrompt ? <p className="mt-2 text-sm font-semibold text-[var(--dim)]">If nothing pops up, open Helpful Hub in Chrome on your phone and come back here.</p> : null}
+          </>
+        )}
+      </section>
+
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5" aria-label="Support Us">
         <h2 className="mb-2 flex items-center gap-2 text-lg font-black"><Heart size={19} className="text-[var(--accent)]" /> Support Us</h2>
         <p className="text-sm font-semibold text-[var(--dim)]">Enjoying Helpful Hub? Leaving a tip is a kind way to say thanks and helps keep the app free.</p>
@@ -4585,20 +4600,6 @@ function SettingsTab({
         <PasskeyManager />
       </section>
 
-      <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5" aria-label="Add to Home Screen">
-        <h2 className="mb-2 flex items-center gap-2 text-lg font-black"><Home size={19} className="text-[var(--accent)]" /> Add to Home Screen</h2>
-        {install.installed ? (
-          <p className="flex items-center gap-2 text-sm font-semibold text-[var(--dim)]"><Check size={17} className="shrink-0 text-teal-400" /> Helpful Hub is installed on your home screen.</p>
-        ) : install.isIOS ? (
-          <p className="flex items-start gap-2 text-sm font-semibold text-[var(--dim)]"><Share2 size={17} className="mt-0.5 shrink-0 text-[var(--accent)]" /><span>Open Helpful Hub in Safari, tap Share, then Add to Home Screen.</span></p>
-        ) : (
-          <>
-            <p className="text-sm font-semibold text-[var(--dim)]">Open Helpful Hub like an app, straight from your home screen.</p>
-            <button type="button" onClick={() => { void install.promptInstall(); }} className="mt-3 rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-white">Add to Home Screen</button>
-            {!install.canPrompt ? <p className="mt-2 text-sm font-semibold text-[var(--dim)]">If nothing pops up, open Helpful Hub in Chrome on your phone and come back here.</p> : null}
-          </>
-        )}
-      </section>
 
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5" aria-label="Customize Home Hub">
         <div className="mb-1 flex items-start justify-between gap-2">
