@@ -95,6 +95,29 @@ async function requireHubCreator(ctx: Ctx, errorMessage: string): Promise<void> 
     }
   }
 }
+/** The caller's own account row. Throws when there is no signed-in
+    caller — the dispatcher always resolves a session first, so this
+    only fails for a stale token. */
+async function callerAccount(ctx: Ctx): Promise<AccountRow> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.accounts)
+    .where(eq(schema.accounts.id, ctx.accountId ?? -1));
+  const account = rows[0];
+  if (!account) throw new Error("Your sign-in expired — sign in again.");
+  return account;
+}
+/** Throws when the caller is flagged as a Kid. Kids can see their own
+    day and check off their own chores — everything else that writes
+    to the hub goes through this, so a kid calling an action directly
+    gets the same refusal as the UI. Put it first in the handler. */
+async function requireNotKid(ctx: Ctx): Promise<void> {
+  const account = await callerAccount(ctx);
+  if (account.isKid === 1) {
+    throw new Error("Kids can't do that — ask a parent.");
+  }
+}
 /** After an event, bill, or auto service is added, tell every OTHER
     person in the hub by push (the actor never gets one about their own
     add). Strictly best effort — notifyHubAdd never throws, so a push
@@ -600,6 +623,10 @@ const accountOut = z.object({
   name: z.string(),
   email: z.string(),
   role: z.enum(["owner", "member"]),
+  /** True when this login is flagged as a Kid (see setKidFlag). */
+  isKid: z.boolean(),
+  /** The family member this Kid login is linked to; null when not linked. */
+  memberId: z.number().nullable(),
   invitedByName: z.string().nullable(),
   createdAtMs: z.number(),
   lastLoginAtMs: z.number().nullable(),
@@ -619,6 +646,8 @@ const authResponse = z.object({
   name: z.string(),
   email: z.string(),
   role: z.enum(["owner", "member"]),
+  /** True when this login is flagged as a Kid (see setKidFlag). */
+  isKid: z.boolean(),
   /** Session token for this device — sent as `Authorization: Bearer`
       with every later call. The client stores it with the signed-in user. */
   sessionToken: z.string(),
@@ -698,6 +727,8 @@ function toAccountOut(a: AccountRow): z.infer<typeof accountOut> {
     name: a.name,
     email: a.email,
     role: a.role,
+    isKid: a.isKid === 1,
+    memberId: a.memberId ?? null,
     invitedByName: a.invitedByName ?? null,
     createdAtMs: a.createdAt.getTime(),
     lastLoginAtMs: a.lastLoginAt ? a.lastLoginAt.getTime() : null,
@@ -785,7 +816,7 @@ async function createAccountRow(
   }
   ctx.invalidateQueries();
   const sessionToken = await createSession(ctx.db<typeof schema>(), row.id);
-  return { id: row.id, name: row.name, email: row.email, role: row.role, sessionToken };
+  return { id: row.id, name: row.name, email: row.email, role: row.role, isKid: row.isKid === 1, sessionToken };
 }
 
 const hubResponse = z.object({
@@ -1100,6 +1131,43 @@ export const Actions = {
             .innerJoin(schema.bills, eq(schema.bills.id, schema.billSplits.billId))
             .where(eq(schema.bills.householdId, hid(ctx))),
         ]);
+      // Kid Safe View (see setKidFlag): a kid only ever sees their own
+      // day and their own chores. The client hides the tabs and cards
+      // too, but the server is the real enforcement — a kid calling
+      // getHub directly gets this same filtered hub, never the
+      // household's bills, budget, lists, stocks, or other people's
+      // chores and events. An unlinked kid (no linked family member)
+      // gets empty lists everywhere, not the household's data.
+      const callerRow = ctx.accountId != null ? accountRows.find((a) => a.id === ctx.accountId) : undefined;
+      const isKidCaller = callerRow?.isKid === 1;
+      const kidMemberId = isKidCaller ? (callerRow?.memberId ?? null) : null;
+      const visibleEvents = !isKidCaller
+        ? events
+        : kidMemberId == null
+          ? []
+          : events.filter((e) => {
+              const ids = attendeeRows.filter((a) => a.eventId === e.id).map((a) => a.memberId);
+              // No attendees checked = a whole-household event.
+              return ids.length === 0 || ids.includes(kidMemberId);
+            });
+      const visibleChores = !isKidCaller ? chores : kidMemberId == null ? [] : chores.filter((c) => c.assigneeMemberId === kidMemberId);
+      const visibleMeals = !isKidCaller ? meals : kidMemberId == null ? [] : meals;
+      const visibleLists = isKidCaller ? [] : lists;
+      const visibleExpenses = isKidCaller ? [] : expenses;
+      const visibleCaps = isKidCaller ? [] : caps;
+      const visibleBills = isKidCaller ? [] : bills;
+      const visiblePayments = isKidCaller ? [] : payments;
+      const visibleReminders = isKidCaller ? [] : reminderRows;
+      const visibleDismissals = isKidCaller ? [] : dismissalRows;
+      const visibleVehicles = isKidCaller ? [] : vehicleRows;
+      const visibleAutoTasks = isKidCaller ? [] : autoTaskRows;
+      const visibleAccounts = isKidCaller ? accountRows.filter((a) => a.id === ctx.accountId) : accountRows;
+      const visibleInvites = isKidCaller ? [] : inviteRows;
+      const visibleGoogleEvents = !isKidCaller ? googleEventRows : kidMemberId == null ? [] : googleEventRows;
+      const visibleGoogleConnections = isKidCaller ? [] : googleConnectionRows;
+      const visibleStockPicks = isKidCaller ? [] : stockPickRows;
+      const visibleStockAlerts = isKidCaller ? [] : stockAlertRows;
+      const visibleHubNews = isKidCaller ? [] : hubActivityRows;
       const budgetRow = budget[0];
       const parsed = budgetRow ? Number.parseInt(budgetRow.value, 10) : NaN;
       const weatherLocation = weatherLoc[0]?.value?.trim() ? weatherLoc[0].value.trim() : null;
@@ -1115,7 +1183,7 @@ export const Actions = {
       // One quote per watched ticker (the 60-second cache in fetchQuote
       // means the push sweep's fetches usually reuse these).
       const stockWatched: z.infer<typeof stockWatchedOut>[] = [];
-      for (const pick of stockPickRows) {
+      for (const pick of visibleStockPicks) {
         try {
           const q = await fetchQuote(pick.symbol);
           stockWatched.push({
@@ -1144,7 +1212,7 @@ export const Actions = {
         homeHubOrder: homeLayout.order as string[],
         homeHubHidden: homeLayout.hidden as string[],
         members: members.map((m) => ({ id: m.id, name: m.name, color: m.color })),
-        events: events.map((e) => ({
+        events: visibleEvents.map((e) => ({
           id: e.id,
           title: e.title,
           date: e.date,
@@ -1158,8 +1226,8 @@ export const Actions = {
           repeatPattern: e.repeatPattern ?? "none",
           repeatUntil: e.repeatUntil ?? null,
         })),
-        meals: meals.map((m) => ({ id: m.id, date: m.date, slot: m.slot, dish: m.dish })),
-        chores: chores.map((c) => ({
+        meals: visibleMeals.map((m) => ({ id: m.id, date: m.date, slot: m.slot, dish: m.dish })),
+        chores: visibleChores.map((c) => ({
           id: c.id,
           title: c.title,
           assigneeMemberId: c.assigneeMemberId ?? null,
@@ -1170,14 +1238,14 @@ export const Actions = {
           recurrenceIntervalDays: c.recurrenceIntervalDays ?? null,
           done: c.done === 1,
         })),
-        lists: lists.map((l) => ({
+        lists: visibleLists.map((l) => ({
           id: l.id,
           name: l.name,
           items: items
             .filter((i) => i.listId === l.id)
             .map((i) => ({ id: i.id, listId: i.listId, text: i.text, done: i.done === 1 })),
         })),
-        expenses: expenses.map((e) => ({
+        expenses: visibleExpenses.map((e) => ({
           id: e.id,
           label: e.label,
           amountCents: e.amountCents,
@@ -1186,9 +1254,9 @@ export const Actions = {
           memberId: e.memberId ?? null,
           shared: e.isShared === 1,
         })),
-        monthlyBudgetCents: Number.isFinite(parsed) ? parsed : null,
-        categoryCaps: caps.map((c) => ({ category: c.category, capCents: c.capCents })),
-        bills: bills.map((b) => ({
+        monthlyBudgetCents: isKidCaller ? null : Number.isFinite(parsed) ? parsed : null,
+        categoryCaps: visibleCaps.map((c) => ({ category: c.category, capCents: c.capCents })),
+        bills: visibleBills.map((b) => ({
           id: b.id,
           name: b.name,
           amountCents: b.amountCents,
@@ -1206,7 +1274,7 @@ export const Actions = {
             .map((s) => ({ memberId: s.memberId, percent: s.percent }))
             .sort((a, b2) => a.memberId - b2.memberId),
         })),
-        billPayments: payments.map((p) => ({
+        billPayments: visiblePayments.map((p) => ({
           id: p.id,
           billId: p.billId,
           monthKey: p.monthKey,
@@ -1214,7 +1282,7 @@ export const Actions = {
           dueKey: p.dueKey ?? null,
         })),
         weatherLocation,
-        reminders: reminderRows
+        reminders: visibleReminders
           .filter(
             (r): r is typeof r & { itemType: "event" | "chore" | "bill" | "meal" } =>
               r.itemType === "event" || r.itemType === "chore" || r.itemType === "bill" || r.itemType === "meal",
@@ -1225,12 +1293,12 @@ export const Actions = {
             itemKey: r.itemKey,
             offsetMinutes: r.offsetMinutes,
           })),
-        reminderDismissals: dismissalRows.map((d) => ({
+        reminderDismissals: visibleDismissals.map((d) => ({
           id: d.id,
           reminderId: d.reminderId,
           occurrenceKey: d.occurrenceKey,
         })),
-        vehicles: vehicleRows.map((v) => ({
+        vehicles: visibleVehicles.map((v) => ({
           id: v.id,
           name: v.name,
           year: v.year ?? null,
@@ -1239,7 +1307,7 @@ export const Actions = {
           mileage: v.mileage ?? null,
           notes: v.notes,
         })),
-        autoTasks: autoTaskRows.map((t) => ({
+        autoTasks: visibleAutoTasks.map((t) => ({
           id: t.id,
           vehicleId: t.vehicleId,
           title: t.title,
@@ -1257,8 +1325,8 @@ export const Actions = {
         tipJarUrl,
         tipJarHidden,
         contactEmail,
-        accounts: accountRows.map(toAccountOut),
-        invites: inviteRows.map((i) => ({
+        accounts: visibleAccounts.map(toAccountOut),
+        invites: visibleInvites.map((i) => ({
           id: i.id,
           code: i.code,
           createdByName: i.createdByName,
@@ -1268,7 +1336,7 @@ export const Actions = {
           acceptedByName: i.acceptedByName ?? null,
           createdAtMs: i.createdAt.getTime(),
         })),
-        googleEvents: googleEventRows.map(({ event: g, ownerName }) => ({
+        googleEvents: visibleGoogleEvents.map(({ event: g, ownerName }) => ({
           googleId: g.googleEventId,
           accountId: g.accountId,
           ownerName,
@@ -1281,7 +1349,7 @@ export const Actions = {
           notes: g.notes,
         })),
         googleCalendar: (() => {
-          const conn = googleConnectionRows[0];
+          const conn = visibleGoogleConnections[0];
           if (!conn || !conn.refreshToken) {
             return { connected: false, googleEmail: null, lastSyncedAt: null, lastError: conn?.lastError ?? null };
           }
@@ -1293,7 +1361,7 @@ export const Actions = {
           };
         })(),
         news: { items: newsResult.items, error: newsResult.error, city: newsResult.city },
-        hubNews: hubActivityRows.map((a) => ({
+        hubNews: visibleHubNews.map((a) => ({
           id: a.id,
           actorName: a.actorName,
           verb: a.verb,
@@ -1305,7 +1373,7 @@ export const Actions = {
         })),
         stock: {
           watched: stockWatched,
-          alerts: stockAlertRows.map((a) => ({
+          alerts: visibleStockAlerts.map((a) => ({
             id: a.id,
             symbol: a.symbol,
             targetPrice: a.targetPriceCents / 100,
@@ -1371,7 +1439,7 @@ export const Actions = {
         .where(eq(schema.accounts.id, account.id));
       ctx.invalidateQueries();
       const sessionToken = await createSession(ctx.db(), account.id);
-      return { id: account.id, name: account.name, email: account.email, role: account.role, sessionToken };
+      return { id: account.id, name: account.name, email: account.email, role: account.role, isKid: account.isKid === 1, sessionToken };
     },
   }),
 
@@ -1399,7 +1467,7 @@ export const Actions = {
           .where(eq(schema.accounts.id, account.id));
         ctx.invalidateQueries();
         const sessionToken = await createSession(ctx.db(), account.id);
-        return { id: account.id, name: account.name, email: account.email, role: account.role, sessionToken };
+        return { id: account.id, name: account.name, email: account.email, role: account.role, isKid: account.isKid === 1, sessionToken };
       }
       const householdId = await createHousehold(ctx, null);
       return createAccountRow(ctx, {
@@ -1505,6 +1573,7 @@ export const Actions = {
     request: z.object({}),
     response: z.object({ url: z.string() }),
     async handler(ctx): Promise<{ url: string }> {
+      await requireNotKid(ctx);
       if (ctx.accountId == null) {
         throw new Error("Please sign in again — your session expired or wasn't recognised.");
       }
@@ -1522,6 +1591,7 @@ export const Actions = {
       lastSyncedAt: z.number(),
     }),
     async handler(ctx, args) {
+      await requireNotKid(ctx);
       if (ctx.accountId == null) {
         throw new Error("Please sign in again — your session expired or wasn't recognised.");
       }
@@ -1539,6 +1609,7 @@ export const Actions = {
     request: z.object({}),
     response: okResponse,
     async handler(ctx): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       if (ctx.accountId == null) {
         throw new Error("Please sign in again — your session expired or wasn't recognised.");
       }
@@ -1986,6 +2057,54 @@ export const Actions = {
     },
   }),
 
+  setKidFlag: defineAction({
+    description:
+      "Marks a login as a Kid (or unmarks it) and links it to one of the household's family members. Only a hub OWNER can do this — a kid can never change their own flag or anyone else's. A Kid login sees only its linked member's chores and events, and the server refuses kid accounts from financial and admin actions. Owners (including the hub creator) can never be marked as kids. A kid with no linked member sees an empty state, not the household's data. Unmarking a kid clears the link.",
+    request: z.object({
+      id: z.number().int().positive(),
+      isKid: z.boolean(),
+      memberId: z.number().int().positive().nullable(),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.accounts)
+        .where(and(eq(schema.accounts.householdId, hid(ctx)), eq(schema.accounts.id, args.id)));
+      const target = rows[0];
+      if (!target) {
+        throw new Error("That login isn't in this hub anymore.");
+      }
+      if (target.role === "owner") {
+        throw new Error("Owners can't be marked as kids — only regular member logins can.");
+      }
+      if (args.isKid) {
+        if (args.memberId != null) {
+          const members = await db
+            .select()
+            .from(schema.familyMembers)
+            .where(and(eq(schema.familyMembers.householdId, hid(ctx)), eq(schema.familyMembers.id, args.memberId)));
+          if (!members[0]) {
+            throw new Error("That family member isn't in this hub anymore.");
+          }
+        }
+        await db
+          .update(schema.accounts)
+          .set({ isKid: 1, memberId: args.memberId ?? null })
+          .where(eq(schema.accounts.id, args.id));
+      } else {
+        await db
+          .update(schema.accounts)
+          .set({ isKid: 0, memberId: null })
+          .where(eq(schema.accounts.id, args.id));
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
   leaveHousehold: defineAction({
     description:
       "Lets any member remove their OWN login from the hub — no owner needed, and the caller can only ever remove themself (the action takes no account id). Only the login is removed — the household's hub and everything in it (bills, chores, meals, events) stay exactly as they are. The last login and the last owner login cannot leave, so the hub always keeps a way in and an owner.",
@@ -2107,6 +2226,7 @@ export const Actions = {
     }),
     response: idResponse,
     async handler(ctx, args) {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       const existing = await db
         .select()
@@ -2136,6 +2256,7 @@ export const Actions = {
     request: z.object({ id: z.number().int().positive() }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       await db.delete(schema.reminderDismissals).where(and(eq(schema.reminderDismissals.householdId, hid(ctx)), eq(schema.reminderDismissals.reminderId, args.id)));
       await db.delete(schema.reminders).where(and(eq(schema.reminders.householdId, hid(ctx)), eq(schema.reminders.id, args.id)));
@@ -2179,6 +2300,7 @@ export const Actions = {
     request: z.object({ location: z.string().trim().min(1).max(120) }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       const existing = await db
         .select()
@@ -2204,6 +2326,7 @@ export const Actions = {
     request: z.object({}),
     response: okResponse,
     async handler(ctx): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       await db.delete(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "weather_location")));
       ctx.invalidateQueries();
@@ -2383,6 +2506,7 @@ export const Actions = {
     request: z.object({ symbol: z.string().trim().min(1).max(12) }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       if (ctx.accountId == null) {
         throw new Error("Please sign in again — your session expired or wasn't recognised.");
       }
@@ -2417,6 +2541,7 @@ export const Actions = {
     request: z.object({ symbol: z.string().trim().min(1).max(12) }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       if (ctx.accountId == null) {
         throw new Error("Please sign in again — your session expired or wasn't recognised.");
       }
@@ -2459,6 +2584,7 @@ export const Actions = {
     }),
     response: idResponse,
     async handler(ctx, args): Promise<z.infer<typeof idResponse>> {
+      await requireNotKid(ctx);
       if (ctx.accountId == null) {
         throw new Error("Please sign in again — your session expired or wasn't recognised.");
       }
@@ -2514,6 +2640,7 @@ export const Actions = {
     request: z.object({ id: z.number().int() }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       if (ctx.accountId == null) {
         throw new Error("Please sign in again — your session expired or wasn't recognised.");
       }
@@ -2536,6 +2663,7 @@ export const Actions = {
     request: z.object({ name: z.string().trim().min(1).max(40), color: colorStr }),
     response: idResponse,
     async handler(ctx, args) {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .insert(schema.familyMembers)
@@ -2557,6 +2685,7 @@ export const Actions = {
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       await db
         .update(schema.familyMembers)
@@ -2572,6 +2701,7 @@ export const Actions = {
     request: z.object({ id: z.number().int().positive() }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       // The member's events lose that attendee — an event with nobody
       // left checked falls back to the household color. Their bill
@@ -2579,6 +2709,13 @@ export const Actions = {
       // among its remaining rows (a member with no row pays 0%).
       await db.delete(schema.eventAttendees).where(eq(schema.eventAttendees.memberId, args.id));
       await db.delete(schema.billSplits).where(eq(schema.billSplits.memberId, args.id));
+      // A Kid login linked to this member becomes unlinked — the kid
+      // stays a kid but sees the empty state until a parent links
+      // them to someone else, instead of a dangling member id.
+      await db
+        .update(schema.accounts)
+        .set({ memberId: null })
+        .where(eq(schema.accounts.memberId, args.id));
       await db.delete(schema.familyMembers).where(and(eq(schema.familyMembers.householdId, hid(ctx)), eq(schema.familyMembers.id, args.id)));
       ctx.invalidateQueries();
       return { ok: true };
@@ -2601,6 +2738,7 @@ export const Actions = {
     }),
     response: idWithGoogleSyncResponse,
     async handler(ctx, args) {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       if (!args.allDay && !args.time) {
         throw new Error("Pick a time, or mark the event all day.");
@@ -2676,6 +2814,7 @@ export const Actions = {
     }),
     response: okWithGoogleSyncResponse,
     async handler(ctx, args): Promise<z.infer<typeof okWithGoogleSyncResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       if (!args.allDay && !args.time) {
         throw new Error("Pick a time, or mark the event all day.");
@@ -2732,6 +2871,7 @@ export const Actions = {
     request: z.object({ id: z.number().int().positive() }),
     response: okWithGoogleSyncResponse,
     async handler(ctx, args): Promise<z.infer<typeof okWithGoogleSyncResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       const existing = await db
         .select()
@@ -2771,6 +2911,7 @@ export const Actions = {
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       const existing = await db
         .select()
@@ -2807,6 +2948,7 @@ export const Actions = {
     request: z.object({ date: dateStr, slot: z.enum(["breakfast", "lunch", "dinner"]) }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       const existing = await db
         .select()
@@ -2839,6 +2981,7 @@ export const Actions = {
     }),
     response: idResponse,
     async handler(ctx, args) {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       if (args.memberId != null) {
         await requireRowInHousehold(ctx, schema.familyMembers, args.memberId, "That family member");
@@ -2885,6 +3028,7 @@ export const Actions = {
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       if (args.memberId != null) {
         await requireRowInHousehold(ctx, schema.familyMembers, args.memberId, "That family member");
@@ -2917,6 +3061,18 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const rows = await db.select().from(schema.chores).where(and(eq(schema.chores.householdId, hid(ctx)), eq(schema.chores.id, args.id)));
       const chore = rows[0];
+      // Kids may only check off their OWN chores — the ones assigned
+      // to the family member their login is linked to. A kid calling
+      // this directly gets the same refusal as the UI.
+      const caller = await callerAccount(ctx);
+      if (caller.isKid === 1) {
+        if (caller.memberId == null) {
+          throw new Error("Ask a parent to link your login to your name in the family first.");
+        }
+        if (chore && chore.assigneeMemberId !== caller.memberId) {
+          throw new Error("Kids can only check off their own chores.");
+        }
+      }
       await db
         .update(schema.chores)
         .set({ done: args.done ? 1 : 0 })
@@ -2988,6 +3144,7 @@ export const Actions = {
     request: z.object({ id: z.number().int().positive() }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       const existing = await db.select().from(schema.chores).where(and(eq(schema.chores.householdId, hid(ctx)), eq(schema.chores.id, args.id)));
       await deleteRemindersFor(ctx, "chore", String(args.id));
@@ -3005,6 +3162,7 @@ export const Actions = {
     request: z.object({ name: z.string().trim().min(1).max(60) }),
     response: idResponse,
     async handler(ctx, args) {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .insert(schema.lists)
@@ -3023,6 +3181,7 @@ export const Actions = {
     request: z.object({ id: z.number().int().positive() }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       const existing = await db.select().from(schema.lists).where(and(eq(schema.lists.householdId, hid(ctx)), eq(schema.lists.id, args.id)));
       await db.delete(schema.listItems).where(and(eq(schema.listItems.householdId, hid(ctx)), eq(schema.listItems.listId, args.id)));
@@ -3043,6 +3202,7 @@ export const Actions = {
     }),
     response: idResponse,
     async handler(ctx, args) {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       await requireRowInHousehold(ctx, schema.lists, args.listId, "That list");
       const rows = await db
@@ -3062,6 +3222,7 @@ export const Actions = {
     request: z.object({ id: z.number().int().positive(), done: z.boolean() }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       await db
         .update(schema.listItems)
@@ -3077,6 +3238,7 @@ export const Actions = {
     request: z.object({ id: z.number().int().positive() }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       const existing = await db.select().from(schema.listItems).where(and(eq(schema.listItems.householdId, hid(ctx)), eq(schema.listItems.id, args.id)));
       await db.delete(schema.listItems).where(and(eq(schema.listItems.householdId, hid(ctx)), eq(schema.listItems.id, args.id)));
@@ -3100,6 +3262,7 @@ export const Actions = {
     }),
     response: idResponse,
     async handler(ctx, args) {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       if (args.memberId != null) {
         await requireRowInHousehold(ctx, schema.familyMembers, args.memberId, "That family member");
@@ -3136,6 +3299,7 @@ export const Actions = {
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       if (args.memberId != null) {
         await requireRowInHousehold(ctx, schema.familyMembers, args.memberId, "That family member");
@@ -3161,6 +3325,7 @@ export const Actions = {
     request: z.object({ id: z.number().int().positive() }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       await db.delete(schema.expenses).where(and(eq(schema.expenses.householdId, hid(ctx)), eq(schema.expenses.id, args.id)));
       ctx.invalidateQueries();
@@ -3176,6 +3341,7 @@ export const Actions = {
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       const existing = await db
         .select()
@@ -3201,6 +3367,7 @@ export const Actions = {
     request: z.object({ category: z.string().trim().min(1).max(40) }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       await db
         .delete(schema.categoryCaps)
@@ -3228,6 +3395,7 @@ export const Actions = {
     }),
     response: idResponse,
     async handler(ctx, args) {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       if (args.memberId != null) {
         await requireRowInHousehold(ctx, schema.familyMembers, args.memberId, "That family member");
@@ -3290,6 +3458,7 @@ export const Actions = {
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       if (args.memberId != null) {
         await requireRowInHousehold(ctx, schema.familyMembers, args.memberId, "That family member");
@@ -3357,6 +3526,7 @@ export const Actions = {
     request: z.object({ id: z.number().int().positive() }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       const existing = await db.select().from(schema.bills).where(and(eq(schema.bills.householdId, hid(ctx)), eq(schema.bills.id, args.id)));
       await deleteRemindersFor(ctx, "bill", String(args.id));
@@ -3380,6 +3550,7 @@ export const Actions = {
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       await requireRowInHousehold(ctx, schema.bills, args.billId, "That bill");
       const monthKey = args.dueKey.slice(0, 7);
@@ -3416,6 +3587,7 @@ export const Actions = {
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       await requireRowInHousehold(ctx, schema.bills, args.billId, "That bill");
       const monthKey = args.dueKey.slice(0, 7);
@@ -3440,6 +3612,7 @@ export const Actions = {
     request: z.object({ amountCents: z.number().int().min(0).max(100_000_000) }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       const existing = await db
         .select()
@@ -3465,6 +3638,7 @@ export const Actions = {
     request: z.object({ name: z.string().trim().min(1).max(60) }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       const existing = await db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "household_name")));
       if (existing[0]) {
@@ -3482,6 +3656,7 @@ export const Actions = {
     request: z.object({ color: colorStr }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       await db
         .update(schema.households)
@@ -3651,6 +3826,7 @@ export const Actions = {
     }),
     response: idResponse,
     async handler(ctx, args) {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       const rows = await db.insert(schema.vehicles).values({
         householdId: hid(ctx),
@@ -3676,6 +3852,7 @@ export const Actions = {
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       await db.update(schema.vehicles).set({
         name: args.name, year: args.year, make: args.make, model: args.model, mileage: args.mileage, notes: args.notes,
@@ -3690,6 +3867,7 @@ export const Actions = {
     request: z.object({ id: z.number().int().positive() }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       await db.delete(schema.autoTasks).where(and(eq(schema.autoTasks.householdId, hid(ctx)), eq(schema.autoTasks.vehicleId, args.id)));
       await db.delete(schema.vehicles).where(and(eq(schema.vehicles.householdId, hid(ctx)), eq(schema.vehicles.id, args.id)));
@@ -3710,6 +3888,7 @@ export const Actions = {
     }),
     response: idResponse,
     async handler(ctx, args) {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       await requireRowInHousehold(ctx, schema.vehicles, args.vehicleId, "That vehicle");
       const rows = await db.insert(schema.autoTasks).values({
@@ -3748,6 +3927,7 @@ export const Actions = {
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       await requireRowInHousehold(ctx, schema.vehicles, args.vehicleId, "That vehicle");
       await db.update(schema.autoTasks).set({
@@ -3764,6 +3944,7 @@ export const Actions = {
     request: z.object({ id: z.number().int().positive(), done: z.boolean(), completedDate: dateStr.nullable().default(null) }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       const existing = await db.select().from(schema.autoTasks).where(and(eq(schema.autoTasks.householdId, hid(ctx)), eq(schema.autoTasks.id, args.id)));
       await db.update(schema.autoTasks).set({
@@ -3783,6 +3964,7 @@ export const Actions = {
     request: z.object({ id: z.number().int().positive() }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       const existing = await db.select().from(schema.autoTasks).where(and(eq(schema.autoTasks.householdId, hid(ctx)), eq(schema.autoTasks.id, args.id)));
       await db.delete(schema.autoTasks).where(and(eq(schema.autoTasks.householdId, hid(ctx)), eq(schema.autoTasks.id, args.id)));
