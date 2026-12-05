@@ -189,7 +189,7 @@ async function recordHubActivity(ctx: Ctx, entry: HubActivityEntry): Promise<voi
 type ActionsModule = Record<string, any>;
 const defineAction = <T>(def: T): T => def;
 
-import { and, asc, desc, eq, isNull, lt, or } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
 import * as schema from "./schema";
 import { createSession, deleteSession, randomHex, sha256Hex } from "./session";
 import { sendMail } from "./mailer";
@@ -1537,6 +1537,49 @@ export const Actions = {
             fired: a.fired === 1,
           })),
         },
+      };
+    },
+  }),
+
+  /** App-wide usage totals, for the hub creator only. The numbers come
+      from the whole app (every household), not just the caller's hub —
+      and only the CREATOR may see them: the server refuses everyone
+      else, so other owners, members, and children never get the
+      numbers at all. Plain totals only — no names, emails, or any
+      per-person detail. */
+  getAppUsage: defineAction({
+    description:
+      "App-wide usage totals: total logins, total households, and logins created in the last 30 days. Only the hub creator may call it — the server refuses everyone else, so the numbers are never visible to other owners, members, or children. Plain totals only, no names or emails.",
+    request: z.object({}),
+    response: z.object({
+      totalAccounts: z.number(),
+      totalHouseholds: z.number(),
+      accountsLast30Days: z.number(),
+    }),
+    async handler(ctx) {
+      // Creator check, tightened to the app owner's hub (household 1):
+      // requireHubCreator alone would also pass the creator of any other
+      // hub, but these are app-wide totals and only Jakwon — the creator
+      // of household 1 — may see them. The second owner login of his own
+      // hub is not the creator, so it is refused too.
+      await requireHubCreator(ctx, "Only the hub creator can see app usage.");
+      if (hid(ctx) !== APP_OWNER_HOUSEHOLD_ID) {
+        throw new Error("Only the hub creator can see app usage.");
+      }
+      const db = ctx.db<typeof schema>();
+      const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      const [accountRows, householdRows, recentRows] = await Promise.all([
+        db.select({ n: sql<number>`count(*)` }).from(schema.accounts),
+        db.select({ n: sql<number>`count(*)` }).from(schema.households),
+        db
+          .select({ n: sql<number>`count(*)` })
+          .from(schema.accounts)
+          .where(gte(schema.accounts.createdAt, thirtyDaysAgo)),
+      ]);
+      return {
+        totalAccounts: Number(accountRows[0]?.n ?? 0),
+        totalHouseholds: Number(householdRows[0]?.n ?? 0),
+        accountsLast30Days: Number(recentRows[0]?.n ?? 0),
       };
     },
   }),
