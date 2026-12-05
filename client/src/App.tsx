@@ -6397,7 +6397,9 @@ function BillSheet({
         ? "Amount ($/2 wks)"
         : frequency === "every_x_days"
           ? `Amount ($/${frequencyDays || "X"} days)`
-          : "Amount ($/mo)";
+          : frequency === "yearly"
+            ? "Amount ($/yr)"
+            : "Amount ($/mo)";
   // Starting month is picked with two dropdowns (month + year). Years run
   // from the bill's own start year (so editing an old bill still shows
   // it) through 10 years out; past months in the current year are
