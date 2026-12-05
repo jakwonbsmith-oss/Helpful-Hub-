@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
 useMutation,
 useQuery,
@@ -1952,11 +1952,18 @@ function HomeTab({
   onSelectDay,
   setSheet,
   goTab,
+  isKid,
+  kidMemberId,
 }: {
   data: HubData;
   onSelectDay: (d: string) => void;
   setSheet: (s: Sheet) => void;
   goTab: (t: Tab) => void;
+  /** Kid Safe View: a kid sees only their own day and their own
+      chores — no bills, budget, stocks, or editing. */
+  isKid: boolean;
+  /** The family member this kid is linked to; null = not linked yet. */
+  kidMemberId: number | null;
 }) {
   const toggleChore = useHubMutation((args: { id: number; done: boolean }) =>
     api.toggleChore(args),
@@ -2050,7 +2057,16 @@ function HomeTab({
   // already past.
   const days = weekKeys(today);
   const homeLayout = resolveHomeHubLayout(data.homeHubOrder, data.homeHubHidden);
+  // Kid Safe View: kids only see their own day — weather, schedule,
+  // week strip, week ahead, meals, and chores. Bills, budget, stocks,
+  // auto, Hub News, and past-due cards are hidden for them (the server
+  // strips the data behind those cards too).
   const homeHidden = new Set<HomeHubSectionId>(homeLayout.hidden);
+  if (isKid) {
+    for (const s of ["stocks", "hubNews", "pastDue", "auto", "bills", "listsBudget"] as HomeHubSectionId[]) {
+      homeHidden.add(s);
+    }
+  }
   const homeOrder = (id: HomeHubSectionId) => homeLayout.order.indexOf(id);
   const homeVisibleCount = homeLayout.order.filter((id) => !homeHidden.has(id)).length;
 
@@ -2061,13 +2077,24 @@ function HomeTab({
         <p className="mt-1 text-[var(--dim)]">
           {formatDayLong(today)} • Everything at a glance
         </p>
-        <button
-          type="button"
-          onClick={() => setSheet({ kind: "event", date: viewDay })}
-          className="mt-3 flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 font-black text-white"
-        >
-          <Plus size={18} strokeWidth={3} /> Add Event
-        </button>
+        {/* Kid Safe View: kids can't add events. */}
+        {!isKid ? (
+          <button
+            type="button"
+            onClick={() => setSheet({ kind: "event", date: viewDay })}
+            className="mt-3 flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 font-black text-white"
+          >
+            <Plus size={18} strokeWidth={3} /> Add Event
+          </button>
+        ) : null}
+        {isKid && kidMemberId == null ? (
+          <div className="mt-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3">
+            <p className="font-black">Ask a parent to link you</p>
+            <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
+              Your login isn&apos;t linked to your name in the family yet, so your chores and schedule can&apos;t show up here. A parent can link you in Settings → Who can log in.
+            </p>
+          </div>
+        ) : null}
       </div>
 
       <div style={{ order: homeOrder("weather") }} className={homeHidden.has("weather") ? "hidden" : ""}>
@@ -2111,8 +2138,9 @@ function HomeTab({
       >
         {rows.length === 0 && dayBillOccs.length === 0 && overdueCarry.length === 0 && dayAuto.length === 0 && overdueAutoCarry.length === 0 ? (
           <p className="text-[var(--dim)]">
-            Nothing planned for {relativeDayLabel(viewDay).toLowerCase()} yet — tap
-            Add Event to put something on the board.
+            {isKid
+              ? `Nothing planned for ${relativeDayLabel(viewDay).toLowerCase()} yet.`
+              : `Nothing planned for ${relativeDayLabel(viewDay).toLowerCase()} yet — tap Add Event to put something on the board.`}
           </p>
         ) : (
           <div className="flex flex-col gap-2">
@@ -2158,14 +2186,12 @@ function HomeTab({
             ) : null}
             {rows.length > 0 ? (
           <ul className="flex flex-col gap-2">
-            {rows.map((r) =>
-              r.kind === "event" ? (
-                <li key={`e${r.event.id}`}>
-                  <button
-                    type="button"
-                    onClick={() => setSheet({ kind: "event", event: r.event })}
-                    className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
-                  >
+            {rows.map((r) => {
+              // Kid Safe View: a kid's rows are plain text — tapping an
+              // event or meal must not open the edit form.
+              if (r.kind === "event") {
+                const inner = (
+                  <>
                     <AttendeeBars colors={r.colors} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-bold">{r.event.title}</span>
@@ -2178,38 +2204,67 @@ function HomeTab({
                     <span className="shrink-0 font-bold text-[var(--dim)] tnum">
                       {r.event.allDay ? "All day" : formatTime(r.event.time ?? "")}
                     </span>
-                  </button>
-                </li>
-              ) : r.kind === "googleEvent" ? (
-                <li key={`g${r.googleEvent.accountId}-${r.googleEvent.googleId}`} className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
-                  <AttendeeBars colors={r.colors} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-bold">{r.googleEvent.title}</span>
-                  </span>
-                  <span className="shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-black text-[var(--dim)]">{r.googleEvent.ownerName} (Google)</span>
-                  <span className="shrink-0 font-bold text-[var(--dim)] tnum">
-                    {r.googleEvent.allDay ? "All day" : formatTime(r.googleEvent.time ?? "")}
-                  </span>
-                </li>
-              ) : r.kind === "holiday" ? (
-                <HolidayRow key={`h-${r.holiday.dateKey}-${r.holiday.name}`} holiday={r.holiday} />
-              ) : (
-                <li key={`m${r.slot}`}>
-                  <button
-                    type="button"
-                    onClick={() => setSheet({ kind: "meal", date: viewDay, slot: r.slot })}
-                    className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
-                  >
-                    <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--accent)]" />
-                    <UtensilsCrossed size={15} className="shrink-0 text-[var(--dim)]" />
-                    <span className="min-w-0 flex-1 truncate font-bold">{r.dish}</span>
-                    <span className="shrink-0 font-bold text-[var(--dim)] tnum">
-                      {formatTime(r.time)}
+                  </>
+                );
+                return (
+                  <li key={`e${r.event.id}`}>
+                    {isKid ? (
+                      <div className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">{inner}</div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setSheet({ kind: "event", event: r.event })}
+                        className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
+                      >
+                        {inner}
+                      </button>
+                    )}
+                  </li>
+                );
+              }
+              if (r.kind === "googleEvent") {
+                return (
+                  <li key={`g${r.googleEvent.accountId}-${r.googleEvent.googleId}`} className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
+                    <AttendeeBars colors={r.colors} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-bold">{r.googleEvent.title}</span>
                     </span>
-                  </button>
+                    <span className="shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-black text-[var(--dim)]">{r.googleEvent.ownerName} (Google)</span>
+                    <span className="shrink-0 font-bold text-[var(--dim)] tnum">
+                      {r.googleEvent.allDay ? "All day" : formatTime(r.googleEvent.time ?? "")}
+                    </span>
+                  </li>
+                );
+              }
+              if (r.kind === "holiday") {
+                return <HolidayRow key={`h-${r.holiday.dateKey}-${r.holiday.name}`} holiday={r.holiday} />;
+              }
+              const inner = (
+                <>
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--accent)]" />
+                  <UtensilsCrossed size={15} className="shrink-0 text-[var(--dim)]" />
+                  <span className="min-w-0 flex-1 truncate font-bold">{r.dish}</span>
+                  <span className="shrink-0 font-bold text-[var(--dim)] tnum">
+                    {formatTime(r.time)}
+                  </span>
+                </>
+              );
+              return (
+                <li key={`m${r.slot}`}>
+                  {isKid ? (
+                    <div className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">{inner}</div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setSheet({ kind: "meal", date: viewDay, slot: r.slot })}
+                      className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
+                    >
+                      {inner}
+                    </button>
+                  )}
                 </li>
-              ),
-            )}
+              );
+            })}
           </ul>
             ) : null}
           </div>
@@ -2226,22 +2281,31 @@ function HomeTab({
         <ul className="flex flex-col gap-2">
           {MEAL_SLOTS.map(({ slot, label }) => {
             const meal = dayMeals.find((m) => m.slot === slot);
+            const inner = (
+              <>
+                <span className="w-20 shrink-0 font-bold text-[var(--dim)]">{label}</span>
+                <span
+                  className={`min-w-0 flex-1 truncate text-right font-bold ${
+                    meal ? "" : "text-[var(--dim)]"
+                  }`}
+                >
+                  {meal ? meal.dish : "Not planned"}
+                </span>
+              </>
+            );
             return (
               <li key={slot}>
-                <button
-                  type="button"
-                  onClick={() => setSheet({ kind: "meal", date: viewDay, slot })}
-                  className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
-                >
-                  <span className="w-20 shrink-0 font-bold text-[var(--dim)]">{label}</span>
-                  <span
-                    className={`min-w-0 flex-1 truncate text-right font-bold ${
-                      meal ? "" : "text-[var(--dim)]"
-                    }`}
+                {isKid ? (
+                  <div className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">{inner}</div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setSheet({ kind: "meal", date: viewDay, slot })}
+                    className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
                   >
-                    {meal ? meal.dish : "Not planned"}
-                  </span>
-                </button>
+                    {inner}
+                  </button>
+                )}
               </li>
             );
           })}
@@ -2267,13 +2331,17 @@ function HomeTab({
                     label={`Mark "${c.title}" done`}
                     onToggle={() => toggleChore.mutate({ id: c.id, done: true })}
                   />
-                  <button
-                    type="button"
-                    onClick={() => setSheet({ kind: "chore", chore: c })}
-                    className="min-w-0 flex-1 truncate text-left font-bold"
-                  >
-                    {c.title}
-                  </button>
+                  {isKid ? (
+                    <span className="min-w-0 flex-1 truncate text-left font-bold">{c.title}</span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setSheet({ kind: "chore", chore: c })}
+                      className="min-w-0 flex-1 truncate text-left font-bold"
+                    >
+                      {c.title}
+                    </button>
+                  )}
                   {c.priority === "high" ? (
                     <Flame size={15} className="shrink-0 text-[var(--accent)]" aria-label="High priority" />
                   ) : null}
@@ -2389,8 +2457,14 @@ function HomeTab({
         <section style={{ order: 99 }} className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 text-center">
           <LayoutGrid size={28} className="mx-auto text-[var(--accent)]" aria-hidden="true" />
           <h2 className="mt-2 text-lg font-black">All Home Hub cards are hidden</h2>
-          <p className="mt-1 font-semibold text-[var(--dim)]">You hid every card from the Home Hub in Settings. Your bills, chores, meals, and everything else are still saved in their tabs.</p>
-          <button type="button" onClick={() => goTab("settings")} className="mx-auto mt-4 rounded-full bg-[var(--accent)] px-5 py-2.5 font-black text-white">Customize in Settings</button>
+          <p className="mt-1 font-semibold text-[var(--dim)]">
+            {isKid
+              ? "Ask a parent to bring your cards back in Settings."
+              : "You hid every card from the Home Hub in Settings. Your bills, chores, meals, and everything else are still saved in their tabs."}
+          </p>
+          {!isKid ? (
+            <button type="button" onClick={() => goTab("settings")} className="mx-auto mt-4 rounded-full bg-[var(--accent)] px-5 py-2.5 font-black text-white">Customize in Settings</button>
+          ) : null}
         </section>
       ) : null}
     </div>
@@ -2404,11 +2478,14 @@ function CalendarTab({
   selectedDay,
   onSelectDay,
   setSheet,
+  isKid,
 }: {
   data: HubData;
   selectedDay: string;
   onSelectDay: (d: string) => void;
   setSheet: (s: Sheet) => void;
+  /** Kid Safe View: a kid's rows are plain text — no edit forms. */
+  isKid: boolean;
 }) {
   const [monthKey, setMonthKey] = useState(() => monthOf(todayKey()));
   // The card under the grid shows Upcoming by default; tapping a day swaps
@@ -2708,29 +2785,32 @@ function CalendarTab({
         dayHolidays.length === 0 ? (
           <div className="flex flex-col items-start gap-3">
             <p className="text-[var(--dim)]">Nothing planned for this day yet.</p>
-            <div className="flex flex-col gap-2">
-              <button
-                type="button"
-                onClick={() => setSheet({ kind: "event", date: selectedDay })}
-                className="flex w-full items-center justify-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 font-black text-white"
-              >
-                <Plus size={18} strokeWidth={3} /> Add Event
-              </button>
-              <button
-                type="button"
-                onClick={() => setSheet({ kind: "bill" })}
-                className="flex w-full items-center justify-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 font-black"
-              >
-                <Receipt size={16} style={{ color: BILL_TEAL }} /> Add Bill
-              </button>
-              <button
-                type="button"
-                onClick={() => setSheet({ kind: "autoTask", date: selectedDay })}
-                className="flex w-full items-center justify-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 font-black"
-              >
-                <Wrench size={16} style={{ color: AUTO_AMBER }} /> Add Auto Service
-              </button>
-            </div>
+            {/* Kid Safe View: kids can't add anything. */}
+            {!isKid ? (
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSheet({ kind: "event", date: selectedDay })}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 font-black text-white"
+                >
+                  <Plus size={18} strokeWidth={3} /> Add Event
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSheet({ kind: "bill" })}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 font-black"
+                >
+                  <Receipt size={16} style={{ color: BILL_TEAL }} /> Add Bill
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSheet({ kind: "autoTask", date: selectedDay })}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 font-black"
+                >
+                  <Wrench size={16} style={{ color: AUTO_AMBER }} /> Add Auto Service
+                </button>
+              </div>
+            ) : null}
           </div>
         ) : (
           <ul className="flex flex-col gap-2">
@@ -2792,6 +2872,16 @@ function CalendarTab({
                       .join(", ") || "household";
               return (
                 <li key={e.key}>
+                  {isKid ? (
+                    <div className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
+                    <AttendeeBars colors={e.colors} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-bold">{e.event.title}</span>
+                      <span className="block text-[11px] font-light text-[var(--dim)]">{attendeeLabel}</span>
+                    </span>
+                    <span className="shrink-0 font-bold text-[var(--dim)] tnum">{e.event.allDay ? "All day" : formatTime(e.event.time ?? "")}</span>
+                    </div>
+                  ) : (
                   <button
                     type="button"
                     onClick={() => setSheet({ kind: "event", event: e.event })}
@@ -2804,6 +2894,7 @@ function CalendarTab({
                     </span>
                     <span className="shrink-0 font-bold text-[var(--dim)] tnum">{e.event.allDay ? "All day" : formatTime(e.event.time ?? "")}</span>
                   </button>
+                  )}
                 </li>
               );
             })}
@@ -2812,16 +2903,25 @@ function CalendarTab({
             ))}
             {selectedDay < today ? null : dayMeals.map((m) => (
               <li key={`m${m.id}`}>
-                <button
-                  type="button"
-                  onClick={() => setSheet({ kind: "meal", date: selectedDay, slot: m.slot })}
-                  className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
-                >
-                  <UtensilsCrossed size={15} className="shrink-0 text-[var(--accent)]" />
-                  <span className="min-w-0 flex-1 truncate font-bold">
-                    {MEAL_SLOTS.find((s) => s.slot === m.slot)?.label}: {m.dish}
-                  </span>
-                </button>
+                {isKid ? (
+                  <div className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
+                    <UtensilsCrossed size={15} className="shrink-0 text-[var(--accent)]" />
+                    <span className="min-w-0 flex-1 truncate font-bold">
+                      {MEAL_SLOTS.find((s) => s.slot === m.slot)?.label}: {m.dish}
+                    </span>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setSheet({ kind: "meal", date: selectedDay, slot: m.slot })}
+                    className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
+                  >
+                    <UtensilsCrossed size={15} className="shrink-0 text-[var(--accent)]" />
+                    <span className="min-w-0 flex-1 truncate font-bold">
+                      {MEAL_SLOTS.find((s) => s.slot === m.slot)?.label}: {m.dish}
+                    </span>
+                  </button>
+                )}
               </li>
             ))}
             {dayChores.map((c) => {
@@ -2836,13 +2936,17 @@ function CalendarTab({
                     label={`Mark "${c.title}" ${c.done ? "not done" : "done"}`}
                     onToggle={() => toggleChore.mutate({ id: c.id, done: !c.done })}
                   />
-                  <button
-                    type="button"
-                    onClick={() => setSheet({ kind: "chore", chore: c })}
-                    className={`min-w-0 flex-1 truncate text-left font-bold ${c.done ? "text-[var(--dim)] line-through" : ""}`}
-                  >
-                    {c.title}
-                  </button>
+                  {isKid ? (
+                    <span className={`min-w-0 flex-1 truncate text-left font-bold ${c.done ? "text-[var(--dim)] line-through" : ""}`}>{c.title}</span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setSheet({ kind: "chore", chore: c })}
+                      className={`min-w-0 flex-1 truncate text-left font-bold ${c.done ? "text-[var(--dim)] line-through" : ""}`}
+                    >
+                      {c.title}
+                    </button>
+                  )}
                   {choreRecurrenceLabel(c) ? (
                     <Repeat size={14} className="shrink-0 text-[var(--dim)]" aria-label={choreRecurrenceLabel(c) ?? "Repeating chore"} />
                   ) : null}
@@ -2915,6 +3019,16 @@ function CalendarTab({
                             .join(", ") || "household";
                     return (
                       <li key={e.key}>
+                        {isKid ? (
+                          <div className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
+                          <AttendeeBars colors={e.colors} />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-bold">{e.event.title}</span>
+                            <span className="block text-[11px] font-light text-[var(--dim)]">{attendeeLabel}</span>
+                          </span>
+                          <span className="shrink-0 font-bold text-[var(--dim)] tnum">{e.event.allDay ? "All day" : formatTime(e.event.time ?? "")}</span>
+                          </div>
+                        ) : (
                         <button
                           type="button"
                           onClick={() => setSheet({ kind: "event", event: e.event })}
@@ -2927,21 +3041,31 @@ function CalendarTab({
                           </span>
                           <span className="shrink-0 font-bold text-[var(--dim)] tnum">{e.event.allDay ? "All day" : formatTime(e.event.time ?? "")}</span>
                         </button>
+                        )}
                       </li>
                     );
                   })}
                   {day.meals.map((m) => (
                     <li key={`m${m.id}`}>
-                      <button
-                        type="button"
-                        onClick={() => setSheet({ kind: "meal", date: day.date, slot: m.slot })}
-                        className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
-                      >
-                        <UtensilsCrossed size={15} className="shrink-0 text-[var(--accent)]" />
-                        <span className="min-w-0 flex-1 truncate font-bold">
-                          {MEAL_SLOTS.find((s) => s.slot === m.slot)?.label}: {m.dish}
-                        </span>
-                      </button>
+                      {isKid ? (
+                        <div className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
+                          <UtensilsCrossed size={15} className="shrink-0 text-[var(--accent)]" />
+                          <span className="min-w-0 flex-1 truncate font-bold">
+                            {MEAL_SLOTS.find((s) => s.slot === m.slot)?.label}: {m.dish}
+                          </span>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setSheet({ kind: "meal", date: day.date, slot: m.slot })}
+                          className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
+                        >
+                          <UtensilsCrossed size={15} className="shrink-0 text-[var(--accent)]" />
+                          <span className="min-w-0 flex-1 truncate font-bold">
+                            {MEAL_SLOTS.find((s) => s.slot === m.slot)?.label}: {m.dish}
+                          </span>
+                        </button>
+                      )}
                     </li>
                   ))}
                   {day.chores.map((c) => {
@@ -2956,13 +3080,17 @@ function CalendarTab({
                           label={`Mark "${c.title}" ${c.done ? "not done" : "done"}`}
                           onToggle={() => toggleChore.mutate({ id: c.id, done: !c.done })}
                         />
-                        <button
-                          type="button"
-                          onClick={() => setSheet({ kind: "chore", chore: c })}
-                          className={`min-w-0 flex-1 truncate text-left font-bold ${c.done ? "text-[var(--dim)] line-through" : ""}`}
-                        >
-                          {c.title}
-                        </button>
+                        {isKid ? (
+                          <span className={`min-w-0 flex-1 truncate text-left font-bold ${c.done ? "text-[var(--dim)] line-through" : ""}`}>{c.title}</span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setSheet({ kind: "chore", chore: c })}
+                            className={`min-w-0 flex-1 truncate text-left font-bold ${c.done ? "text-[var(--dim)] line-through" : ""}`}
+                          >
+                            {c.title}
+                          </button>
+                        )}
                         {choreRecurrenceLabel(c) ? (
                           <Repeat size={14} className="shrink-0 text-[var(--dim)]" aria-label={choreRecurrenceLabel(c) ?? "Repeating chore"} />
                         ) : null}
@@ -3137,9 +3265,15 @@ function ListsTab({ data }: { data: HubData }) {
 function ChoresTab({
   data,
   setSheet,
+  isKid,
+  kidMemberId,
 }: {
   data: HubData;
   setSheet: (s: Sheet) => void;
+  /** Kid Safe View: a kid only checks off their own chores. */
+  isKid: boolean;
+  /** The family member this kid is linked to; null = not linked yet. */
+  kidMemberId: number | null;
 }) {
   const [filter, setFilter] = useState<"open" | "all" | "done">("open");
   const toggleChore = useHubMutation((args: { id: number; done: boolean }) => api.toggleChore(args));
@@ -3164,14 +3298,25 @@ function ChoresTab({
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between gap-2">
         <h1 className="text-2xl font-black">Chores</h1>
-        <button
-          type="button"
-          onClick={() => setSheet({ kind: "chore" })}
-          className="flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 font-black text-white"
-        >
-          <Plus size={18} strokeWidth={3} /> Add Chore
-        </button>
+        {/* Kid Safe View: kids can't add chores — only check off their own. */}
+        {!isKid ? (
+          <button
+            type="button"
+            onClick={() => setSheet({ kind: "chore" })}
+            className="flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 font-black text-white"
+          >
+            <Plus size={18} strokeWidth={3} /> Add Chore
+          </button>
+        ) : null}
       </div>
+      {isKid && kidMemberId == null ? (
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3">
+          <p className="font-black">Ask a parent to link you</p>
+          <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
+            Your login isn&apos;t linked to your name in the family yet, so your chores can&apos;t show up here. A parent can link you in Settings → Who can log in.
+          </p>
+        </div>
+      ) : null}
       <div className="flex gap-2" role="group" aria-label="Filter chores">
         {(["open", "all", "done"] as const).map((f) => (
           <button
@@ -3191,7 +3336,9 @@ function ChoresTab({
         <p className="text-[var(--dim)]">
           {filter === "done"
             ? "Nothing checked off yet."
-            : "No open chores — add one and assign it to someone in the house."}
+            : isKid
+              ? "No open chores right now — nice work!"
+              : "No open chores — add one and assign it to someone in the house."}
         </p>
       ) : (
         groups.map((g) => (
@@ -3213,20 +3360,33 @@ function ChoresTab({
                       label={`Mark "${c.title}" ${c.done ? "not done" : "done"}`}
                       onToggle={() => toggleChore.mutate({ id: c.id, done: !c.done })}
                     />
-                    <button
-                      type="button"
-                      onClick={() => setSheet({ kind: "chore", chore: c })}
-                      className="min-w-0 flex-1 text-left"
-                    >
-                      <span className={`block truncate font-bold ${c.done ? "text-[var(--dim)] line-through" : ""}`}>
-                        {c.title}
-                      </span>
-                      <span className={`block text-sm font-semibold ${overdue ? "text-red-400" : "text-[var(--dim)]"}`}>
-                        Due {relativeDayLabel(c.dueDate).toLowerCase()}
-                        {c.priority === "high" ? " · High priority" : c.priority === "low" ? " · Low priority" : ""}
-                        {choreRecurrenceLabel(c) ? ` · ${choreRecurrenceLabel(c)}` : ""}
-                      </span>
-                    </button>
+                    {isKid ? (
+                      <div className="min-w-0 flex-1 text-left">
+                        <span className={`block truncate font-bold ${c.done ? "text-[var(--dim)] line-through" : ""}`}>
+                          {c.title}
+                        </span>
+                        <span className={`block text-sm font-semibold ${overdue ? "text-red-400" : "text-[var(--dim)]"}`}>
+                          Due {relativeDayLabel(c.dueDate).toLowerCase()}
+                          {c.priority === "high" ? " · High priority" : c.priority === "low" ? " · Low priority" : ""}
+                          {choreRecurrenceLabel(c) ? ` · ${choreRecurrenceLabel(c)}` : ""}
+                        </span>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setSheet({ kind: "chore", chore: c })}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <span className={`block truncate font-bold ${c.done ? "text-[var(--dim)] line-through" : ""}`}>
+                          {c.title}
+                        </span>
+                        <span className={`block text-sm font-semibold ${overdue ? "text-red-400" : "text-[var(--dim)]"}`}>
+                          Due {relativeDayLabel(c.dueDate).toLowerCase()}
+                          {c.priority === "high" ? " · High priority" : c.priority === "low" ? " · Low priority" : ""}
+                          {choreRecurrenceLabel(c) ? ` · ${choreRecurrenceLabel(c)}` : ""}
+                        </span>
+                      </button>
+                    )}
                     {c.priority === "high" && !c.done ? (
                       <Flame size={16} className="shrink-0 text-[var(--accent)]" aria-label="High priority" />
                     ) : null}
@@ -3251,11 +3411,14 @@ function MealsTab({
   weekStart,
   onShiftWeek,
   setSheet,
+  isKid,
 }: {
   data: HubData;
   weekStart: string;
   onShiftWeek: (dir: number) => void;
   setSheet: (s: Sheet) => void;
+  /** Kid Safe View: a kid's meal slots are plain text — no edit form. */
+  isKid: boolean;
 }) {
   const today = todayKey();
   const days = weekKeys(weekStart);
@@ -3314,19 +3477,28 @@ function MealsTab({
             <ul className="flex flex-col gap-2">
               {MEAL_SLOTS.map(({ slot, label }) => {
                 const meal = dayMeals.find((m) => m.slot === slot);
+                const inner = (
+                  <>
+                    <span className="w-20 shrink-0 font-bold text-[var(--dim)]">{label}</span>
+                    <span className={`min-w-0 flex-1 truncate text-right font-bold ${meal ? "" : "text-[var(--dim)]"}`}>
+                      {meal ? meal.dish : "Not planned"}
+                    </span>
+                    {!isKid ? <Plus size={16} className="shrink-0 text-[var(--dim)]" /> : null}
+                  </>
+                );
                 return (
                   <li key={slot}>
-                    <button
-                      type="button"
-                      onClick={() => setSheet({ kind: "meal", date: d, slot })}
-                      className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
-                    >
-                      <span className="w-20 shrink-0 font-bold text-[var(--dim)]">{label}</span>
-                      <span className={`min-w-0 flex-1 truncate text-right font-bold ${meal ? "" : "text-[var(--dim)]"}`}>
-                        {meal ? meal.dish : "Not planned"}
-                      </span>
-                      <Plus size={16} className="shrink-0 text-[var(--dim)]" />
-                    </button>
+                    {isKid ? (
+                      <div className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">{inner}</div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setSheet({ kind: "meal", date: d, slot })}
+                        className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
+                      >
+                        {inner}
+                      </button>
+                    )}
                   </li>
                 );
               })}
@@ -4613,6 +4785,24 @@ function InviteManager({
     },
     onError: (e) => setInviteError(e.message || "Couldn't leave the hub. Try again."),
   });
+  // Kid Safe View (owner-only): mark a member login as a Kid and link
+  // it to one of the household's family members, so the kid only ever
+  // sees that person's chores and events. Owners can never be kids.
+  // Unmarking clears the link. The server enforces all of this too.
+  const setKidFlag = useMutation({
+    mutationFn: async (args: { id: number; isKid: boolean; memberId: number | null }) => await api.setKidFlag(args),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ["hub"] }); },
+    onError: (e) => setInviteError(e.message || "Couldn't change that. Try again."),
+  });
+  const addMember = useHubMutation((args: { name: string; color: string }) => api.addMember(args));
+  // New members keep the auto-assign — the first unused palette color.
+  const defaultMemberColor =
+    PALETTE.find((c) => !data.members.some((m) => m.color === c.value))?.value ??
+    PALETTE[0]?.value ?? "#F97316";
+  // The name typed in a kid's "add family member to link" box, and
+  // which account's box it belongs to.
+  const [kidLinkName, setKidLinkName] = useState("");
+  const [kidLinkFor, setKidLinkFor] = useState<number | null>(null);
   const inviteShareText = (code: string) =>
     `You're invited to join our Helpful Hub! Tap to join: https://helpful-hub.onrender.com/?invite=${encodeURIComponent(code)} — or enter code ${code} in the app.`;
   const copyInvite = async (code: string) => {
@@ -4695,7 +4885,8 @@ function InviteManager({
       ) : (
         <ul className="flex flex-col gap-2">
           {accounts.map((a) => (
-            <li key={a.id} className="flex items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
+            <Fragment key={a.id}>
+            <li className="flex items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
               <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[var(--surface-3)] text-sm font-black" aria-hidden="true">
                 {(a.name.trim()[0] ?? "?").toUpperCase()}
               </span>
@@ -4703,6 +4894,7 @@ function InviteManager({
                 <span className="flex flex-wrap items-center gap-1.5 font-black">
                   <span className="truncate">{a.name}</span>
                   {a.role === "owner" ? <span className="rounded-full bg-[var(--accent)]/15 px-2 py-0.5 text-[11px] font-black text-[var(--accent)]">Owner</span> : null}
+                  {a.isKid ? <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-black text-amber-400">Kid</span> : null}
                   {myAccount && a.id === myAccount.id ? <span className="rounded-full bg-teal-500/15 px-2 py-0.5 text-[11px] font-black text-teal-400">You</span> : null}
                 </span>
                 <span className="block truncate text-sm font-semibold text-[var(--dim)]">
@@ -4726,11 +4918,83 @@ function InviteManager({
                   <button type="button" aria-label="Leave this hub" onClick={() => { setConfirmingLeave(true); setInviteError(""); }} className="shrink-0 rounded-full bg-[var(--surface)] px-3 py-1.5 text-sm font-bold text-red-400">Leave hub</button>
                 )
               ) : isOwner ? (
-                <button type="button" aria-label={`Remove ${a.name}'s login`} onClick={() => { setConfirmingRemoveId(a.id); setInviteError(""); }} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--surface)] text-[var(--dim)]">
-                  <Trash2 size={16} />
-                </button>
+                <span className="flex shrink-0 items-center gap-1.5">
+                  {/* Kid Safe View: only member logins can be marked as
+                      kids — owners (including the creator) never can. */}
+                  {a.role === "member" ? (
+                    <button
+                      type="button"
+                      aria-pressed={a.isKid}
+                      aria-label={a.isKid ? `Unmark ${a.name} as a kid` : `Mark ${a.name} as a kid`}
+                      title={a.isKid ? "Kid — tap to unmark" : "Mark as a kid"}
+                      disabled={setKidFlag.isPending}
+                      onClick={() => setKidFlag.mutate({ id: a.id, isKid: !a.isKid, memberId: a.isKid ? null : (a.memberId ?? null) })}
+                      className={`rounded-full px-3 py-1.5 text-sm font-black disabled:opacity-50 ${a.isKid ? "bg-amber-500 text-white" : "bg-[var(--surface)] text-[var(--dim)]"}`}
+                    >
+                      Kid
+                    </button>
+                  ) : null}
+                  <button type="button" aria-label={`Remove ${a.name}'s login`} onClick={() => { setConfirmingRemoveId(a.id); setInviteError(""); }} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--surface)] text-[var(--dim)]">
+                    <Trash2 size={16} />
+                  </button>
+                </span>
               ) : null}
             </li>
+            {/* Kid Safe View: link this kid login to one of the
+                household's family members — that's whose chores and
+                events the kid sees. Or add the member on the spot. */}
+            {a.isKid && isOwner ? (
+              <li className="rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label htmlFor={`${idPrefix}-kid-link-${a.id}`} className="text-sm font-black">Linked to</label>
+                  <select
+                    id={`${idPrefix}-kid-link-${a.id}`}
+                    value={a.memberId ?? ""}
+                    disabled={setKidFlag.isPending}
+                    onChange={(e) => setKidFlag.mutate({ id: a.id, isKid: true, memberId: e.target.value === "" ? null : Number(e.target.value) })}
+                    className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm font-bold"
+                  >
+                    <option value="">Not linked yet</option>
+                    {data.members.map((m) => (
+                      <option key={m.id} value={m.id}>{m.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
+                  {a.memberId == null
+                    ? "Not linked yet — this login sees an empty kid view until you link them to someone in the family."
+                    : "They see only this person's chores and events — no bills, budget, or settings."}
+                </p>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const name = kidLinkName.trim();
+                    if (!name) return;
+                    addMember.mutate(
+                      { name, color: defaultMemberColor },
+                      { onSuccess: (r) => {
+                        setKidFlag.mutate({ id: a.id, isKid: true, memberId: r.id });
+                        setKidLinkName("");
+                        setKidLinkFor(null);
+                      } },
+                    );
+                  }}
+                  className="mt-2 flex gap-2"
+                >
+                  <input
+                    value={kidLinkFor === a.id ? kidLinkName : ""}
+                    onChange={(e) => { setKidLinkFor(a.id); setKidLinkName(e.target.value); }}
+                    placeholder="Add a family member to link…"
+                    aria-label={`Add a family member to link ${a.name} to`}
+                    className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm font-bold"
+                  />
+                  <button type="submit" disabled={addMember.isPending || setKidFlag.isPending} className="shrink-0 rounded-full bg-[var(--accent)] px-3 py-1.5 text-sm font-black text-white disabled:opacity-50">
+                    Add &amp; link
+                  </button>
+                </form>
+              </li>
+            ) : null}
+            </Fragment>
           ))}
         </ul>
       )}
@@ -6591,6 +6855,7 @@ export function App() {
             name: parsed.name,
             email: parsed.email,
             role: parsed.role === "owner" || parsed.role === "member" ? parsed.role : undefined,
+            isKid: parsed.isKid === true ? true : undefined,
             sessionToken: typeof parsed.sessionToken === "string" ? parsed.sessionToken : undefined,
           }
         : null;
@@ -6710,14 +6975,30 @@ export function App() {
   // to the role saved at sign-in). Only owners can hide the Support Us bar.
   const myAccount = (data?.accounts ?? []).find((a) => a.email.toLowerCase() === (authUser?.email ?? "").toLowerCase());
   const isOwner = myAccount?.role === "owner" || authUser?.role === "owner";
+  // Kid Safe View: a login flagged Kid by an owner sees only their own
+  // day and their own chores. The flag comes fresh from getHub (which
+  // also strips the kid's view of the household's data), falling back
+  // to what was saved at sign-in. kidMemberId is the family member the
+  // kid is linked to — null when a parent hasn't linked them yet.
+  const isKid = myAccount?.isKid === true || authUser?.isKid === true;
+  const kidMemberId = myAccount?.memberId ?? null;
   // Menu entries hidden by hidden Home Hub cards: hiding a card hides
   // its menu entry too (Meals, Chores, Auto Maintenance, Lists & Budget).
   // Home Hub and Settings are never hidden. While the hub is loading
   // nothing is hidden yet.
   const hiddenMenuTabs = useMemo(() => {
-    if (!data) return new Set<string>();
-    return menuTabsHiddenBySections(resolveHomeHubLayout(data.homeHubOrder, data.homeHubHidden).hidden);
-  }, [data]);
+    const hidden = data
+      ? menuTabsHiddenBySections(resolveHomeHubLayout(data.homeHubOrder, data.homeHubHidden).hidden)
+      : new Set<string>();
+    // Kid Safe View: kids only ever see Home, Calendar, Chores, and
+    // Meals. Lists, Budget, Family, Auto, and Settings are hidden from
+    // the menu and the bottom tab bar (the redirect below sends a kid
+    // back home if they land on one anyway).
+    if (isKid) {
+      for (const t of ["lists", "budget", "family", "auto", "settings"]) hidden.add(t);
+    }
+    return hidden;
+  }, [data, isKid]);
   // If the tab being viewed gets hidden — hidden here, or by another
   // device — go back to the Home Hub instead of showing a tab with no
   // menu entry.
@@ -7078,18 +7359,21 @@ export function App() {
             Helpful Hub
           </button>
           <div className="relative ml-auto flex shrink-0 gap-2">
-            <button
-              type="button"
-              aria-label="Quick add"
-              aria-expanded={quickOpen}
-              onClick={() => {
-                setQuickOpen((o) => !o);
-                setMenuOpen(false);
-              }}
-              className="grid h-10 w-10 place-items-center rounded-xl bg-[var(--accent)] text-white"
-            >
-              <Plus size={22} strokeWidth={3} />
-            </button>
+            {/* Kid Safe View: kids can't add anything, so no quick-add. */}
+            {!isKid ? (
+              <button
+                type="button"
+                aria-label="Quick add"
+                aria-expanded={quickOpen}
+                onClick={() => {
+                  setQuickOpen((o) => !o);
+                  setMenuOpen(false);
+                }}
+                className="grid h-10 w-10 place-items-center rounded-xl bg-[var(--accent)] text-white"
+              >
+                <Plus size={22} strokeWidth={3} />
+              </button>
+            ) : null}
             <button
               type="button"
               aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
@@ -7349,15 +7633,17 @@ export function App() {
                 onSelectDay={selectDay}
                 setSheet={setSheet}
                 goTab={setTab}
+                isKid={isKid}
+                kidMemberId={kidMemberId}
               />
             )}
             {tab === "calendar" && (
-              <CalendarTab data={data} selectedDay={selectedDay} onSelectDay={selectDay} setSheet={setSheet} />
+              <CalendarTab data={data} selectedDay={selectedDay} onSelectDay={selectDay} setSheet={setSheet} isKid={isKid} />
             )}
             {tab === "lists" && <ListsTab data={data} />}
-            {tab === "chores" && <ChoresTab data={data} setSheet={setSheet} />}
+            {tab === "chores" && <ChoresTab data={data} setSheet={setSheet} isKid={isKid} kidMemberId={kidMemberId} />}
             {tab === "meals" && (
-              <MealsTab data={data} weekStart={weekStart} onShiftWeek={shiftWeek} setSheet={setSheet} />
+              <MealsTab data={data} weekStart={weekStart} onShiftWeek={shiftWeek} setSheet={setSheet} isKid={isKid} />
             )}
             {tab === "budget" && <BudgetTab data={data} setSheet={setSheet} />}
             {tab === "family" && <FamilyTab data={data} setSheet={setSheet} authUser={authUser} onRemoveSelf={signOut} />}
