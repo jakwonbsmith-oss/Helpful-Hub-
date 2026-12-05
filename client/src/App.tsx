@@ -104,7 +104,9 @@ billFrequency,
 billFrequencyLabel,
 billMonthlyAmountCents,
 billOccurrenceKeysInMonth,
+billRemainingCents,
 billShareCents,
+billShares,
 billStartMonth,
 billsActiveInMonth,
 billOccurrencesOnDay,
@@ -114,6 +116,7 @@ equalSplitPercents,
 isBillOccurrencePaid,
 isBillPaid,
 isBillPaidOnDay,
+isBillSharePaid,
 unpaidDueOccurrences,
 BILL_FREQUENCIES,
 dowLong,
@@ -398,7 +401,12 @@ function ColorSwatchPicker({
 /**
  * One bill occurrence row: tap the bill to edit it; the button on the right
  * marks this occurrence paid (or undoes that). Overdue unpaid
- * occurrences render red and stay listed until marked paid.
+ * occurrences render red and stay listed until marked paid. The amount
+ * shown is what is still owed on the occurrence — the full amount minus
+ * the shares already paid, or $0.00 when it is paid in full — so paying
+ * drops the amount and un-paying puts it back. A shared bill split
+ * between two or more people also shows each person's share as a small
+ * toggle, so one person can mark just their share paid.
  */
 function BillOccurrenceRow({
   data,
@@ -417,15 +425,36 @@ function BillOccurrenceRow({
   const markUnpaid = useHubMutation((args: { billId: number; dueKey: string }) =>
     api.markBillUnpaid(args),
   );
+  const markSharePaid = useHubMutation(
+    (args: { billId: number; dueKey: string; memberId: number }) =>
+      api.markBillSharePaid(args),
+  );
+  const markShareUnpaid = useHubMutation(
+    (args: { billId: number; dueKey: string; memberId: number }) =>
+      api.markBillShareUnpaid(args),
+  );
   const { bill } = occ;
+  const memberIds = data.members.map((m) => m.id);
+  const remainingCents = billRemainingCents(
+    bill,
+    data.billPayments,
+    data.billSharePayments,
+    occ.dueKey,
+    memberIds,
+  );
+  // Per-member share toggles, only for a shared bill split between two
+  // or more people and not yet paid in full — a bill with a single
+  // paying share is covered by the Mark paid button alone.
+  const shares = !occ.paid && bill.shared ? billShares(bill, memberIds) : [];
   return (
     <li
-      className={`flex items-center gap-3 rounded-2xl px-3 py-2.5 ${
+      className={`flex flex-col gap-2 rounded-2xl px-3 py-2.5 ${
         occ.overdue
           ? "border border-red-500/60 bg-red-500/10"
           : "bg-[var(--surface-2)]"
       }`}
     >
+      <div className="flex items-center gap-3">
       {occ.paid ? null : <PayerBar bill={bill} data={data} />}
       <Receipt
         size={16}
@@ -447,7 +476,7 @@ function BillOccurrenceRow({
           {subline}
         </span>
       </button>
-      <span className="shrink-0 font-black tnum">{moneyExact(bill.amountCents)}</span>
+      <span className="shrink-0 font-black tnum">{moneyExact(remainingCents)}</span>
       {occ.paid ? (
         <button
           type="button"
@@ -469,6 +498,43 @@ function BillOccurrenceRow({
           Mark paid
         </button>
       )}
+      </div>
+      {shares.length > 1 ? (
+        <div className="flex flex-wrap items-center gap-1.5 pl-8">
+          {shares.map((s) => {
+            const member = data.members.find((m) => m.id === s.memberId);
+            const firstName = (member?.name ?? "Someone").split(" ")[0];
+            const shareCents = Math.round(s.cents);
+            const paid = isBillSharePaid(data.billSharePayments, bill.id, occ.dueKey, s.memberId);
+            return (
+              <button
+                key={s.memberId}
+                type="button"
+                onClick={() =>
+                  (paid ? markShareUnpaid : markSharePaid).mutate({
+                    billId: bill.id,
+                    dueKey: occ.dueKey,
+                    memberId: s.memberId,
+                  })
+                }
+                aria-label={
+                  paid
+                    ? `Mark ${firstName}'s ${moneyExact(shareCents)} share of ${bill.name} not paid`
+                    : `Mark ${firstName}'s ${moneyExact(shareCents)} share of ${bill.name} paid`
+                }
+                className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-black ${
+                  paid
+                    ? "bg-teal-500/15 text-teal-400"
+                    : "bg-[var(--surface-3)] text-[var(--dim)]"
+                }`}
+              >
+                {paid ? <Check size={12} strokeWidth={3.5} /> : null}
+                {firstName} · {moneyExact(shareCents)}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
     </li>
   );
 }
@@ -615,10 +681,25 @@ function BillsDueCard({
   );
   const overdueCount = dueNow.filter((o) => o.overdue).length;
   // Only bills that have started by this month count toward the total.
-  // Each bill counts its occurrences in the month times its amount, so
-  // a weekly bill counts about four times its amount, not once.
+  // Each occurrence counts what is still owed on it — the amount minus
+  // the shares already paid, or nothing when it is paid — so a weekly
+  // bill counts about four times its amount, not once, and paying drops
+  // the total.
   const billsMonthlyTotal = billsActiveInMonth(data.bills, monthOf(today)).reduce(
-    (n, b) => n + billMonthlyAmountCents(b, monthOf(today)),
+    (n, b) =>
+      n +
+      billOccurrenceKeysInMonth(b, monthOf(today)).reduce(
+        (m, k) =>
+          m +
+          billRemainingCents(
+            b,
+            data.billPayments,
+            data.billSharePayments,
+            k,
+            data.members.map((mm) => mm.id),
+          ),
+        0,
+      ),
     0,
   );
 
@@ -2666,10 +2747,22 @@ function CalendarTab({
             const cellChoresOverdue = d < today && cellChoresOpen.length > 0;
             const selected = d === selectedDay;
             const isToday = d === today;
-            // The amount shown is every bill on the day — due and unpaid,
-            // plus ones paid that day (a paid bill moves here from its due
-            // date, amount and all, but without its bar or tint).
-            const shownTotalCents = cellBills.reduce((s, b) => s + b.amountCents, 0);
+            // The amount shown is what is still owed on the day: unpaid
+            // bills count what is left after any shares paid, and a bill
+            // paid that day counts nothing — paying drops the day's total,
+            // un-paying puts it back.
+            const shownTotalCents = cellUnpaid.reduce(
+              (s, b) =>
+                s +
+                billRemainingCents(
+                  b,
+                  data.billPayments,
+                  data.billSharePayments,
+                  d,
+                  data.members.map((m) => m.id),
+                ),
+              0,
+            );
             // A day with anything still to do gets a pale blue tint instead
             // of dots. Paid bills, done chores, and done auto services no
             // longer count, and neither do events whose date has passed —
