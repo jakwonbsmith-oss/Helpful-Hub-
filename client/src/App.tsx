@@ -4771,7 +4771,7 @@ function InviteManager({
     mutationFn: async (args: { createdByName: string; createdByEmail: string; inviteeName: string; inviteeEmail: string }) => await api.createInvite(args),
     onSuccess: (result) => {
       setLastInviteCode(result.code);
-      setInviteNote("Invite created — share the code below with them. It stays live until they join or you cancel it.");
+      setInviteNote("Invite created — share the code below with them. It works for 24 hours.");
       setInviteError("");
       setInviteForName("");
       setInviteForEmail("");
