@@ -196,6 +196,12 @@ Bun.serve({
       return new Response(Bun.file(path.join(distDir, "about.html")));
     }
 
+    // Public terms of service: /terms serves the static terms page
+    // (client/public/terms.html, copied to dist by the build).
+    if (req.method === "GET" && url.pathname === "/terms") {
+      return new Response(Bun.file(path.join(distDir, "terms.html")));
+    }
+
     let filePath = path.join(distDir, url.pathname === "/" ? "index.html" : url.pathname);
     if (existsSync(filePath) && !filePath.endsWith("/")) {
       return new Response(Bun.file(filePath));
