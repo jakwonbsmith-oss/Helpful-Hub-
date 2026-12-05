@@ -4804,7 +4804,7 @@ function InviteManager({
   const [kidLinkName, setKidLinkName] = useState("");
   const [kidLinkFor, setKidLinkFor] = useState<number | null>(null);
   const inviteShareText = (code: string) =>
-    `You're invited to join our Helpful Hub! Tap to join: https://helpful-hub.onrender.com/?invite=${encodeURIComponent(code)} — or enter code ${code} in the app.`;
+    `You're invited to join our Helpful Hub! Tap to join: https://helpful-hub.onrender.com/?invite=${encodeURIComponent(code)} — or enter code ${code} in the app. This code works for 24 hours.`;
   const copyInvite = async (code: string) => {
     const text = inviteShareText(code);
     try {
@@ -5058,6 +5058,11 @@ function InviteManager({
                 <div className="flex items-center gap-2">
                   <span className="min-w-0 flex-1">
                     <span className="block font-black tracking-[0.15em] tnum">{inv.code}</span>
+                    {inv.createdAtMs < Date.now() - 24 * 60 * 60 * 1000 ? (
+                      <span className="mt-0.5 inline-block rounded-full bg-red-500/15 px-2 py-0.5 text-[11px] font-black text-red-400">
+                        Expired — create a new code
+                      </span>
+                    ) : null}
                     <span className="block truncate text-sm font-semibold text-[var(--dim)]">
                       {inv.inviteeName || inv.inviteeEmail
                         ? `For ${[inv.inviteeName, inv.inviteeEmail].filter(Boolean).join(" · ")}`
