@@ -4772,6 +4772,23 @@ function InviteManager({
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [confirmingRemoveId, setConfirmingRemoveId] = useState<number | null>(null);
   const [confirmingLeave, setConfirmingLeave] = useState(false);
+  // The "Share this code" card shows the code this device just created.
+  // Once the hub data shows that code is no longer pending — someone
+  // joined with it (the join consumes the code) or it was cancelled —
+  // the card clears itself, so a used code is never shown as shareable.
+  // A code only counts as gone after it was actually seen pending, so
+  // the card doesn't flash away while the fresh hub data is still loading.
+  const seenPendingCodes = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    for (const inv of pendingInvites) seenPendingCodes.current.add(inv.code);
+    if (
+      lastInviteCode &&
+      seenPendingCodes.current.has(lastInviteCode) &&
+      !pendingInvites.some((i) => i.code === lastInviteCode)
+    ) {
+      setLastInviteCode(null);
+    }
+  }, [lastInviteCode, pendingInvites]);
   const createInvite = useMutation({
     mutationFn: async (args: { createdByName: string; createdByEmail: string; inviteeName: string; inviteeEmail: string }) => await api.createInvite(args),
     onSuccess: (result) => {
