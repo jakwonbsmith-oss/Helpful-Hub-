@@ -32,11 +32,14 @@
   <li><strong>Your household data:</strong> the things you enter into your hub — calendar events, bills, chores, meals, lists, stocks you watch, and your budget. This is your household's data, shared only with the people you invite to your hub.</li>
   <li><strong>Push notification subscriptions:</strong> the info your device needs so the hub can send you reminders (for example, when a bill is due). You can turn notifications off in your browser or device settings.</li>
   <li><strong>Google sign-in:</strong> only if you sign in with Google — Google shares your name and email address with us to create your account.</li>
+  <li><strong>Fingerprint or face sign-in (passkeys):</strong> only if you set it up — your fingerprint or face never leaves your phone. Your phone checks it on the device, and the app only stores a cryptographic key for that device. That key can't be used to recreate your fingerprint or face, and removing the passkey in Settings deletes it.</li>
   <li><strong>Google Calendar:</strong> only if you connect it — the hub reads your calendar events so it can show them alongside your hub events, and adds hub events to your Google calendar when you ask it to. If you never connect Google Calendar, we never see your calendar.</li>
 </ul>
 
 <h2>How it's stored</h2>
 <p>Your data is stored in a database (Turso) and the app itself runs on Render. Only your household can see your household's data — one household never sees another's.</p>
+<p>Signing in keeps you signed in for up to 90 days. If you don't open the app for 30 days, you're signed out and need to sign in again.</p>
+<p>Invite codes work for 24 hours. After that they stop working, and the hub owner makes a new one.</p>
 
 <h2>How it's used</h2>
 <p>Your data is used only to run your hub: showing your calendar, bills, chores, meals, lists, and budget; sending the reminders you set up; and keeping your hub in sync between your devices.</p>
