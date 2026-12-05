@@ -12,6 +12,7 @@ export type HubList = HubData["lists"][number];
 export type Expense = HubData["expenses"][number];
 export type Bill = HubData["bills"][number];
 export type BillPayment = HubData["billPayments"][number];
+export type BillSharePayment = HubData["billSharePayments"][number];
 export type CategoryCap = HubData["categoryCaps"][number];
 export type Reminder = HubData["reminders"][number];
 export type ReminderDismissal = HubData["reminderDismissals"][number];
@@ -519,6 +520,69 @@ export function billShareCents(bill: Bill, memberId: number, memberCount: number
     return row ? (bill.amountCents * row.percent) / 100 : 0;
   }
   return memberCount > 0 ? bill.amountCents / memberCount : 0;
+}
+
+/** Every member's share of one bill, as { memberId, percent, cents } —
+    only members with a share above 0. A bill with split rows uses them;
+    otherwise the bill splits equally among the given members. */
+export function billShares(
+  bill: Bill,
+  memberIds: number[],
+): { memberId: number; percent: number; cents: number }[] {
+  const splits = bill.splits ?? [];
+  if (splits.length > 0) {
+    return splits
+      .filter((s) => s.percent > 0)
+      .map((s) => ({
+        memberId: s.memberId,
+        percent: s.percent,
+        cents: (bill.amountCents * s.percent) / 100,
+      }))
+      .sort((a, b) => a.memberId - b.memberId);
+  }
+  const percents = equalSplitPercents(memberIds.length);
+  return memberIds.map((memberId, i) => ({
+    memberId,
+    percent: percents[i] ?? 0,
+    cents: bill.amountCents / memberIds.length,
+  }));
+}
+
+/** True when this member's share of the bill's occurrence on `dueKey`
+    is marked paid. */
+export function isBillSharePaid(
+  sharePayments: BillSharePayment[],
+  billId: number,
+  dueKey: string,
+  memberId: number,
+): boolean {
+  const mk = monthOf(dueKey);
+  return sharePayments.some(
+    (p) =>
+      p.billId === billId &&
+      p.memberId === memberId &&
+      (p.dueKey === dueKey || (p.dueKey == null && p.monthKey === mk)),
+  );
+}
+
+/** What is still owed on the bill's occurrence on `dueKey`: the full
+    amount minus the shares already paid, or 0 when the occurrence is
+    marked paid in full. This is computed from the payment rows every
+    time — nothing about the amount is stored — so paying drops the
+    amount and un-paying (a share, or the whole bill) puts it back. */
+export function billRemainingCents(
+  bill: Bill,
+  payments: BillPayment[],
+  sharePayments: BillSharePayment[],
+  dueKey: string,
+  memberIds: number[],
+): number {
+  if (isBillOccurrencePaid(payments, bill.id, dueKey)) return 0;
+  const paid = billShares(bill, memberIds).reduce(
+    (n, s) => n + (isBillSharePaid(sharePayments, bill.id, dueKey, s.memberId) ? s.cents : 0),
+    0,
+  );
+  return Math.max(0, Math.round(bill.amountCents - paid));
 }
 
 /** Equal split percentages for n members: as even as possible, with the
