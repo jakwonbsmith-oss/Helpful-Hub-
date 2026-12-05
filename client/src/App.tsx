@@ -4724,6 +4724,8 @@ function SettingsTab({
       </section>
 
       <p className="pb-2 text-center text-sm font-semibold text-[var(--dim)]">
+        <a href="/about" target="_blank" rel="noreferrer" className="font-black text-[var(--accent)]">About Helpful Hub</a>
+        <span className="mx-2">·</span>
         <a href="/privacy" target="_blank" rel="noreferrer" className="font-black text-[var(--accent)]">Privacy Policy</a>
       </p>
     </div>
