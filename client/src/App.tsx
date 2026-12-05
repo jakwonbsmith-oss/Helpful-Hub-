@@ -2046,7 +2046,9 @@ function HomeTab({
   const budget = data.monthlyBudgetCents;
   const pct = budget && budget > 0 ? Math.min(100, Math.round((spent / budget) * 100)) : 0;
 
-  const days = weekKeys(mondayOf(viewDay));
+  // The Week Ahead shows the next 7 days starting today — never days
+  // already past.
+  const days = weekKeys(today);
   const homeLayout = resolveHomeHubLayout(data.homeHubOrder, data.homeHubHidden);
   const homeHidden = new Set<HomeHubSectionId>(homeLayout.hidden);
   const homeOrder = (id: HomeHubSectionId) => homeLayout.order.indexOf(id);
@@ -4532,6 +4534,10 @@ function SettingsTab({
           </>
         )}
       </section>
+
+      <p className="pb-2 text-center text-sm font-semibold text-[var(--dim)]">
+        <a href="/privacy" target="_blank" rel="noreferrer" className="font-black text-[var(--accent)]">Privacy Policy</a>
+      </p>
     </div>
   );
 }
