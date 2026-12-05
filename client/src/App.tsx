@@ -38,6 +38,7 @@ Copy,
 Droplets,
 Eye,
 EyeOff,
+Fingerprint,
 Flame,
 Gauge,
 Heart,
@@ -76,6 +77,12 @@ X,
 } from "lucide-react";
 import type { Actions } from "../../server/src/actions";
 import { api, type ApiResponse } from "./api";
+import {
+  browserSupportsWebAuthn,
+  platformAuthenticatorIsAvailable,
+  startRegistration,
+  type PublicKeyCredentialCreationOptionsJSON,
+} from "@simplewebauthn/browser";
 import { disablePush, enablePush, getPushSubscription, pushOptedOut, pushSupported } from "./push";
 import { SignInGate, type AuthUser } from "./SignIn";
 import {
@@ -4535,6 +4542,11 @@ function SettingsTab({
         <InviteManager data={data} authUser={authUser} onRemoveSelf={onSignOut} idPrefix="settings-invite" />
       </section>
 
+      <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5" aria-label="Fingerprint sign-in">
+        <h2 className="mb-2 flex items-center gap-2 text-lg font-black"><Fingerprint size={19} className="text-[var(--accent)]" /> Fingerprint sign-in</h2>
+        <PasskeyManager />
+      </section>
+
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5" aria-label="Customize Home Hub">
         <div className="mb-1 flex items-start justify-between gap-2">
           <h2 className="flex items-center gap-2 text-lg font-black"><LayoutGrid size={19} className="text-[var(--accent)]" /> Customize Home Hub</h2>
@@ -5032,6 +5044,7 @@ function InviteManager({
         <div className="mt-3 rounded-2xl border border-[var(--accent)]/40 bg-[var(--surface-2)] px-4 py-3">
           <p className="text-sm font-black tracking-wide text-[var(--dim)] uppercase">Share this code</p>
           <p className="mt-1 text-2xl font-black tracking-[0.2em] tnum">{lastInviteCode}</p>
+          <p className="mt-1 text-sm font-semibold text-[var(--dim)]">This code works for 24 hours.</p>
           <div className="mt-2 flex flex-wrap gap-2">
             <button type="button" onClick={() => void copyInvite(lastInviteCode)} className="flex items-center gap-1.5 rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-black">
               <Copy size={14} /> {copiedCode === lastInviteCode ? "Copied!" : "Copy invite message"}
@@ -5092,6 +5105,134 @@ function InviteManager({
           Joined through invites: {acceptedInvites.map((i) => i.acceptedByName ?? "Someone").join(", ")} — the loop is working.
         </p>
       ) : null}
+    </>
+  );
+}
+
+/* ------------------------- Fingerprint sign-in ------------------------- */
+/* Passkeys (WebAuthn): a signed-in person can add their device's
+   fingerprint or face as a way to sign in, and remove it again. The
+   list shows only the caller's own passkeys — the server scopes both
+   actions to the caller's account, and a kid's passkey signs them in
+   exactly like their password does (the kid view applies after
+   sign-in, not at it). The whole section stays hidden on browsers
+   that can't do platform authentication, with no error, because the
+   password still works. */
+function PasskeyManager() {
+  const [supported, setSupported] = useState(false);
+  const [passkeyName, setPasskeyName] = useState("This device");
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [confirmingRemoveId, setConfirmingRemoveId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const ok = browserSupportsWebAuthn() && (await platformAuthenticatorIsAvailable());
+        if (!cancelled) setSupported(ok);
+      } catch {
+        if (!cancelled) setSupported(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const passkeysQuery = useQuery({
+    queryKey: ["passkeys"],
+    queryFn: async () => await api.listPasskeys({}),
+    enabled: supported,
+  });
+  const passkeys = passkeysQuery.data?.passkeys ?? [];
+
+  const removePasskey = useMutation({
+    mutationFn: async (args: { id: string }) => await api.removePasskey(args),
+    onSuccess: () => {
+      setConfirmingRemoveId(null);
+      setNote("Fingerprint sign-in removed — your password still works.");
+      setError("");
+      void passkeysQuery.refetch();
+    },
+    onError: (e) => setError(e.message || "Couldn't remove that fingerprint sign-in. Try again."),
+  });
+
+  async function addPasskey() {
+    const name = passkeyName.trim() || "This device";
+    setError("");
+    setNote("");
+    setBusy(true);
+    try {
+      const { options } = await api.passkeyRegistrationOptions({});
+      const response = await startRegistration({
+        optionsJSON: options as PublicKeyCredentialCreationOptionsJSON,
+      });
+      await api.passkeyRegister({ name, response });
+      setNote(`"${name}" added — you can now sign in with your fingerprint or face on this device.`);
+      setPasskeyName("This device");
+      await passkeysQuery.refetch();
+    } catch (err: any) {
+      setError(
+        err?.name === "NotAllowedError"
+          ? "Fingerprint setup was cancelled."
+          : err?.message || "Couldn't add that fingerprint sign-in. Try again.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!supported) return null;
+  return (
+    <>
+      <p className="text-sm font-semibold text-[var(--dim)]">
+        Sign in with your fingerprint or face on this device instead of typing your password. Your
+        password keeps working too — this is an extra way in, not a replacement.
+      </p>
+      {passkeys.length === 0 ? (
+        <p className="mt-3 text-sm font-semibold text-[var(--dim)]">No fingerprint sign-in on this login yet.</p>
+      ) : (
+        <ul className="mt-3 flex flex-col gap-2">
+          {passkeys.map((p) => (
+            <li key={p.id} className="flex items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[var(--surface-3)]" aria-hidden="true">
+                <Fingerprint size={18} className="text-[var(--accent)]" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-black">{p.name}</span>
+                <span className="block text-sm font-semibold text-[var(--dim)]">
+                  Added {new Date(p.createdAtMs).toLocaleDateString()}
+                </span>
+              </span>
+              {confirmingRemoveId === p.id ? (
+                <span className="flex shrink-0 items-center gap-1">
+                  <button type="button" disabled={removePasskey.isPending} onClick={() => removePasskey.mutate({ id: p.id })} className="rounded-full bg-red-600 px-3 py-1.5 text-sm font-black text-white disabled:opacity-50">Remove</button>
+                  <button type="button" onClick={() => setConfirmingRemoveId(null)} className="rounded-full bg-[var(--surface)] px-3 py-1.5 text-sm font-bold">Keep</button>
+                </span>
+              ) : (
+                <button type="button" onClick={() => { setConfirmingRemoveId(p.id); setError(""); }} className="shrink-0 rounded-full bg-[var(--surface)] px-3 py-1.5 text-sm font-bold text-red-400">Remove</button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="mt-3 flex gap-2">
+        <input
+          value={passkeyName}
+          onChange={(e) => setPasskeyName(e.target.value)}
+          maxLength={60}
+          placeholder="This device"
+          aria-label="Name for this fingerprint sign-in"
+          className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 font-bold"
+        />
+        <button type="button" disabled={busy} onClick={() => void addPasskey()} className="flex shrink-0 items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-white disabled:opacity-60">
+          <Fingerprint size={17} /> {busy ? "Adding…" : "Add fingerprint"}
+        </button>
+      </div>
+      {error ? <p className="mt-2 text-sm font-bold text-red-400">{error}</p> : null}
+      {note ? <p className="mt-2 text-sm font-bold text-teal-400">{note}</p> : null}
     </>
   );
 }
