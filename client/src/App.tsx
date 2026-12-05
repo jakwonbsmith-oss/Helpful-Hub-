@@ -4147,6 +4147,7 @@ function SettingsTab({
   onThemePref,
   authUser,
   onSignOut,
+  onRequestSignOut,
   goTab,
 }: {
   data: HubData;
@@ -4155,6 +4156,9 @@ function SettingsTab({
   onThemePref: (pref: ThemePreference) => void;
   authUser: AuthUser;
   onSignOut: () => void;
+  // Opens the sign-out warning; onSignOut above stays the direct sign-out
+  // used by leave-hub / delete-hub success, which must not warn.
+  onRequestSignOut: () => void;
   goTab: (t: Tab) => void;
 }) {
   const qc = useQueryClient();
@@ -4679,7 +4683,7 @@ function SettingsTab({
             ? "Your login is saved on the Helpful Hub server, and everyone you've invited signs in with their own. Your hub data is shared and stays saved when anyone signs out — signing out never deletes bills, chores, meals, or auto records."
             : "Your hub data is saved in Helpful Hub and stays there when you sign out — signing out never deletes bills, chores, meals, or auto records. See People & Invites above to move this login onto the server."}
         </p>
-        <button type="button" onClick={onSignOut} className="mt-3 flex items-center gap-2 rounded-xl border border-red-500/40 px-4 py-2.5 font-black text-red-400"><LogOut size={16} /> Sign out</button>
+        <button type="button" onClick={onRequestSignOut} className="mt-3 flex items-center gap-2 rounded-xl border border-red-500/40 px-4 py-2.5 font-black text-red-400"><LogOut size={16} /> Sign out</button>
       </section>
 
       <section className="rounded-3xl border border-red-500/60 bg-red-500/10 p-4 sm:p-5" aria-label="Delete hub">
@@ -7080,8 +7084,12 @@ export function App() {
   // the "seen" flag is per account, so a new person signing in on a
   // shared device gets their own welcome.
   const [welcomePrompt, setWelcomePrompt] = useState(false);
+  // Sign-out warning: both sign-out buttons (header + Settings) open this
+  // confirm first. The actual signOut() still runs unwarned for automatic
+  // sign-outs (expired session) and for leave-hub / delete-hub success.
   const welcomeKey = (u: AuthUser | null | undefined) =>
     u ? `hearth-welcome-${u.id != null ? u.id : u.email}` : "hearth-welcome";
+  const [signOutConfirm, setSignOutConfirm] = useState(false);
   const dismissWelcome = () => {
     try {
       localStorage.setItem(`${welcomeKey(authUser)}-seen`, "1");
@@ -7538,7 +7546,7 @@ export function App() {
             <button
               type="button"
               aria-label="Sign out"
-              onClick={signOut}
+              onClick={() => setSignOutConfirm(true)}
               className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-[var(--surface-2)] px-3 font-black"
             >
               <LogOut size={18} />
@@ -7795,7 +7803,7 @@ export function App() {
             {tab === "family" && <FamilyTab data={data} setSheet={setSheet} authUser={authUser} onRemoveSelf={signOut} />}
             {tab === "auto" && <AutoTab data={data} setSheet={setSheet} />}
             {tab === "settings" && (
-              <SettingsTab data={data} theme={theme} themePref={themePref} onThemePref={setThemePref} authUser={authUser} onSignOut={signOut} goTab={setTab} />
+              <SettingsTab data={data} theme={theme} themePref={themePref} onThemePref={setThemePref} authUser={authUser} onSignOut={signOut} onRequestSignOut={() => setSignOutConfirm(true)} goTab={setTab} />
             )}
           </>
         )}
@@ -7961,6 +7969,23 @@ export function App() {
             </ul>
             <button type="button" onClick={dismissWelcome} className="mt-5 w-full rounded-xl bg-[var(--accent)] px-4 py-3 font-black text-white">
               Get started
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {signOutConfirm ? (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-labelledby="signout-popup-title">
+          <div className="w-full max-w-sm rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-xl">
+            <h2 id="signout-popup-title" className="text-xl font-black">Sign out?</h2>
+            <p className="mt-1 font-semibold text-[var(--dim)]">
+              Are you sure you want to log out? You&apos;ll need your email and password — or fingerprint — to sign back in. Your hub data stays saved.
+            </p>
+            <button type="button" onClick={() => { setSignOutConfirm(false); signOut(); }} className="mt-4 w-full rounded-xl bg-red-600 px-4 py-3 font-black text-white">
+              Log out
+            </button>
+            <button type="button" onClick={() => setSignOutConfirm(false)} className="mt-2 w-full rounded-xl bg-[var(--surface-2)] px-4 py-2.5 font-black">
+              Stay signed in
             </button>
           </div>
         </div>
