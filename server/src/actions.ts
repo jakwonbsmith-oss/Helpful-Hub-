@@ -1986,6 +1986,45 @@ export const Actions = {
     },
   }),
 
+  leaveHousehold: defineAction({
+    description:
+      "Lets any member remove their OWN login from the hub — no owner needed, and the caller can only ever remove themself (the action takes no account id). Only the login is removed — the household's hub and everything in it (bills, chores, meals, events) stay exactly as they are. The last login and the last owner login cannot leave, so the hub always keeps a way in and an owner.",
+    request: z.object({}),
+    response: okResponse,
+    async handler(ctx): Promise<z.infer<typeof okResponse>> {
+      if (ctx.accountId == null) {
+        throw new Error("Please sign in again — your session expired or wasn't recognised.");
+      }
+      const db = ctx.db<typeof schema>();
+      const all = await db
+        .select({ id: schema.accounts.id, role: schema.accounts.role })
+        .from(schema.accounts)
+        .where(eq(schema.accounts.householdId, hid(ctx)));
+      const me = all.find((a) => a.id === ctx.accountId);
+      if (!me) {
+        throw new Error("Please sign in again — your session expired or wasn't recognised.");
+      }
+      if (all.length <= 1) {
+        throw new Error("This is the only login left — add another person's login before leaving, so the hub always has a way in.");
+      }
+      if (me.role === "owner" && all.filter((a) => a.role === "owner").length <= 1) {
+        throw new Error("This is the only owner login left — the hub always needs an owner, so make another login an owner before leaving.");
+      }
+      // A removed login's sessions stop working immediately, and its
+      // Google Calendar connection + imported events go with it — the
+      // tokens belong to that login alone.
+      await db.delete(schema.sessions).where(eq(schema.sessions.accountId, me.id));
+      await db.delete(schema.googleCalendarEvents).where(eq(schema.googleCalendarEvents.accountId, me.id));
+      await db.delete(schema.googleCalendarConnections).where(eq(schema.googleCalendarConnections.accountId, me.id));
+      await db.delete(schema.googleCalendarOauthStates).where(eq(schema.googleCalendarOauthStates.accountId, me.id));
+      await db
+        .delete(schema.accounts)
+        .where(and(eq(schema.accounts.id, me.id), eq(schema.accounts.householdId, hid(ctx))));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
   deleteHousehold: defineAction({
     description:
       "Deletes the caller's entire household — every bill, chore, meal, list, event, vehicle, budget record, setting, invite, and login in the hub, plus the household itself. Only the person who CREATED the hub may do this. A caller can only ever delete their own household (the one their session belongs to), never another household. Deleting household 1 also removes the global tip jar link and contact email that every hub shows.",
