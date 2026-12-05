@@ -802,8 +802,8 @@ async function requireVerifiedEmail(ctx: Ctx, email: string): Promise<void> {
     created. Call only after the account row exists, so a failed
     sign-up leaves the proof in place and the person can retry without
     verifying again. */
-async function consumeVerifiedEmail(ctx: Ctx, email: string): Promise<void> {
-  const db = ctx.db<typeof schema>();
+async function consumeVerifiedEmail(ctx: Ctx, email: string, dbOverride?: any): Promise<void> {
+  const db = dbOverride ?? ctx.db<typeof schema>();
   await db.delete(schema.verifiedEmails).where(eq(schema.verifiedEmails.email, email));
 }
 function normaliseInviteCode(v: string): string {
@@ -863,8 +863,12 @@ async function createAccountRow(
         Google sign-in). Defaults to 0 — unverified. */
     emailVerified?: boolean;
   },
+  /** When set, every write runs on this handle (a drizzle transaction)
+      instead of the plain client, so the caller can commit or roll the
+      account back together with its own writes. */
+  dbOverride?: any,
 ): Promise<z.infer<typeof authResponse>> {
-  const db = ctx.db<typeof schema>();
+  const db = dbOverride ?? ctx.db<typeof schema>();
   const email = normaliseEmail(args.email);
   const existing = await db
     .select()
@@ -903,7 +907,7 @@ async function createAccountRow(
       .where(and(eq(schema.households.id, args.householdId), isNull(schema.households.createdByAccountId)));
   }
   ctx.invalidateQueries();
-  const sessionToken = await createSession(ctx.db<typeof schema>(), row.id);
+  const sessionToken = await createSession(db, row.id);
   return { id: row.id, name: row.name, email: row.email, role: row.role, isKid: row.isKid === 1, sessionToken };
 }
 
@@ -2259,7 +2263,7 @@ export const Actions = {
           householdName,
           inviteeName: invite.inviteeName ?? null,
           inviteeEmail: invite.inviteeEmail ?? null,
-          message: "That invite was already used. If that was you, just sign in — or ask for a fresh invite code.",
+          message: "This invite expired — ask for a new one.",
         };
       }
       if (invite.status === "revoked") {
@@ -2295,7 +2299,7 @@ export const Actions = {
 
   joinWithInvite: defineAction({
     description:
-      "Joins the inviter's household with an invite code: creates the invited person's own login account in that household, marks the invite accepted (recording who joined), and returns the new account so they are signed in. This is what closes the invite loop — once in, they can create invites of their own. The email must have been verified first with a 6-digit code (see requestEmailVerification) — the proof is consumed when the account is created.",
+      "Joins the inviter's household with an invite code: creates the invited person's own login account in that household, consumes the invite (marking it accepted and recording who joined) in the same transaction, and returns the new account so they are signed in. The code is single-use — once consumed it can never be used again, and a second try reports the invite as expired. This is what closes the invite loop — once in, they can create invites of their own. The email must have been verified first with a 6-digit code (see requestEmailVerification) — the proof is consumed when the account is created.",
     request: z.object({
       code: z.string().trim().min(1).max(20),
       name: z.string().trim().min(2).max(60),
@@ -2315,7 +2319,7 @@ export const Actions = {
         throw new Error("That invite code wasn't found. Check the code and try again.");
       }
       if (invite.status === "accepted") {
-        throw new Error("That invite was already used. If that was you, just sign in instead.");
+        throw new Error("This invite expired — ask for a new one.");
       }
       if (invite.status === "revoked") {
         throw new Error("That invite was cancelled. Ask the person who invited you for a new code.");
@@ -2327,26 +2331,42 @@ export const Actions = {
       const email = normaliseEmail(args.email);
       await requireVerifiedEmail(ctx, email);
       // The new account joins the inviter's household — it never starts
-      // a household of its own.
-      const account = await createAccountRow(ctx, {
-        name: args.name,
-        email: args.email,
-        password: args.password,
-        invitedByName: invite.createdByName,
-        householdId: invite.householdId,
-        role: "member",
-        emailVerified: true,
+      // a household of its own. Account creation and consuming the
+      // invite happen in one transaction, and the consume only lands
+      // while the invite is still pending: a second join racing this
+      // one finds nothing to consume, throws, and its account rolls
+      // back with it. A failed join (bad email, duplicate account)
+      // rolls the consume back too, so the code stays usable.
+      const account = await db.transaction(async (tx) => {
+        const created = await createAccountRow(
+          ctx,
+          {
+            name: args.name,
+            email: args.email,
+            password: args.password,
+            invitedByName: invite.createdByName,
+            householdId: invite.householdId,
+            role: "member",
+            emailVerified: true,
+          },
+          tx,
+        );
+        const consumed = await tx
+          .update(schema.invites)
+          .set({
+            status: "accepted",
+            acceptedByName: created.name,
+            acceptedByEmail: created.email,
+            acceptedAt: new Date(),
+          })
+          .where(and(eq(schema.invites.id, invite.id), eq(schema.invites.status, "pending")))
+          .returning({ id: schema.invites.id });
+        if (!consumed[0]) {
+          throw new Error("This invite expired — ask for a new one.");
+        }
+        await consumeVerifiedEmail(ctx, email, tx);
+        return created;
       });
-      await db
-        .update(schema.invites)
-        .set({
-          status: "accepted",
-          acceptedByName: account.name,
-          acceptedByEmail: account.email,
-          acceptedAt: new Date(),
-        })
-        .where(eq(schema.invites.id, invite.id));
-      await consumeVerifiedEmail(ctx, email);
       ctx.invalidateQueries();
       return account;
     },
