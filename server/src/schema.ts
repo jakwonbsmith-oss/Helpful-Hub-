@@ -318,11 +318,14 @@ export const autoTasks = sqliteTable("auto_tasks", {
 });
 
 /** One row per person who can log in to a household's hub. Multiple people
-    each have their own login (name + email + salted password hash — the plain
-    password is never stored). The first account in a household is its owner;
-    accounts created by joining with an invite code record who invited
-    them in invitedByName. Accounts in different households never see each
-    other's hub — the hub's data is split per household. */
+    each have their own login (name + email + bcrypt password hash — the
+    salt is embedded in the hash and the plain password is never stored;
+    older rows hold a legacy SHA-256 hash until their owner signs in
+    again, when the row is upgraded to bcrypt). The first account in a
+    household is its owner; accounts created by joining with an invite
+    code record who invited them in invitedByName. Accounts in different
+    households never see each other's hub — the hub's data is split per
+    household. */
 export const accounts = sqliteTable("accounts", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   householdId: integer("household_id").notNull(),
@@ -352,8 +355,10 @@ export const accounts = sqliteTable("accounts", {
 /** One row per invite into a household — the invite loop. A signed-in person
     creates an invite and shares its code; the invited person enters the
     code on the sign-in page, creates their own login in the inviter's
-    household, and the invite is marked accepted. They can then create
-    invites of their own, so the loop continues person to person. */
+    household, and the invite is marked accepted. Codes are valid for
+    24 hours from creation, then stop working (see INVITE_TTL_MS).
+    They can then create invites of their own, so the loop continues
+    person to person. */
 export const invites = sqliteTable("invites", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   householdId: integer("household_id").notNull(),
