@@ -343,7 +343,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
       await api.requestEmailVerification({ email: email.trim() });
       setVerifyBusy(false);
       setVerifyStep("code");
-      setVerifyNote(`Code sent — check ${email.trim()} for your 6-digit code. It expires in 15 minutes. If you don't see it, check your spam folder.`);
+      setVerifyNote(`Code sent. Check ${email.trim()} for your 6-digit code. It expires in 15 minutes. If you don't see it, check your spam folder.`);
       setVerifyCooldown(60);
     } catch (err) {
       setVerifyBusy(false);
@@ -420,7 +420,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
       await api.requestPasswordReset({ email: resetEmail.trim() });
       setResetBusy(false);
       setResetStep("code");
-      setResetNote(`Code sent — check ${resetEmail.trim()} for your 6-digit code. It expires in 15 minutes. If you don't see it, check your spam folder.`);
+      setResetNote(`Code sent. Check ${resetEmail.trim()} for your 6-digit code. It expires in 15 minutes. If you don't see it, check your spam folder.`);
       setResendCooldown(60);
     } catch (err) {
       setResetBusy(false);
@@ -530,7 +530,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
         householdName: null,
         inviteeName: null,
         inviteeEmail: null,
-        message: "Enter the invite code first — it looks like HUB-K7M2QX.",
+        message: "Enter the invite code first. It looks like HUB-K7M2QX.",
       });
       return;
     }
@@ -579,7 +579,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
       await api.requestEmailVerification({ email: joinEmail.trim() });
       setJoinBusy(false);
       setJoinVerifyStep("code");
-      setJoinVerifyNote(`Code sent — check ${joinEmail.trim()} for your 6-digit code. It expires in 15 minutes. If you don't see it, check your spam folder.`);
+      setJoinVerifyNote(`Code sent. Check ${joinEmail.trim()} for your 6-digit code. It expires in 15 minutes. If you don't see it, check your spam folder.`);
       setJoinVerifyCooldown(60);
     } catch (err) {
       setJoinBusy(false);
@@ -654,7 +654,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
             </span>
             <h1 className="mt-3 text-2xl font-black">Want to sign in with your fingerprint next time?</h1>
             <p className="mt-1 font-semibold text-[var(--dim)]">
-              Set it up now and your fingerprint or face signs you in on this device — no password
+              Set it up now and your fingerprint or face signs you in on this device, no password
               to type. Your password still works too.
             </p>
             {offerError ? <p className="mt-3 text-sm font-bold text-red-400" role="alert">{offerError}</p> : null}
@@ -793,7 +793,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
             ) : (
               <>
                 <p className="mt-4 rounded-xl bg-[var(--surface-2)] px-3 py-2.5 font-bold" role="status">
-                  Password reset — sign in with your new password.
+                  Password reset. Sign in with your new password.
                 </p>
                 <button
                   type="button"
@@ -821,7 +821,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
             <h1 className="text-2xl font-black">Join your hub</h1>
             <p className="mt-1 font-semibold text-[var(--dim)]">
               Someone invited you to their Helpful Hub. Enter the invite code they shared, then
-              create your own login — you&apos;ll join their hub and see the same shared hub they do.
+              create your own login. You&apos;ll join their hub and see the same shared hub they do.
             </p>
 
             <form onSubmit={checkJoinCode} className="mt-5 flex gap-2" noValidate>
@@ -988,7 +988,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
             ) : null}
 
             <p className="mt-5 text-center font-semibold text-[var(--dim)]">
-              Once you&apos;re in, you can invite the next person — that&apos;s how the hub
+              Once you&apos;re in, you can invite the next person. That&apos;s how the hub
               grows, one invite at a time.
             </p>
 
@@ -1008,7 +1008,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
             <p className="mt-1 font-black text-[var(--accent)]">Your life in one place</p>
             <p className="mt-1 font-semibold text-[var(--dim)]">
               {creating
-                ? "Create your own login and start a brand-new hub for your household — your bills, calendar, lists, and everything else start empty. We'll email you a 6-digit code to verify your address. If someone already invited you to their hub, join with an invite code instead."
+                ? "Create your own login and start a brand-new hub for your household. Your bills, calendar, lists, and everything else start empty. We'll email you a 6-digit code to verify your address. If someone already invited you to their hub, join with an invite code instead."
                 : "Sign in with your own login to open your hub. Everyone in your household signs in with their own email and password, and you all see the same saved hub."}
             </p>
             {!creating ? (
@@ -1218,7 +1218,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
             )}
 
             <p className="mt-5 text-center text-sm font-semibold text-[var(--dim)]">
-              Each person signs in with their own account, kept on the Helpful Hub server — and the
+              Each person signs in with their own account, kept on the Helpful Hub server, and the
               hub itself (bills, calendar, lists, all of it) is shared, so it&apos;s still here for
               everyone when you come back.
             </p>
