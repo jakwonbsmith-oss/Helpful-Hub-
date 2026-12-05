@@ -182,6 +182,12 @@ Bun.serve({
       }
     }
 
+    // Public privacy policy: /privacy serves the static policy page
+    // (client/public/privacy.html, copied to dist by the build).
+    if (req.method === "GET" && url.pathname === "/privacy") {
+      return new Response(Bun.file(path.join(distDir, "privacy.html")));
+    }
+
     let filePath = path.join(distDir, url.pathname === "/" ? "index.html" : url.pathname);
     if (existsSync(filePath) && !filePath.endsWith("/")) {
       return new Response(Bun.file(filePath));
