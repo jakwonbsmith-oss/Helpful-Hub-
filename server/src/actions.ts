@@ -537,6 +537,17 @@ const billPaymentOut = z.object({
   dueKey: z.string().nullable(),
 });
 
+const billSharePaymentOut = z.object({
+  id: z.number(),
+  billId: z.number(),
+  monthKey: z.string(),
+  /** YYYY-MM-DD (Chicago) the share was marked paid. */
+  paidDate: z.string(),
+  /** YYYY-MM-DD of the occurrence the share was paid for; null on legacy rows. */
+  dueKey: z.string().nullable(),
+  memberId: z.number(),
+});
+
 const reminderOut = z.object({
   id: z.number(),
   itemType: z.enum(["event", "chore", "bill", "meal"]),
@@ -935,6 +946,7 @@ const hubResponse = z.object({
   categoryCaps: z.array(capOut),
   bills: z.array(billOut),
   billPayments: z.array(billPaymentOut),
+  billSharePayments: z.array(billSharePaymentOut),
   weatherLocation: z.string().nullable(),
   reminders: z.array(reminderOut),
   reminderDismissals: z.array(reminderDismissalOut),
@@ -1097,6 +1109,34 @@ async function saveBillSplits(
   }
 }
 
+// Each member's percent share of a bill: the bill's split rows when it
+// has them, otherwise an equal split among the household's members. A
+// member with no row on a split bill pays 0% and is left out.
+async function billSharePercents(
+  ctx: Ctx,
+  billId: number,
+): Promise<{ memberId: number; percent: number }[]> {
+  const db = ctx.db<typeof schema>();
+  const [splitRows, memberRows] = await Promise.all([
+    db.select().from(schema.billSplits).where(eq(schema.billSplits.billId, billId)),
+    db
+      .select({ id: schema.familyMembers.id })
+      .from(schema.familyMembers)
+      .where(eq(schema.familyMembers.householdId, hid(ctx)))
+      .orderBy(asc(schema.familyMembers.id)),
+  ]);
+  if (splitRows.length > 0) {
+    return splitRows
+      .filter((s) => s.percent > 0)
+      .map((s) => ({ memberId: s.memberId, percent: s.percent }));
+  }
+  const n = memberRows.length;
+  if (n === 0) return [];
+  const base = Math.floor(100 / n);
+  const remainder = 100 - base * n;
+  return memberRows.map((m, i) => ({ memberId: m.id, percent: base + (i < remainder ? 1 : 0) }));
+}
+
 async function deleteRemindersFor(ctx: Ctx, itemType: string, itemKey: string) {
   const db = ctx.db<typeof schema>();
   const h = hid(ctx);
@@ -1202,7 +1242,7 @@ export const Actions = {
     response: hubResponse,
     async handler(ctx): Promise<z.infer<typeof hubResponse>> {
       const db = ctx.db<typeof schema>();
-      const [members, events, meals, chores, lists, items, expenses, budget, caps, bills, payments, weatherLoc, reminderRows, dismissalRows, vehicleRows, autoTaskRows, householdNameRows, homeLayoutRows, tipJarRows, contactRows, tipJarHiddenRows, accountRows, inviteRows, householdRows, googleConnectionRows, googleEventRows, stockPickRows, stockAlertRows, hubActivityRows, attendeeRows, billSplitRows] =
+      const [members, events, meals, chores, lists, items, expenses, budget, caps, bills, payments, weatherLoc, reminderRows, dismissalRows, vehicleRows, autoTaskRows, householdNameRows, homeLayoutRows, tipJarRows, contactRows, tipJarHiddenRows, accountRows, inviteRows, householdRows, googleConnectionRows, googleEventRows, stockPickRows, stockAlertRows, hubActivityRows, attendeeRows, billSplitRows, sharePayments] =
         await Promise.all([
           db.select().from(schema.familyMembers).where(eq(schema.familyMembers.householdId, hid(ctx))).orderBy(asc(schema.familyMembers.id)),
           db.select().from(schema.events).where(eq(schema.events.householdId, hid(ctx))).orderBy(asc(schema.events.date), asc(schema.events.time)),
@@ -1286,6 +1326,7 @@ export const Actions = {
             .from(schema.billSplits)
             .innerJoin(schema.bills, eq(schema.bills.id, schema.billSplits.billId))
             .where(eq(schema.bills.householdId, hid(ctx))),
+          db.select().from(schema.billSharePayments).where(eq(schema.billSharePayments.householdId, hid(ctx))).orderBy(asc(schema.billSharePayments.id)),
         ]);
       // Kid Safe View (see setKidFlag): a kid only ever sees their own
       // day and their own chores. The client hides the tabs and cards
@@ -1313,6 +1354,7 @@ export const Actions = {
       const visibleCaps = isKidCaller ? [] : caps;
       const visibleBills = isKidCaller ? [] : bills;
       const visiblePayments = isKidCaller ? [] : payments;
+      const visibleSharePayments = isKidCaller ? [] : sharePayments;
       const visibleReminders = isKidCaller ? [] : reminderRows;
       const visibleDismissals = isKidCaller ? [] : dismissalRows;
       const visibleVehicles = isKidCaller ? [] : vehicleRows;
@@ -1436,6 +1478,14 @@ export const Actions = {
           monthKey: p.monthKey,
           paidDate: googleCal.chicagoParts(p.createdAt).dateKey,
           dueKey: p.dueKey ?? null,
+        })),
+        billSharePayments: visibleSharePayments.map((p) => ({
+          id: p.id,
+          billId: p.billId,
+          monthKey: p.monthKey,
+          paidDate: googleCal.chicagoParts(p.createdAt).dateKey,
+          dueKey: p.dueKey ?? null,
+          memberId: p.memberId,
         })),
         weatherLocation,
         reminders: visibleReminders
@@ -2620,6 +2670,7 @@ export const Actions = {
         await tx.delete(schema.expenses).where(eq(schema.expenses.householdId, householdId));
         await tx.delete(schema.categoryCaps).where(eq(schema.categoryCaps.householdId, householdId));
         await tx.delete(schema.billPayments).where(eq(schema.billPayments.householdId, householdId));
+        await tx.delete(schema.billSharePayments).where(eq(schema.billSharePayments.householdId, householdId));
         // Split rows have no household column of their own — clear
         // the ones on this hub's bills before the bills go.
         const householdBillRows = await tx
@@ -3959,6 +4010,7 @@ export const Actions = {
       const existing = await db.select().from(schema.bills).where(and(eq(schema.bills.householdId, hid(ctx)), eq(schema.bills.id, args.id)));
       await deleteRemindersFor(ctx, "bill", String(args.id));
       await db.delete(schema.billPayments).where(and(eq(schema.billPayments.householdId, hid(ctx)), eq(schema.billPayments.billId, args.id)));
+      await db.delete(schema.billSharePayments).where(eq(schema.billSharePayments.billId, args.id));
       await db.delete(schema.billSplits).where(eq(schema.billSplits.billId, args.id));
       await db.delete(schema.bills).where(and(eq(schema.bills.householdId, hid(ctx)), eq(schema.bills.id, args.id)));
       ctx.invalidateQueries();
@@ -4030,6 +4082,127 @@ export const Actions = {
             ),
           ),
         );
+      // Marking the whole occurrence unpaid puts every share back to
+      // owed too, so the calendar amount goes back to the full bill.
+      await db
+        .delete(schema.billSharePayments)
+        .where(
+          and(eq(schema.billSharePayments.householdId, hid(ctx)),
+            eq(schema.billSharePayments.billId, args.billId),
+            or(
+              eq(schema.billSharePayments.dueKey, args.dueKey),
+              and(eq(schema.billSharePayments.monthKey, monthKey), isNull(schema.billSharePayments.dueKey)),
+            ),
+          ),
+        );
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  markBillSharePaid: defineAction({
+    description:
+      "Marks one member's share of one occurrence of a shared bill as paid (dueKey is YYYY-MM-DD of the occurrence). The calendar amount for the occurrence drops by that share. When every share with an amount above 0 is paid, the whole occurrence is recorded paid, so the bill moves to its paid date like any other paid bill.",
+    request: z.object({
+      billId: z.number().int().positive(),
+      dueKey: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "dueKey must be YYYY-MM-DD"),
+      memberId: z.number().int().positive(),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
+      const db = ctx.db<typeof schema>();
+      await requireRowInHousehold(ctx, schema.bills, args.billId, "That bill");
+      await requireRowInHousehold(ctx, schema.familyMembers, args.memberId, "That family member");
+      const monthKey = args.dueKey.slice(0, 7);
+      const shareWhere = and(
+        eq(schema.billSharePayments.householdId, hid(ctx)),
+        eq(schema.billSharePayments.billId, args.billId),
+        or(
+          eq(schema.billSharePayments.dueKey, args.dueKey),
+          and(eq(schema.billSharePayments.monthKey, monthKey), isNull(schema.billSharePayments.dueKey)),
+        ),
+      );
+      const existing = await db
+        .select()
+        .from(schema.billSharePayments)
+        .where(and(shareWhere, eq(schema.billSharePayments.memberId, args.memberId)));
+      if (!existing[0]) {
+        await db
+          .insert(schema.billSharePayments)
+          .values({ householdId: hid(ctx), billId: args.billId, monthKey, dueKey: args.dueKey, memberId: args.memberId });
+      }
+      // Every share paid means the whole occurrence is paid — record it
+      // so the bill moves to its paid date and stops counting anywhere.
+      const shares = await billSharePercents(ctx, args.billId);
+      const paidRows = await db.select().from(schema.billSharePayments).where(shareWhere);
+      const paidMemberIds = new Set(paidRows.map((r) => r.memberId));
+      if (shares.length > 0 && shares.every((s) => paidMemberIds.has(s.memberId))) {
+        const wholePaid = await db
+          .select()
+          .from(schema.billPayments)
+          .where(
+            and(eq(schema.billPayments.householdId, hid(ctx)),
+              eq(schema.billPayments.billId, args.billId),
+              or(
+                eq(schema.billPayments.dueKey, args.dueKey),
+                and(eq(schema.billPayments.monthKey, monthKey), isNull(schema.billPayments.dueKey)),
+              ),
+            ),
+          );
+        if (!wholePaid[0]) {
+          await db
+            .insert(schema.billPayments)
+            .values({ householdId: hid(ctx), billId: args.billId, monthKey, dueKey: args.dueKey });
+        }
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  markBillShareUnpaid: defineAction({
+    description:
+      "Undoes one member's paid share of one bill occurrence, so the share shows as owed again and the calendar amount goes back up. The whole occurrence stops counting as paid too, so it moves back to its due date.",
+    request: z.object({
+      billId: z.number().int().positive(),
+      dueKey: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "dueKey must be YYYY-MM-DD"),
+      memberId: z.number().int().positive(),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
+      const db = ctx.db<typeof schema>();
+      await requireRowInHousehold(ctx, schema.bills, args.billId, "That bill");
+      const monthKey = args.dueKey.slice(0, 7);
+      const shareWhere = and(
+        eq(schema.billSharePayments.householdId, hid(ctx)),
+        eq(schema.billSharePayments.billId, args.billId),
+        eq(schema.billSharePayments.memberId, args.memberId),
+        or(
+          eq(schema.billSharePayments.dueKey, args.dueKey),
+          and(eq(schema.billSharePayments.monthKey, monthKey), isNull(schema.billSharePayments.dueKey)),
+        ),
+      );
+      // Only touch the whole-bill paid mark when a share was actually
+      // paid — un-paying a share that was never paid changes nothing.
+      const existing = await db.select().from(schema.billSharePayments).where(shareWhere);
+      if (existing[0]) {
+        await db.delete(schema.billSharePayments).where(shareWhere);
+        // A share is owed again, so the occurrence is not paid in full
+        // any more — the paid mark goes with it and the amount goes back up.
+        await db
+          .delete(schema.billPayments)
+          .where(
+            and(eq(schema.billPayments.householdId, hid(ctx)),
+              eq(schema.billPayments.billId, args.billId),
+              or(
+                eq(schema.billPayments.dueKey, args.dueKey),
+                and(eq(schema.billPayments.monthKey, monthKey), isNull(schema.billPayments.dueKey)),
+              ),
+            ),
+          );
+      }
       ctx.invalidateQueries();
       return { ok: true };
     },
