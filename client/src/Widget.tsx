@@ -1,11 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { CloudSun, Home, ListChecks, Receipt, UtensilsCrossed } from "lucide-react";
+import { CalendarDays, CloudSun, Home, ListChecks, Receipt, UtensilsCrossed } from "lucide-react";
 import { api } from "./api";
 import {
 MEAL_SLOTS,
 displayEventsOnDay,
 formatDayShort,
 formatTime,
+holidayKindLabel,
+holidaysOnDay,
 money,
 reminderOccurrences,
 todayKey,
@@ -58,6 +60,15 @@ export function Widget() {
         .map((d) => d.event)
         .sort((a, b) => (a.time ?? "").localeCompare(b.time ?? ""))
     : [];
+  // Holidays and daylight-saving changes are computed, not stored —
+  // they show as read-only all-day rows, never as events.
+  const todayHolidays = holidaysOnDay(today);
+  const holidaySectionLabel =
+    todayHolidays.length > 1
+      ? "Holidays"
+      : todayHolidays[0]?.kind === "dst"
+        ? "Daylight Saving"
+        : "Holiday";
   const nowTime = new Date();
   const nowStr = `${String(nowTime.getHours()).padStart(2, "0")}:${String(nowTime.getMinutes()).padStart(2, "0")}`;
   const nextEvent =
@@ -140,6 +151,16 @@ export function Widget() {
                   {dayEvents.length === 1 ? "" : "s"} today
                 </p>
               </div>
+            ) : todayHolidays.length > 0 ? (
+              <div className="min-w-0">
+                <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">
+                  {holidaySectionLabel}
+                </p>
+                <p className="truncate text-base leading-snug font-black">
+                  {todayHolidays.map((h) => h.name).join(" · ")}
+                </p>
+                <p className="text-sm font-bold text-[var(--dim)] tnum">All day</p>
+              </div>
             ) : (
               <p className="text-base leading-snug font-black">
                 Nothing on the calendar today
@@ -164,10 +185,22 @@ export function Widget() {
           </>
         ) : (
           <>
-            {dayEvents.length === 0 ? (
+            {dayEvents.length === 0 && todayHolidays.length === 0 ? (
               <p className="font-black">Nothing on the calendar today</p>
             ) : (
               <ul className="flex flex-col gap-1.5">
+                {todayHolidays.map((h) => (
+                  <li
+                    key={`h-${h.dateKey}-${h.name}`}
+                    className="flex items-center gap-2 rounded-xl bg-[var(--surface-2)] px-2.5 py-1.5"
+                  >
+                    <CalendarDays size={14} className="shrink-0 text-[var(--accent)]" />
+                    <span className="min-w-0 flex-1 truncate text-sm font-bold">{h.name}</span>
+                    <span className="shrink-0 text-xs font-bold text-[var(--dim)]">
+                      {holidayKindLabel(h.kind)}
+                    </span>
+                  </li>
+                ))}
                 {dayEvents.slice(0, size === "large" ? 5 : 3).map((e) => (
                   <li
                     key={e.id}
