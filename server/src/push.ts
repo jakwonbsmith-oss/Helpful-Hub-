@@ -387,7 +387,12 @@ function offsetLabel(minutes: number): string {
   return REMINDER_OFFSET_LABELS[minutes] ?? `${minutes} min before`;
 }
 
-export type DuePushItem = PushPayload & { key: string };
+export type DuePushItem = PushPayload & {
+  key: string;
+  /** What the push is about — the sweep skips bill pushes for Kid
+      logins (kids never see bills, so they never get bill pushes). */
+  kind: "bill" | "event" | "chore" | "meal" | "auto";
+};
 
 type HubRows = {
   reminders: any[];
@@ -433,6 +438,7 @@ export function collectDuePushItems(rows: HubRows, now: Date = new Date()): DueP
       const key = `reminder-${r.id}-${occurrenceKey}`;
       out.push({
         key,
+        kind: r.itemType,
         title: `Reminder: ${title}`,
         body: `${kindLabel} due ${allDayItem ? `${formatDueDay(dueKey)} · All day` : formatDue(dueKey, dueMinutes, todayKey)} — ${offsetLabel(r.offsetMinutes)}`,
         tag: key,
@@ -489,7 +495,7 @@ export function collectDuePushItems(rows: HubRows, now: Date = new Date()): DueP
 
   // Past due: unpaid bills, unfinished chores, open auto service past
   // their due date — once per day per item (the date is in the key).
-  const pastDue: { kind: string; kindLabel: string; key: string; title: string; dueKey: string; daysOverdue: number }[] = [];
+  const pastDue: { kind: "bill" | "chore" | "auto"; kindLabel: string; key: string; title: string; dueKey: string; daysOverdue: number }[] = [];
   for (const occ of unpaidDueOccurrences(rows.bills, rows.billPayments, todayKey)) {
     if (!occ.overdue) continue;
     pastDue.push({
@@ -528,6 +534,7 @@ export function collectDuePushItems(rows: HubRows, now: Date = new Date()): DueP
     const key = `pastdue-${item.key}-${todayKey}`;
     out.push({
       key,
+      kind: item.kind,
       title: `Past due: ${item.title}`,
       body: `${item.kindLabel} was due ${formatDueDay(item.dueKey)} · ${item.daysOverdue} day${item.daysOverdue === 1 ? "" : "s"} overdue`,
       tag: key,
@@ -581,6 +588,7 @@ async function checkStockPriceAlerts(
     .select({
       alert: schema.stockAlerts,
       accountId: schema.accounts.id,
+      isKid: schema.accounts.isKid,
     })
     .from(schema.stockAlerts)
     .innerJoin(schema.accounts, eq(schema.accounts.id, schema.stockAlerts.accountId))
@@ -613,6 +621,9 @@ async function checkStockPriceAlerts(
     subsByAccount.set(sub.accountId, list);
   }
   for (const row of alerts) {
+    // Kid Safe View: kids can't set price alerts, and a login marked
+    // kid after setting one stops getting them.
+    if (row.isKid === 1) continue;
     const currentCents = prices.get(String(row.alert.symbol));
     if (currentCents == null) continue;
     if (!alertCrossed(row.alert.direction, currentCents, row.alert.targetPriceCents)) continue;
@@ -733,6 +744,8 @@ export async function notifyHubAdd(
     const subs = await db
       .select({
         id: schema.pushSubscriptions.id,
+        accountId: schema.pushSubscriptions.accountId,
+        isKid: schema.accounts.isKid,
         endpoint: schema.pushSubscriptions.endpoint,
         p256dh: schema.pushSubscriptions.p256dh,
         auth: schema.pushSubscriptions.auth,
@@ -750,6 +763,8 @@ export async function notifyHubAdd(
     const payload: PushPayload = { title, body, tag };
     await Promise.all(
       subs.map(async (sub: any) => {
+        // Kid Safe View: no "someone added a bill" pushes for kids.
+        if (item.kind === "bill" && sub.isKid === 1) return;
         try {
           await send(sub, payload);
           out.sent++;
@@ -802,6 +817,8 @@ export async function runPushCheck(
     const subs = await db
       .select({
         id: schema.pushSubscriptions.id,
+        accountId: schema.pushSubscriptions.accountId,
+        isKid: schema.accounts.isKid,
         endpoint: schema.pushSubscriptions.endpoint,
         p256dh: schema.pushSubscriptions.p256dh,
         auth: schema.pushSubscriptions.auth,
@@ -817,6 +834,10 @@ export async function runPushCheck(
       let delivered = 0;
       for (const sub of subs) {
         if (dead.has(sub.id)) continue;
+        // Kid Safe View: kids never get bill pushes — a bill is
+        // financial, and the kid view hides bills entirely. Their own
+        // chore/event/meal pushes still go through.
+        if (item.kind === "bill" && sub.isKid === 1) continue;
         try {
           await send(sub, { title: item.title, body: item.body, tag: item.tag });
           delivered++;
