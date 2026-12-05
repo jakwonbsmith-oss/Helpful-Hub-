@@ -4981,7 +4981,7 @@ function InviteManager({
                 <span className="flex flex-wrap items-center gap-1.5 font-black">
                   <span className="truncate">{a.name}</span>
                   {a.role === "owner" ? <span className="rounded-full bg-[var(--accent)]/15 px-2 py-0.5 text-[11px] font-black text-[var(--accent)]">Owner</span> : null}
-                  {a.isKid ? <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-black text-amber-400">Kid</span> : null}
+                  {a.isKid ? <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-black text-amber-400">Child</span> : null}
                   {myAccount && a.id === myAccount.id ? <span className="rounded-full bg-teal-500/15 px-2 py-0.5 text-[11px] font-black text-teal-400">You</span> : null}
                 </span>
                 <span className="block truncate text-sm font-semibold text-[var(--dim)]">
@@ -5012,13 +5012,13 @@ function InviteManager({
                     <button
                       type="button"
                       aria-pressed={a.isKid}
-                      aria-label={a.isKid ? `Unmark ${a.name} as a kid` : `Mark ${a.name} as a kid`}
-                      title={a.isKid ? "Kid — tap to unmark" : "Mark as a kid"}
+                      aria-label={a.isKid ? `Unmark ${a.name} as a child` : `Mark ${a.name} as a child`}
+                      title={a.isKid ? "Child — tap to unmark" : "Mark as a child"}
                       disabled={setKidFlag.isPending}
                       onClick={() => setKidFlag.mutate({ id: a.id, isKid: !a.isKid, memberId: a.isKid ? null : (a.memberId ?? null) })}
                       className={`rounded-full px-3 py-1.5 text-sm font-black disabled:opacity-50 ${a.isKid ? "bg-amber-500 text-white" : "bg-[var(--surface)] text-[var(--dim)]"}`}
                     >
-                      Kid
+                      Child
                     </button>
                   ) : null}
                   <button type="button" aria-label={`Remove ${a.name}'s login`} onClick={() => { setConfirmingRemoveId(a.id); setInviteError(""); }} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--surface)] text-[var(--dim)]">
@@ -5049,7 +5049,7 @@ function InviteManager({
                 </div>
                 <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
                   {a.memberId == null
-                    ? "Not linked yet. This login sees an empty kid view until you link them to someone in the family."
+                    ? "Not linked yet. This login sees an empty child view until you link them to someone in the family."
                     : "They see only this person's chores and events. No bills, budget, or settings."}
                 </p>
                 <form
