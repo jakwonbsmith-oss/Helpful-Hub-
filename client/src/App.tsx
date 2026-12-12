@@ -1501,13 +1501,26 @@ function CalendarTab({
 
 function ListCard({ list }: { list: HubList }) {
   const [draft, setDraft] = useState("");
+  const [draftCategoryId, setDraftCategoryId] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState(false);
-  const addItem = useHubMutation((args: { listId: number; text: string }) => api.addListItem(args));
+  const [addingCategory, setAddingCategory] = useState(false);
+  const [categoryDraft, setCategoryDraft] = useState("");
+  const [renamingId, setRenamingId] = useState<number | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [confirmingCategoryId, setConfirmingCategoryId] = useState<number | null>(null);
+  const [movingItemId, setMovingItemId] = useState<number | null>(null);
+  const draftInputRef = useRef<HTMLInputElement | null>(null);
+  const addItem = useHubMutation((args: { listId: number; text: string; categoryId: number | null }) => api.addListItem(args));
   const toggleItem = useHubMutation((args: { id: number; done: boolean }) => api.toggleListItem(args));
   const deleteItem = useHubMutation((args: { id: number }) => api.deleteListItem(args));
   const deleteList = useHubMutation((args: { id: number }) => api.deleteList(args));
+  const addCategory = useHubMutation((args: { listId: number; name: string }) => api.addListCategory(args));
+  const renameCategory = useHubMutation((args: { id: number; name: string }) => api.renameListCategory(args));
+  const deleteCategory = useHubMutation((args: { id: number }) => api.deleteListCategory(args));
+  const setItemCategory = useHubMutation((args: { id: number; categoryId: number | null }) => api.setListItemCategory(args));
   const open = list.items.filter((i) => !i.done).length;
+  const hasCategories = list.categories.length > 0;
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -1516,8 +1529,85 @@ function ListCard({ list }: { list: HubList }) {
       return;
     }
     setError("");
-    addItem.mutate({ listId: list.id, text: draft.trim() }, { onSuccess: () => setDraft("") });
+    addItem.mutate(
+      { listId: list.id, text: draft.trim(), categoryId: draftCategoryId },
+      { onSuccess: () => setDraft("") },
+    );
   };
+
+  const submitCategory = (e: FormEvent) => {
+    e.preventDefault();
+    if (!categoryDraft.trim()) return;
+    addCategory.mutate(
+      { listId: list.id, name: categoryDraft.trim() },
+      {
+        onSuccess: () => {
+          setCategoryDraft("");
+          setAddingCategory(false);
+        },
+      },
+    );
+  };
+
+  const itemRow = (i: HubList["items"][number]) => (
+    <li key={i.id} className="rounded-2xl bg-[var(--surface-2)] px-3 py-2">
+      <div className="flex items-center gap-3">
+        <CheckButton
+          done={i.done}
+          label={`Mark "${i.text}" ${i.done ? "not bought" : "bought"}`}
+          onToggle={() => toggleItem.mutate({ id: i.id, done: !i.done })}
+        />
+        <button
+          type="button"
+          onClick={() => setMovingItemId(movingItemId === i.id ? null : i.id)}
+          aria-expanded={movingItemId === i.id}
+          className={`min-w-0 flex-1 truncate text-left font-bold ${i.done ? "text-[var(--dim)] line-through" : ""}`}
+        >
+          {i.text}
+        </button>
+        <button
+          type="button"
+          aria-label={`Remove item ${i.text}`}
+          onClick={() => deleteItem.mutate({ id: i.id })}
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[var(--dim)]"
+        >
+          <X size={16} />
+        </button>
+      </div>
+      {movingItemId === i.id && hasCategories ? (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-10">
+          <span className="text-xs font-black text-[var(--dim)] uppercase">Move to</span>
+          <button
+            type="button"
+            onClick={() => {
+              setItemCategory.mutate({ id: i.id, categoryId: null });
+              setMovingItemId(null);
+            }}
+            className={`rounded-full px-2.5 py-1 text-xs font-black ${i.categoryId == null ? "bg-[var(--accent)] text-white" : "bg-[var(--surface)]"}`}
+          >
+            No category
+          </button>
+          {list.categories.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              onClick={() => {
+                setItemCategory.mutate({ id: i.id, categoryId: c.id });
+                setMovingItemId(null);
+              }}
+              className={`rounded-full px-2.5 py-1 text-xs font-black ${i.categoryId === c.id ? "bg-[var(--accent)] text-white" : "bg-[var(--surface)]"}`}
+            >
+              {c.name}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </li>
+  );
+
+  const uncategorized = list.items.filter(
+    (i) => i.categoryId == null || !list.categories.some((c) => c.id === i.categoryId),
+  );
 
   return (
     <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
@@ -1556,46 +1646,175 @@ function ListCard({ list }: { list: HubList }) {
           )}
         </div>
       </div>
-      {list.items.length === 0 ? (
+
+      {list.items.length === 0 && !hasCategories ? (
         <p className="mb-3 text-[var(--dim)]">This list is empty. Add the first item below.</p>
-      ) : (
-        <ul className="mb-3 flex flex-col gap-2">
-          {list.items.map((i) => (
-            <li key={i.id} className="flex items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2">
-              <CheckButton
-                done={i.done}
-                label={`Mark "${i.text}" ${i.done ? "not bought" : "bought"}`}
-                onToggle={() => toggleItem.mutate({ id: i.id, done: !i.done })}
-              />
-              <span className={`min-w-0 flex-1 truncate font-bold ${i.done ? "text-[var(--dim)] line-through" : ""}`}>
-                {i.text}
-              </span>
-              <button
-                type="button"
-                aria-label={`Remove item ${i.text}`}
-                onClick={() => deleteItem.mutate({ id: i.id })}
-                className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[var(--dim)]"
-              >
-                <X size={16} />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      ) : null}
+
+      {uncategorized.length > 0 ? (
+        <ul className="mb-3 flex flex-col gap-2">{uncategorized.map(itemRow)}</ul>
+      ) : null}
+
+      {list.categories.map((c) => {
+        const items = list.items.filter((i) => i.categoryId === c.id);
+        return (
+          <div key={c.id} className="mb-3">
+            <div className="mb-2 flex items-center gap-2 rounded-xl bg-[var(--accent)]/15 px-3 py-2">
+              {renamingId === c.id ? (
+                <form
+                  className="flex min-w-0 flex-1 gap-1"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!renameDraft.trim()) return;
+                    renameCategory.mutate(
+                      { id: c.id, name: renameDraft.trim() },
+                      { onSuccess: () => setRenamingId(null) },
+                    );
+                  }}
+                >
+                  <input
+                    aria-label={`Rename category ${c.name}`}
+                    value={renameDraft}
+                    onChange={(e) => setRenameDraft(e.target.value)}
+                    className={`${inputCls} py-1`}
+                    autoFocus
+                  />
+                  <button type="submit" className="shrink-0 rounded-lg bg-[var(--accent)] px-3 text-sm font-black text-white">
+                    Save
+                  </button>
+                </form>
+              ) : (
+                <>
+                  <h3 className="min-w-0 flex-1 truncate text-sm font-black tracking-wide uppercase">
+                    {c.name}
+                  </h3>
+                  {confirmingCategoryId === c.id ? (
+                    <span className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          deleteCategory.mutate({ id: c.id });
+                          setConfirmingCategoryId(null);
+                        }}
+                        className="rounded-full bg-red-600 px-2.5 py-1 text-xs font-black text-white"
+                      >
+                        Remove section
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmingCategoryId(null)}
+                        className="rounded-full bg-[var(--surface)] px-2.5 py-1 text-xs font-bold"
+                      >
+                        Keep
+                      </button>
+                    </span>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        aria-label={`Rename category ${c.name}`}
+                        onClick={() => {
+                          setRenamingId(c.id);
+                          setRenameDraft(c.name);
+                        }}
+                        className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[var(--dim)]"
+                      >
+                        <Pencil size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Remove category ${c.name}`}
+                        onClick={() => setConfirmingCategoryId(c.id)}
+                        className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[var(--dim)]"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Add item to ${c.name}`}
+                        onClick={() => {
+                          setDraftCategoryId(c.id);
+                          draftInputRef.current?.focus();
+                        }}
+                        className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--accent)] text-white"
+                      >
+                        <Plus size={16} strokeWidth={3} />
+                      </button>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+            {items.length > 0 ? (
+              <ul className="flex flex-col gap-2">{items.map(itemRow)}</ul>
+            ) : (
+              <p className="px-1 text-sm font-semibold text-[var(--dim)]">Nothing here yet.</p>
+            )}
+          </div>
+        );
+      })}
+
       <form onSubmit={submit} className="flex gap-2">
         <input
           {...FIELDS.addListItem.text}
+          ref={draftInputRef}
           aria-label={`Add item to ${list.name}`}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           placeholder="Add an item…"
           className={inputCls}
         />
+        {hasCategories ? (
+          <select
+            aria-label="Category for new item"
+            value={draftCategoryId ?? ""}
+            onChange={(e) => setDraftCategoryId(e.target.value ? Number(e.target.value) : null)}
+            className="w-32 shrink-0 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-2 font-bold"
+          >
+            <option value="">No category</option>
+            {list.categories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        ) : null}
         <button type="submit" className="shrink-0 rounded-xl bg-[var(--accent)] px-4 font-black text-white">
           Add
         </button>
       </form>
       {error ? <p className="mt-2 text-sm font-bold text-red-400">{error}</p> : null}
+
+      {addingCategory ? (
+        <form onSubmit={submitCategory} className="mt-2 flex gap-2">
+          <input
+            aria-label={`New category name for ${list.name}`}
+            value={categoryDraft}
+            onChange={(e) => setCategoryDraft(e.target.value)}
+            placeholder="Category name — FOOD, NON FOOD…"
+            className={inputCls}
+            autoFocus
+          />
+          <button type="submit" className="shrink-0 rounded-xl bg-[var(--accent)] px-4 font-black text-white">
+            Add
+          </button>
+          <button
+            type="button"
+            onClick={() => setAddingCategory(false)}
+            className="shrink-0 rounded-xl bg-[var(--surface-2)] px-3 font-bold"
+          >
+            Cancel
+          </button>
+        </form>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setAddingCategory(true)}
+          className="mt-2 flex items-center gap-1 text-sm font-black text-[var(--accent)]"
+        >
+          <Plus size={16} strokeWidth={3} /> Add category
+        </button>
+      )}
     </section>
   );
 }
