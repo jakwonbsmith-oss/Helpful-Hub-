@@ -7192,7 +7192,7 @@ const PRIMARY_TABS: { id: Tab; label: string; icon: typeof Home }[] = [
 ];
 
 export function App() {
-  const [tab, setTab] = useState<Tab>("home");
+  const [tab, setTab] = useState<Tab>("calendar");
   // Theme: a per-device choice stored in localStorage ("system" is the
   // default — follow the phone's light/dark setting). The resolved theme
   // is applied to <html> (see theme.ts) so every screen, including the
@@ -7367,7 +7367,7 @@ export function App() {
       /* storage unavailable */
     }
     setAuthUser(null);
-    setTab("home");
+    setTab("calendar");
     setSheet(null);
     setQuickOpen(false);
     setMenuOpen(false);
