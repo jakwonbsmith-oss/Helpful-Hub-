@@ -622,7 +622,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
   };
 
   return (
-    <div className="mx-auto flex h-dvh w-full max-w-md flex-col overflow-y-auto px-4 pt-safe pb-10">
+    <div className="mx-auto h-dvh w-full max-w-md overflow-y-auto px-4 pt-safe pb-10">
       <div className="flex items-center gap-3 py-3">
 <img src="/logo-mark.png" alt="" className="h-10 w-10 shrink-0 rounded-xl object-cover" />
         <span className="text-lg font-black">Helpful Hub</span>
@@ -640,7 +640,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
         <img
           src={signinPhoto.src}
           alt={signinPhoto.alt}
-          className="h-32 w-full object-cover sm:h-44"
+          className="h-44 w-full object-cover sm:h-56"
         />
       </div>
 
