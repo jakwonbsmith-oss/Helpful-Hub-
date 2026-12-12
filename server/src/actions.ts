@@ -243,6 +243,8 @@ const eventOut = z.object({
   title: z.string(),
   date: z.string(),
   time: z.string().nullable(),
+  /** Optional end time (HH:MM, same day), null when unset or all day. */
+  endTime: z.string().nullable(),
   allDay: z.boolean(),
   attendeeIds: z.array(z.number()),
   notes: z.string(),
@@ -1415,6 +1417,7 @@ export const Actions = {
           title: e.title,
           date: e.date,
           time: e.time ?? null,
+          endTime: e.endTime ?? null,
           allDay: e.allDay === 1,
           attendeeIds: attendeeRows
             .filter((a) => a.eventId === e.id)
@@ -3207,6 +3210,8 @@ export const Actions = {
       title: z.string().trim().min(1).max(120),
       date: futureDateStr,
       time: timeStr.nullable(),
+      /** Optional end time (HH:MM, same day, after time). */
+      endTime: timeStr.nullable().default(null),
       allDay: z.boolean().default(false),
       attendeeIds: z.array(z.number().int().positive()).max(50).default([]),
       notes: z.string().trim().max(300).default(""),
@@ -3222,11 +3227,15 @@ export const Actions = {
       if (!args.allDay && !args.time) {
         throw new Error("Pick a time, or mark the event all day.");
       }
+      if (!args.allDay && args.endTime && args.time && args.endTime <= args.time) {
+        throw new Error("The end time has to be after the start time.");
+      }
       if (args.repeatPattern !== "none" && args.repeatUntil && args.repeatUntil < args.date) {
         throw new Error("The repeat end date can't be before the event date.");
       }
       const legacy = await eventAttendeeLegacy(ctx, args.attendeeIds);
       const time = args.allDay ? null : args.time;
+      const endTime = args.allDay ? null : args.endTime;
       const repeatUntil = args.repeatPattern === "none" ? null : args.repeatUntil;
       const rows = await db
         .insert(schema.events)
@@ -3235,6 +3244,7 @@ export const Actions = {
           title: args.title,
           date: args.date,
           time,
+          endTime,
           allDay: args.allDay ? 1 : 0,
           color: legacy.color,
           memberId: legacy.memberId,
@@ -3257,6 +3267,7 @@ export const Actions = {
           title: args.title,
           date: args.date,
           time,
+          endTime,
           allDay: args.allDay,
           notes: args.notes,
           googleEventId: null,
@@ -3285,6 +3296,8 @@ export const Actions = {
       title: z.string().trim().min(1).max(120),
       date: futureDateStr,
       time: timeStr.nullable(),
+      /** Optional end time (HH:MM, same day, after time). */
+      endTime: timeStr.nullable().default(null),
       allDay: z.boolean().default(false),
       attendeeIds: z.array(z.number().int().positive()).max(50).default([]),
       notes: z.string().trim().max(300).default(""),
@@ -3298,11 +3311,15 @@ export const Actions = {
       if (!args.allDay && !args.time) {
         throw new Error("Pick a time, or mark the event all day.");
       }
+      if (!args.allDay && args.endTime && args.time && args.endTime <= args.time) {
+        throw new Error("The end time has to be after the start time.");
+      }
       if (args.repeatPattern !== "none" && args.repeatUntil && args.repeatUntil < args.date) {
         throw new Error("The repeat end date can't be before the event date.");
       }
       const legacy = await eventAttendeeLegacy(ctx, args.attendeeIds);
       const time = args.allDay ? null : args.time;
+      const endTime = args.allDay ? null : args.endTime;
       const repeatUntil = args.repeatPattern === "none" ? null : args.repeatUntil;
       const existing = await db
         .select()
@@ -3314,6 +3331,7 @@ export const Actions = {
           title: args.title,
           date: args.date,
           time,
+          endTime,
           allDay: args.allDay ? 1 : 0,
           color: legacy.color,
           memberId: legacy.memberId,
@@ -3332,6 +3350,7 @@ export const Actions = {
           title: args.title,
           date: args.date,
           time,
+          endTime,
           allDay: args.allDay,
           notes: args.notes,
           googleEventId: old.googleEventId ?? null,
