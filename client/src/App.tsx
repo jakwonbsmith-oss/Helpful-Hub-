@@ -171,13 +171,54 @@ const inputCls =
   "w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-[var(--text)] placeholder:text-[var(--dim)]";
 const labelCls = "mb-1 block text-sm font-bold text-[var(--dim)]";
 
+/** Tiny toast: showToast("Saved") from anywhere; ToastHost (rendered
+    once at the app root) shows it briefly. One at a time, no stacking. */
+function showToast(message: string) {
+  window.dispatchEvent(new CustomEvent("hh-toast", { detail: message }));
+}
+
+function ToastHost() {
+  const [toast, setToast] = useState<{ id: number; message: string } | null>(null);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onToast = (e: Event) => {
+      const message = (e as CustomEvent<string>).detail;
+      if (!message) return;
+      setToast({ id: Date.now(), message });
+      clearTimeout(timer);
+      timer = setTimeout(() => setToast(null), 2200);
+    };
+    window.addEventListener("hh-toast", onToast);
+    return () => {
+      window.removeEventListener("hh-toast", onToast);
+      clearTimeout(timer);
+    };
+  }, []);
+  if (!toast) return null;
+  return (
+    <div
+      key={toast.id}
+      role="status"
+      className="hh-toast fixed bottom-24 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-full bg-[var(--surface-3)] px-4 py-2.5 font-black shadow-xl"
+    >
+      <Check size={16} strokeWidth={3.5} className="text-teal-400" aria-hidden="true" />
+      {toast.message}
+    </div>
+  );
+}
+
 function useHubMutation<TArgs>(
   fn: (args: TArgs) => Promise<unknown>,
+  toastMessage?: string | ((args: TArgs) => string | null),
 ): UseMutationResult<unknown, Error, TArgs> {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: fn,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["hub"] }),
+    onSuccess: (_data, args) => {
+      qc.invalidateQueries({ queryKey: ["hub"] });
+      const message = typeof toastMessage === "function" ? toastMessage(args) : toastMessage;
+      if (message) showToast(message);
+    },
   });
 }
 
@@ -250,13 +291,17 @@ function CheckButton({
         e.stopPropagation();
         onToggle();
       }}
-      className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg border-2 ${
-        done
-          ? "border-[var(--accent)] bg-[var(--accent)] text-white"
-          : "border-[var(--dim)] text-transparent"
-      }`}
+      className="grid h-10 w-10 shrink-0 place-items-center"
     >
-      <Check size={16} strokeWidth={3.5} />
+      <span
+        className={`grid h-7 w-7 place-items-center rounded-lg border-2 ${
+          done
+            ? "hh-check-pop border-[var(--accent)] bg-[var(--accent)] text-white"
+            : "border-[var(--dim)] text-transparent"
+        }`}
+      >
+        <Check size={16} strokeWidth={3.5} />
+      </span>
     </button>
   );
 }
@@ -807,8 +852,9 @@ function CalendarTab({
   const [detailDay, setDetailDay] = useState<string | null>(null);
   // Start point of a touch on the month grid, for swipe-to-change-month.
   const swipeStart = useRef<{ x: number; y: number } | null>(null);
-  const toggleChore = useHubMutation((args: { id: number; done: boolean }) =>
-    api.toggleChore(args),
+  const toggleChore = useHubMutation(
+    (args: { id: number; done: boolean }) => api.toggleChore(args),
+    (args) => (args.done ? "Chore done" : null),
   );
   const today = todayKey();
   const gridStart = mondayOf(`${monthKey}-01`);
@@ -1350,7 +1396,18 @@ function CalendarTab({
         }
       >
         {upcomingDays.length === 0 ? (
-          <p className="text-[var(--dim)]">Nothing coming up.</p>
+          <div className="flex flex-col items-start gap-3">
+            <p className="text-[var(--dim)]">Nothing coming up.</p>
+            {!isKid ? (
+              <button
+                type="button"
+                onClick={() => setSheet({ kind: "event", date: today })}
+                className="flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 font-black text-white"
+              >
+                <Plus size={18} strokeWidth={3} /> Add Event
+              </button>
+            ) : null}
+          </div>
         ) : (
           <div className="flex flex-col gap-4">
             {upcomingDays.map((day) => (
@@ -1527,7 +1584,7 @@ function ListCard({
   // The add-item row and Add category stay hidden until the + is tapped.
   const [addOpen, setAddOpen] = useState(false);
   const draftInputRef = useRef<HTMLInputElement | null>(null);
-  const addItem = useHubMutation((args: { listId: number; text: string; categoryId: number | null }) => api.addListItem(args));
+  const addItem = useHubMutation((args: { listId: number; text: string; categoryId: number | null }) => api.addListItem(args), "Added to list");
   const toggleItem = useHubMutation((args: { id: number; done: boolean }) => api.toggleListItem(args));
   const deleteItem = useHubMutation((args: { id: number }) => api.deleteListItem(args));
   const deleteList = useHubMutation((args: { id: number }) => api.deleteList(args));
@@ -1710,7 +1767,18 @@ function ListCard({
       </div>
 
       {list.items.length === 0 && !hasCategories ? (
-        <p className="mb-3 text-[var(--dim)]">This list is empty. Add the first item below.</p>
+        <div className="mb-3 flex flex-col items-start gap-2">
+          <p className="text-[var(--dim)]">This list is empty.</p>
+          {!addOpen ? (
+            <button
+              type="button"
+              onClick={() => setAddOpen(true)}
+              className="flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 font-black text-white"
+            >
+              <Plus size={18} strokeWidth={3} /> Add Item
+            </button>
+          ) : null}
+        </div>
       ) : null}
 
       {uncategorized.length > 0 ? (
@@ -1956,9 +2024,13 @@ function ListsTab({ data }: { data: HubData }) {
       </form>
       {error ? <p className="-mt-2 text-sm font-bold text-red-400">{error}</p> : null}
       {data.lists.length === 0 ? (
-        <p className="text-[var(--dim)]">
-          No lists yet. Create one above and start adding what the house needs.
-        </p>
+        <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 text-center">
+          <ShoppingCart size={36} className="mx-auto text-[var(--accent)]" />
+          <h2 className="mt-2 text-lg font-black">No lists yet</h2>
+          <p className="mt-1 font-semibold text-[var(--dim)]">
+            Name your first list above — Groceries is a good start.
+          </p>
+        </section>
       ) : (
         data.lists.map((l) => (
           <ListCard
@@ -1994,7 +2066,10 @@ function ChoresTab({
   kidMemberId: number | null;
 }) {
   const [filter, setFilter] = useState<"open" | "all" | "done">("open");
-  const toggleChore = useHubMutation((args: { id: number; done: boolean }) => api.toggleChore(args));
+  const toggleChore = useHubMutation(
+    (args: { id: number; done: boolean }) => api.toggleChore(args),
+    (args) => (args.done ? "Chore done" : null),
+  );
   const today = todayKey();
   const weekEnd = addDays(mondayOf(today), 6);
 
@@ -2177,6 +2252,20 @@ function MealsTab({
           Past days aren&apos;t shown. Tap Next to come back to this week.
         </p>
       ) : null}
+      {!isKid && visibleDays.length > 0 && !data.meals.some((m) => visibleDays.includes(m.date)) ? (
+        <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 text-center">
+          <UtensilsCrossed size={36} className="mx-auto text-[var(--accent)]" />
+          <h2 className="mt-2 text-lg font-black">No meals planned yet</h2>
+          <p className="mt-1 font-semibold text-[var(--dim)]">Start with tonight&apos;s dinner.</p>
+          <button
+            type="button"
+            onClick={() => setSheet({ kind: "meal", date: today, slot: "dinner" })}
+            className="mx-auto mt-4 flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-5 py-2.5 font-black text-white"
+          >
+            <Plus size={18} strokeWidth={3} /> Plan Dinner
+          </button>
+        </section>
+      ) : null}
       {visibleDays.map((d) => {
         const dayMeals = data.meals.filter((m) => m.date === d);
         return (
@@ -2243,8 +2332,9 @@ function BudgetTab({
   const [budgetError, setBudgetError] = useState("");
   const deleteExpense = useHubMutation((args: { id: number }) => api.deleteExpense(args));
   const deleteBill = useHubMutation((args: { id: number }) => api.deleteBill(args));
-  const markBillPaid = useHubMutation((args: { billId: number; dueKey: string }) =>
-    api.markBillPaid(args),
+  const markBillPaid = useHubMutation(
+    (args: { billId: number; dueKey: string }) => api.markBillPaid(args),
+    "Bill marked paid",
   );
   const markBillUnpaid = useHubMutation((args: { billId: number; dueKey: string }) =>
     api.markBillUnpaid(args),
@@ -2335,7 +2425,7 @@ function BudgetTab({
     <div className="flex flex-col gap-4">
       <div>
         <div className="flex items-start justify-between gap-2">
-          <h1 className="text-3xl font-black">Budget &amp; Recurring Bills</h1>
+          <h1 className="text-2xl font-black">Budget</h1>
           <div className="flex shrink-0 gap-1 pt-1">
             <button
               type="button"
@@ -2513,10 +2603,16 @@ function BudgetTab({
           </button>
         </div>
         {data.bills.length === 0 ? (
-          <p className="text-[var(--dim)]">
-            No recurring bills yet. Add rent, utilities, or subscriptions and mark each one
-            personal or shared.
-          </p>
+          <div className="flex flex-col items-start gap-3">
+            <p className="text-[var(--dim)]">No recurring bills yet.</p>
+            <button
+              type="button"
+              onClick={() => setSheet({ kind: "bill" })}
+              className="flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 font-black text-white"
+            >
+              <Plus size={18} strokeWidth={3} /> Add Bill
+            </button>
+          </div>
         ) : (
           <>
             <ul className="flex flex-col gap-2">
@@ -2671,7 +2767,16 @@ function BudgetTab({
           </button>
         </div>
         {monthExpenses.length === 0 ? (
-          <p className="text-[var(--dim)]">No expenses recorded for this month.</p>
+          <div className="flex flex-col items-start gap-3">
+            <p className="text-[var(--dim)]">No expenses recorded for this month.</p>
+            <button
+              type="button"
+              onClick={() => setSheet({ kind: "expense" })}
+              className="flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 font-black text-white"
+            >
+              <Plus size={18} strokeWidth={3} /> Add Expense
+            </button>
+          </div>
         ) : (
           <ul className="flex flex-col gap-2">
             {[...monthExpenses].reverse().map((e: Expense) => {
@@ -2746,7 +2851,7 @@ function AutoTab({
       <div>
         <div className="flex items-start justify-between gap-2">
           <div>
-            <h1 className="text-3xl font-black">Auto</h1>
+            <h1 className="text-2xl font-black">Auto</h1>
             <p className="mt-1 text-[var(--dim)]">Oil, tires, brakes, inspections. Keep every vehicle on schedule</p>
           </div>
           <button type="button" onClick={() => setSheet({ kind: "vehicle" })} className="flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 font-black">
@@ -3119,7 +3224,7 @@ function SettingsTab({
   return (
     <div className="flex flex-col gap-4">
       <div>
-        <h1 className="text-3xl font-black">Settings</h1>
+        <h1 className="text-2xl font-black">Settings</h1>
         <p className="mt-1 text-[var(--dim)]">Support Us</p>
       </div>
 
@@ -3535,7 +3640,7 @@ function InviteManager({
   const [kidLinkName, setKidLinkName] = useState("");
   const [kidLinkFor, setKidLinkFor] = useState<number | null>(null);
   const inviteShareText = (code: string) =>
-    `You're invited to join our Helpful Hub! Tap to join: https://helpful-hub.onrender.com/?invite=${encodeURIComponent(code)}, or enter code ${code} in the app. This code works for 24 hours.`;
+    `You're invited to join our Helpful Hub! Tap to join: https://helpfulhub.co/?invite=${encodeURIComponent(code)}, or enter code ${code} in the app. This code works for 24 hours.`;
   const copyInvite = async (code: string) => {
     const text = inviteShareText(code);
     try {
@@ -4150,7 +4255,7 @@ function SheetShell({
         onClick={onClose}
         className="absolute inset-0 bg-black/60"
       />
-      <div className="relative max-h-[88vh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-3xl bg-[var(--surface)] p-5 pb-8 sm:rounded-3xl">
+      <div className="hh-sheet relative max-h-[88vh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-3xl bg-[var(--surface)] p-5 pb-8 sm:rounded-3xl">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-xl font-black">{title}</h2>
           <button
@@ -4255,8 +4360,8 @@ function EventSheet({
   // actually sees it (the hub event itself is safe).
   const [savedNote, setSavedNote] = useState("");
   const qcEvent = useQueryClient();
-  const addEvent = useHubMutation((args: Parameters<typeof api.addEvent>[0]) => api.addEvent(args));
-  const updateEvent = useHubMutation((args: Parameters<typeof api.updateEvent>[0]) => api.updateEvent(args));
+  const addEvent = useHubMutation((args: Parameters<typeof api.addEvent>[0]) => api.addEvent(args), "Event saved");
+  const updateEvent = useHubMutation((args: Parameters<typeof api.updateEvent>[0]) => api.updateEvent(args), "Event saved");
   const deleteEvent = useHubMutation((args: { id: number }) => api.deleteEvent(args));
 
   const submit = async (e: FormEvent) => {
@@ -4728,7 +4833,7 @@ function MealSheet({
   const [stagedReminders, setStagedReminders] = useState<number[]>([]);
   const [error, setError] = useState("");
   const qcMeal = useQueryClient();
-  const setMeal = useHubMutation((args: { date: string; slot: MealSlot; dish: string }) => api.setMeal(args));
+  const setMeal = useHubMutation((args: { date: string; slot: MealSlot; dish: string }) => api.setMeal(args), "Meal saved");
   const clearMeal = useHubMutation((args: { date: string; slot: MealSlot }) => api.clearMeal(args));
   const slotLabel = MEAL_SLOTS.find((s) => s.slot === slot)?.label ?? slot;
   const mealKey = `${date}:${slot}`;
@@ -6210,6 +6315,7 @@ export function App() {
     <div
       className="min-h-screen bg-[var(--bg)] text-[var(--text)]"
     >
+      <ToastHost />
       <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg)] pt-safe">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
           <button
@@ -6242,9 +6348,9 @@ export function App() {
                 /* scroll unavailable in this webview */
               }
             }}
-            className="grid h-10 w-10 shrink-0 cursor-pointer place-items-center rounded-xl bg-[var(--accent)] text-white"
+            className="shrink-0 cursor-pointer"
           >
-            <CalendarDays size={22} />
+            <img src="/logo-mark.png" alt="" className="h-10 w-10 rounded-xl object-cover" />
           </button>
           <button
             type="button"
@@ -6418,7 +6524,10 @@ export function App() {
 
       <main className="mx-auto max-w-3xl px-4 pt-5 tab-bar-clearance">
         {hub.isPending ? (
-          <p className="py-16 text-center font-bold text-[var(--dim)]">Loading your hub…</p>
+          <div className="flex flex-col items-center gap-4 py-20 text-center" role="status" aria-label="Loading your hub">
+            <img src="/logo-mark.png" alt="" className="hh-logo-pulse h-20 w-20 rounded-3xl object-cover" />
+            <p className="font-bold text-[var(--dim)]">Loading your hub…</p>
+          </div>
         ) : hub.isError || !data ? (
           <div className="py-16 text-center">
             <p className="font-bold text-[var(--dim)]">
@@ -6533,6 +6642,7 @@ export function App() {
                 ) : null}
               </section>
             ) : null}
+            <div key={tab} className="hh-fade">
             {tab === "calendar" && (
               <CalendarTab data={data} selectedDay={selectedDay} onSelectDay={selectDay} setSheet={setSheet} isKid={isKid} quickOpen={quickOpen} onQuickAdd={() => { setQuickOpen((o) => !o); setMenuOpen(false); }} />
             )}
@@ -6546,6 +6656,7 @@ export function App() {
             {tab === "settings" && (
               <SettingsTab data={data} setSheet={setSheet} theme={theme} themePref={themePref} onThemePref={setThemePref} authUser={authUser} onSignOut={signOut} onRequestSignOut={() => setSignOutConfirm(true)} goTab={setTab} install={install} />
             )}
+            </div>
           </>
         )}
       </main>
@@ -6685,31 +6796,21 @@ export function App() {
       {welcomePrompt ? (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-labelledby="welcome-popup-title">
           <div className="w-full max-w-sm rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-xl">
-            <h2 id="welcome-popup-title" className="text-xl font-black">Welcome to Helpful Hub</h2>
+            <img src="/logo-mark.png" alt="" className="h-14 w-14 rounded-2xl object-cover" />
+            <h2 id="welcome-popup-title" className="mt-3 text-xl font-black">Welcome to Helpful Hub</h2>
             <p className="mt-1 font-black text-[var(--accent)]">Your life in one place</p>
-            <p className="mt-2 font-semibold text-[var(--dim)]">
-              Here&apos;s the quick tour. It only takes a minute:
-            </p>
-            <ul className="mt-3 flex flex-col gap-3 font-semibold">
+            <ul className="mt-4 flex flex-col gap-3 font-semibold">
               <li className="flex items-start gap-2.5">
-                <Home size={18} className="mt-0.5 shrink-0 text-[var(--accent)]" />
-                <span>Your hub is shared. Everyone you invite sees the same bills, calendar, lists, and chores.</span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <Menu size={18} className="mt-0.5 shrink-0 text-[var(--accent)]" />
-                <span>Tap the menu at the top left to jump between Calendar, Lists, Chores, Meals, Budget, and Settings.</span>
+                <Users size={18} className="mt-0.5 shrink-0 text-[var(--accent)]" />
+                <span>Everyone you invite sees the same calendar, bills, lists, and chores.</span>
               </li>
               <li className="flex items-start gap-2.5">
                 <Plus size={18} className="mt-0.5 shrink-0 text-[var(--accent)]" />
-                <span>Add bills in Budget, chores in Chores, and meals in Meals. They&apos;ll show up on your Calendar.</span>
+                <span>Tap + to add anything. Bills, chores, and meals show up on the Calendar.</span>
               </li>
               <li className="flex items-start gap-2.5">
                 <UserPlus size={18} className="mt-0.5 shrink-0 text-[var(--accent)]" />
-                <span>Invite your household from Settings → People &amp; Invites with an invite code.</span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <Users size={18} className="mt-0.5 shrink-0 text-[var(--accent)]" />
-                <span>Child View: in Settings → Who can log in, you can mark a login as a Child, so children only see their own Home, Calendar, Chores, and Meals.</span>
+                <span>Invite your household in Settings → People &amp; Invites. Kids get their own view: Calendar, Chores, and Meals.</span>
               </li>
             </ul>
             <button type="button" onClick={dismissWelcome} className="mt-5 w-full rounded-xl bg-[var(--accent)] px-4 py-3 font-black text-white">
