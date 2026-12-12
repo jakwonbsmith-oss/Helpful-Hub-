@@ -100,6 +100,7 @@ isBillSharePaid,
 unpaidDueOccurrences,
 BILL_FREQUENCIES,
 dowLong,
+  dowShort,
 formatDayLong,
 formatDayShort,
 formatMonthLong,
@@ -1820,18 +1821,316 @@ function ScheduleTab({
     const t = setInterval(() => setNow(new Date()), 30_000);
     return () => clearInterval(t);
   }, []);
+  const [view, setView] = useState<"day" | "week">("day");
   const today = todayKey();
   const day = selectedDay;
   const isToday = day === today;
-  const events = displayEventsOnDay(data, day);
-  const eventAllDay = (e: (typeof events)[number]) =>
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const toMinutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+
+  const dayEvents = (d: string) => displayEventsOnDay(data, d);
+  const eventAllDay = (e: ReturnType<typeof dayEvents>[number]) =>
     e.source === "hub" ? e.event.allDay : e.googleEvent.allDay;
-  const eventTime = (e: (typeof events)[number]) =>
+  const eventTime = (e: ReturnType<typeof dayEvents>[number]) =>
     e.source === "hub" ? e.event.time : e.googleEvent.time;
-  const eventEndTime = (e: (typeof events)[number]) =>
+  const eventEndTime = (e: ReturnType<typeof dayEvents>[number]) =>
     e.source === "hub" ? e.event.endTime : e.googleEvent.endTime;
+
+  // Event bars for one day: each timed event stretches start to end
+  // (one hour when no end time is set); overlaps split into columns.
+  type Bar = {
+    e: ReturnType<typeof dayEvents>[number];
+    start: number;
+    end: number;
+    col: number;
+    cols: number;
+  };
+  const barsForDay = (d: string): Bar[] => {
+    const bars: Bar[] = dayEvents(d)
+      .filter((e) => !eventAllDay(e) && eventTime(e))
+      .map((e) => {
+        const start = toMinutes(eventTime(e) ?? "00:00");
+        const endRaw = eventEndTime(e) ? toMinutes(eventEndTime(e) as string) : start + 60;
+        return { e, start, end: Math.min(Math.max(endRaw, start + 20), 24 * 60), col: 0, cols: 1 };
+      })
+      .sort((a, b) => a.start - b.start || a.end - b.end);
+    let cluster: Bar[] = [];
+    let clusterEnd = -1;
+    const flushCluster = () => {
+      const colEnds: number[] = [];
+      for (const b of cluster) {
+        let col = colEnds.findIndex((end) => end <= b.start);
+        if (col === -1) {
+          col = colEnds.length;
+          colEnds.push(b.end);
+        } else {
+          colEnds[col] = b.end;
+        }
+        b.col = col;
+      }
+      for (const b of cluster) b.cols = Math.max(colEnds.length, 1);
+      cluster = [];
+      clusterEnd = -1;
+    };
+    for (const b of bars) {
+      if (cluster.length > 0 && b.start >= clusterEnd) flushCluster();
+      cluster.push(b);
+      clusterEnd = Math.max(clusterEnd, b.end);
+    }
+    flushCluster();
+    return bars;
+  };
+
+  const timelineRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    timelineRef.current
+      ?.querySelector("[data-now-anchor]")
+      ?.scrollIntoView({ block: "center" });
+  }, [day, view]);
+
+  const toggle = (
+    <div className="flex rounded-full bg-[var(--surface-2)] p-1" role="tablist" aria-label="Schedule view">
+      {(["day", "week"] as const).map((v) => (
+        <button
+          key={v}
+          type="button"
+          role="tab"
+          aria-selected={view === v}
+          onClick={() => setView(v)}
+          className={`rounded-full px-4 py-1.5 text-sm font-black capitalize ${
+            view === v ? "bg-[var(--accent)] text-white" : "text-[var(--dim)]"
+          }`}
+        >
+          {v}
+        </button>
+      ))}
+    </div>
+  );
+
+  if (view === "week") {
+    // Monday-first week containing the selected day.
+    const dow = new Date(`${day}T12:00:00`).getDay();
+    const monday = addDays(day, -((dow + 6) % 7));
+    const weekDays = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
+    const isThisWeek = weekDays.includes(today);
+    const HOUR_H = 48;
+    const GUTTER = 40;
+    const colLeft = (i: number) =>
+      `calc(${GUTTER}px + ${i} * (100% - ${GUTTER}px) / 7)`;
+    const colWidth = `calc((100% - ${GUTTER}px) / 7)`;
+    return (
+      <div className="flex flex-col gap-4">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h1 className="text-2xl font-black">Schedule</h1>
+            <p className="text-[var(--dim)]">
+              Week of {formatDayShort(monday)}
+            </p>
+          </div>
+          <div className="flex items-center gap-1">
+            {!isThisWeek ? (
+              <button
+                type="button"
+                onClick={() => onSelectDay(today)}
+                className="rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-sm font-black"
+              >
+                This week
+              </button>
+            ) : null}
+            <button
+              type="button"
+              aria-label="Previous week"
+              onClick={() => onSelectDay(addDays(day, -7))}
+              className="grid h-9 w-9 place-items-center rounded-full bg-[var(--surface-2)]"
+            >
+              <ChevronLeft size={18} />
+            </button>
+            <button
+              type="button"
+              aria-label="Next week"
+              onClick={() => onSelectDay(addDays(day, 7))}
+              className="grid h-9 w-9 place-items-center rounded-full bg-[var(--surface-2)]"
+            >
+              <ChevronRight size={18} />
+            </button>
+          </div>
+        </div>
+        <div className="flex justify-center">{toggle}</div>
+
+        <section
+          ref={timelineRef}
+          className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] px-2 py-3 sm:px-3"
+        >
+          {/* Day headers */}
+          <div className="relative mb-1" style={{ height: 44 }}>
+            {weekDays.map((d, i) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => {
+                  onSelectDay(d);
+                  setView("day");
+                }}
+                className="absolute top-0 flex flex-col items-center"
+                style={{ left: colLeft(i), width: colWidth }}
+              >
+                <span className="text-[11px] font-black text-[var(--dim)] uppercase">
+                  {dowShort(d)}
+                </span>
+                <span
+                  className={`grid h-7 w-7 place-items-center rounded-full text-sm font-black ${
+                    d === today
+                      ? "bg-[var(--accent)] text-white"
+                      : d === day
+                        ? "bg-[var(--surface-2)]"
+                        : ""
+                  }`}
+                >
+                  {Number(d.slice(8, 10))}
+                </span>
+              </button>
+            ))}
+          </div>
+          {/* All-day + chores chips */}
+          <div className="relative mb-2 border-b border-[var(--border)] pb-2">
+            <div className="flex" style={{ paddingLeft: GUTTER }}>
+              {weekDays.map((d) => {
+                const chips = [
+                  ...dayEvents(d)
+                    .filter((e) => eventAllDay(e) || !eventTime(e))
+                    .map((e) => ({
+                      key: e.key,
+                      label: e.source === "hub" ? e.event.title : e.googleEvent.title,
+                    })),
+                  ...data.chores
+                    .filter((c) => c.dueDate === d && !c.done)
+                    .map((c) => ({ key: `chore-${c.id}`, label: c.title })),
+                ];
+                return (
+                  <div key={d} className="flex min-w-0 flex-1 flex-col gap-0.5 px-0.5">
+                    {chips.slice(0, 3).map((chip) => (
+                      <span
+                        key={chip.key}
+                        className="truncate rounded-md bg-[var(--surface-2)] px-1 py-0.5 text-[10px] font-bold"
+                      >
+                        {chip.label}
+                      </span>
+                    ))}
+                    {chips.length > 3 ? (
+                      <span className="px-1 text-[10px] font-bold text-[var(--dim)]">
+                        +{chips.length - 3} more
+                      </span>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="relative" style={{ height: 24 * HOUR_H }}>
+            {/* Today column tint */}
+            {isThisWeek ? (
+              <div
+                aria-hidden="true"
+                className="absolute top-0 bottom-0 rounded-lg bg-[var(--accent)]/10"
+                style={{ left: colLeft(weekDays.indexOf(today)), width: colWidth }}
+              />
+            ) : null}
+            {/* Hour rows + empty-cell add buttons */}
+            {Array.from({ length: 24 }, (_, hour) => (
+              <div
+                key={hour}
+                data-now-anchor={hour === now.getHours() ? "" : undefined}
+                className="absolute right-0 left-0 flex border-t border-[var(--border)] first:border-t-0"
+                style={{ top: hour * HOUR_H, height: HOUR_H }}
+              >
+                <span
+                  className="shrink-0 pt-0.5 pr-1.5 text-right text-[10px] font-black text-[var(--dim)] tnum"
+                  style={{ width: GUTTER }}
+                >
+                  {hour % 12 === 0 ? 12 : hour % 12}
+                  {hour >= 12 ? "p" : "a"}
+                </span>
+                {weekDays.map((d) =>
+                  !isKid && d >= today ? (
+                    <button
+                      key={d}
+                      type="button"
+                      aria-label={`Add event ${formatDayShort(d)} at ${formatTime(`${String(hour).padStart(2, "0")}:00`)}`}
+                      onClick={() =>
+                        setSheet({
+                          kind: "event",
+                          date: d,
+                          time: `${String(hour).padStart(2, "0")}:00`,
+                        })
+                      }
+                      className="min-w-0 flex-1 border-l border-[var(--border)]"
+                    />
+                  ) : (
+                    <span key={d} className="min-w-0 flex-1 border-l border-[var(--border)]" />
+                  ),
+                )}
+              </div>
+            ))}
+
+            {/* Event bars per day */}
+            {weekDays.flatMap((d, i) =>
+              barsForDay(d).map(({ e, start, end, col, cols }) => {
+                const top = (start / 60) * HOUR_H;
+                const height = Math.max(((end - start) / 60) * HOUR_H - 2, 22);
+                const past = d < today || (d === today && end <= nowMinutes);
+                const title = e.source === "hub" ? e.event.title : e.googleEvent.title;
+                const cls = `absolute z-10 overflow-hidden rounded-lg bg-[var(--surface-2)] px-1 py-0.5 text-left ${past ? "opacity-50" : ""}`;
+                const style = {
+                  top,
+                  height,
+                  left: `calc(${GUTTER}px + (${i} + ${col / cols}) * (100% - ${GUTTER}px) / 7 + 1px)`,
+                  width: `calc((100% - ${GUTTER}px) / 7 / ${cols} - 2px)`,
+                  borderLeft: `3px solid ${e.colors[0] ?? "var(--accent)"}`,
+                } as const;
+                const inner = (
+                  <span className="block truncate text-[11px] leading-tight font-bold">
+                    {title}
+                  </span>
+                );
+                if (e.source !== "hub" || isKid) {
+                  return (
+                    <div key={e.key} className={cls} style={style}>{inner}</div>
+                  );
+                }
+                return (
+                  <button
+                    key={e.key}
+                    type="button"
+                    onClick={() => setSheet({ kind: "event", event: e.event })}
+                    className={cls}
+                    style={style}
+                  >
+                    {inner}
+                  </button>
+                );
+              }),
+            )}
+
+            {/* Live now-line */}
+            {isThisWeek ? (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute right-0 z-30 flex items-center"
+                style={{ top: (nowMinutes / 60) * HOUR_H, left: GUTTER - 6 }}
+              >
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-red-500" />
+                <span className="h-0.5 flex-1 bg-red-500" />
+              </div>
+            ) : null}
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  const events = dayEvents(day);
   const allDayEvents = events.filter((e) => eventAllDay(e) || !eventTime(e));
-  const timedEvents = events.filter((e) => !eventAllDay(e) && eventTime(e));
   const dayMeals = data.meals.filter((m) => m.date === day);
   const dayChores = data.chores.filter((c) => c.dueDate === day);
   const dayAutos = (data.autoTasks ?? []).filter((t) => t.dueDate === day);
@@ -1841,60 +2140,8 @@ function ScheduleTab({
     allDayEvents.length > 0 ||
     dayChores.length > 0 ||
     dayAutos.length > 0;
-
-  const nowMinutes = now.getHours() * 60 + now.getMinutes();
-  const timelineRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (isToday) {
-      timelineRef.current
-        ?.querySelector("[data-now-anchor]")
-        ?.scrollIntoView({ block: "center" });
-    }
-  }, [day, isToday]);
-
-  // Event bars: each timed event stretches from start to end (one hour
-  // when no end time is set). Overlapping events split into columns.
+  const bars = barsForDay(day);
   const HOUR_H = 56;
-  const toMinutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
-  type Bar = {
-    e: (typeof timedEvents)[number];
-    start: number;
-    end: number;
-    col: number;
-    cols: number;
-  };
-  const bars: Bar[] = timedEvents
-    .map((e) => {
-      const start = toMinutes(eventTime(e) ?? "00:00");
-      const endRaw = eventEndTime(e) ? toMinutes(eventEndTime(e) as string) : start + 60;
-      return { e, start, end: Math.min(Math.max(endRaw, start + 20), 24 * 60), col: 0, cols: 1 };
-    })
-    .sort((a, b) => a.start - b.start || a.end - b.end);
-  // Greedy column assignment within each overlap cluster.
-  let cluster: Bar[] = [];
-  let clusterEnd = -1;
-  const flushCluster = () => {
-    const colEnds: number[] = [];
-    for (const b of cluster) {
-      let col = colEnds.findIndex((end) => end <= b.start);
-      if (col === -1) {
-        col = colEnds.length;
-        colEnds.push(b.end);
-      } else {
-        colEnds[col] = b.end;
-      }
-      b.col = col;
-    }
-    for (const b of cluster) b.cols = Math.max(colEnds.length, 1);
-    cluster = [];
-    clusterEnd = -1;
-  };
-  for (const b of bars) {
-    if (cluster.length > 0 && b.start >= clusterEnd) flushCluster();
-    cluster.push(b);
-    clusterEnd = Math.max(clusterEnd, b.end);
-  }
-  flushCluster();
 
   return (
     <div className="flex flex-col gap-4">
@@ -1931,6 +2178,7 @@ function ScheduleTab({
           </button>
         </div>
       </div>
+      <div className="flex justify-center">{toggle}</div>
 
       {hasDue ? (
         <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
