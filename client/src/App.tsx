@@ -111,6 +111,7 @@ billStartMonth,
 billsActiveInMonth,
 billOccurrencesOnDay,
 billsShownOnDay,
+billPaidDate,
 currentBillOccurrence,
 equalSplitPercents,
 isBillOccurrencePaid,
@@ -548,7 +549,10 @@ function BillOccurrenceRow({
 
 function billDueSubline(data: HubData, occ: BillOccurrence): string {
   const base = billOwnerLabel(data, occ.bill);
-  if (occ.paid) return `Paid · ${base}`;
+  if (occ.paid) {
+    const paidDate = billPaidDate(data.billPayments, occ.bill.id, occ.dueKey);
+    return paidDate ? `Paid ${formatDayShort(paidDate)} · ${base}` : `Paid · ${base}`;
+  }
   if (occ.overdue) return `Overdue — was due ${formatDayShort(occ.dueKey)} · ${base}`;
   if (occ.dueKey === todayKey()) return `Due today · ${base}`;
   return `Due ${relativeDayLabel(occ.dueKey).toLowerCase()} · ${base}`;
@@ -2745,6 +2749,9 @@ function CalendarTab({
             const cellUnpaid = cellBills.filter(
               (b) => !isBillPaidOnDay(data.billPayments, b.id, d),
             );
+            // A bill was paid on this day — shown as a teal check on the
+            // cell so the paid day is visible in the month view.
+            const cellPaid = cellBills.length > cellUnpaid.length;
             const cellOverdue = d < today && cellUnpaid.length > 0;
             const cellAuto = autoTasks.filter((t) => t.dueDate === d);
             const cellAutoOpen = cellAuto.filter((t) => !t.done);
@@ -2789,7 +2796,8 @@ function CalendarTab({
             // Little vertical bars under the date, laid out like the old
             // dots were — a centered row of tiny marks, one per person
             // involved that day (bill payers and event attendees, each
-            // color once). Paid bills color nothing: their bar is gone.
+            // color once). Paid bills get no payer bar; instead a teal
+            // check marks the day a bill was paid.
             const cellColors: string[] = [];
             for (const b of cellUnpaid) {
               for (const s of billPayerSegments(data, b)) {
@@ -2865,8 +2873,15 @@ function CalendarTab({
                     {cellHolidays.length > 1 ? ` +${cellHolidays.length - 1}` : ""}
                   </span>
                 ) : null}
-                {cellColors.length > 0 ? (
-                  <span className="flex h-2 items-center gap-0.5" aria-hidden="true">
+                {cellColors.length > 0 || cellPaid ? (
+                  <span className="flex h-2.5 items-center gap-0.5" aria-hidden="true">
+                    {cellPaid ? (
+                      <Check
+                        size={10}
+                        strokeWidth={4}
+                        className={selected ? "text-white" : "text-teal-400"}
+                      />
+                    ) : null}
                     {cellColors.map((c) => (
                       <span
                         key={c}
