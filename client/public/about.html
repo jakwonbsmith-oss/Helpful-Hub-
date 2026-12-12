@@ -3,34 +3,181 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-<title>About — Helpful Hub</title>
-<meta name="description" content="About Helpful Hub: a household app — your life in one place." />
+<title>Helpful Hub — Your life in one place</title>
+<meta name="description" content="Helpful Hub is a free household app: shared calendar, bills split your way, lists, chores, meals, and budget — everyone in your home on the same page." />
+<meta property="og:title" content="Helpful Hub — Your life in one place" />
+<meta property="og:description" content="One free app for your whole household: calendar, bills, lists, chores, meals, and budget, shared with the people you live with." />
+<meta property="og:image" content="/og-image.png" />
+<link rel="icon" href="/icon-192.png" />
 <style>
   * { box-sizing: border-box; }
-  body { margin: 0; background: #020814; color: #e2e8f0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; line-height: 1.6; }
-  main { max-width: 640px; margin: 0 auto; padding: 32px 20px 64px; }
+  :root {
+    --bg: #020814; --surface: #050e1f; --surface-2: #0a1830;
+    --text: #eef3fb; --dim: #93a9c4; --border: #16294a; --accent: #2f7df6;
+  }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font-family: "Nunito", "Segoe UI", system-ui, -apple-system, sans-serif; line-height: 1.55; }
+  main { max-width: 980px; margin: 0 auto; padding: 40px 20px 64px; }
   a { color: #60a5fa; }
-  h1 { font-size: 28px; line-height: 1.2; color: #ffffff; margin: 0 0 4px; }
-  h2 { font-size: 19px; color: #ffffff; margin: 28px 0 8px; }
-  p { margin: 0 0 12px; }
-  .back { display: inline-block; margin-top: 32px; font-weight: 700; }
+  .hero { text-align: center; padding: 24px 0 8px; }
+  .hero img.logo { width: 84px; height: 84px; border-radius: 22px; }
+  .brand { font-size: 20px; font-weight: 900; margin: 14px 0 0; }
+  .tagline { color: #60a5fa; font-weight: 800; margin: 2px 0 26px; }
+  h1 { font-size: clamp(32px, 6vw, 52px); line-height: 1.12; margin: 0 auto 14px; max-width: 720px; font-weight: 900; }
+  .sub { color: var(--dim); font-size: clamp(16px, 2.6vw, 19px); max-width: 620px; margin: 0 auto 28px; font-weight: 600; }
+  .cta { display: inline-block; background: var(--accent); color: #fff; text-decoration: none;
+    font-weight: 900; font-size: 18px; padding: 15px 34px; border-radius: 999px; }
+  .cta:hover { background: #1d6ae0; }
+  .cta-note { color: var(--dim); font-weight: 700; font-size: 14px; margin-top: 12px; }
+  .phones { display: flex; gap: 22px; justify-content: center; flex-wrap: wrap; margin: 48px 0 8px; }
+  .phone { width: 272px; background: #141210; border: 1px solid #332e2a; border-radius: 34px;
+    padding: 16px 14px 18px; box-shadow: 0 18px 44px rgba(0,0,0,.5); text-align: left; }
+  .phone .ptitle { font-weight: 900; font-size: 19px; margin: 2px 2px 12px; color: #f5f0ea; }
+  .phone .day { font-weight: 900; color: #f5f0ea; margin: 14px 2px 8px; font-size: 15px; }
+  .phone .day span { color: #a89c90; font-weight: 700; }
+  .row { background: #272320; border-radius: 16px; padding: 10px 12px; margin-bottom: 8px;
+    display: flex; align-items: center; gap: 10px; }
+  .bar { width: 5px; align-self: stretch; border-radius: 4px; flex: none; }
+  .row .grow { flex: 1; min-width: 0; }
+  .row .name { font-weight: 800; color: #f5f0ea; font-size: 15px; }
+  .row .meta { color: #a89c90; font-size: 13px; font-weight: 600; }
+  .row .amt { font-weight: 900; color: #f5f0ea; font-size: 15px; text-align: right; }
+  .row .amt .meta { display: block; }
+  .pill { background: #d97706; color: #fff; font-weight: 900; font-size: 13px;
+    padding: 7px 13px; border-radius: 999px; flex: none; }
+  .pill.paid { background: rgba(45,212,191,.16); color: #2dd4bf; }
+  .chip { display: inline-block; background: #332e2a; color: #d8cfc4; font-weight: 800;
+    font-size: 12px; padding: 5px 11px; border-radius: 999px; margin: 2px 4px 0 0; }
+  .section-head { background: rgba(217,119,6,.22); color: #f5f0ea; font-weight: 900;
+    letter-spacing: .04em; font-size: 13px; border-radius: 12px; padding: 9px 12px; margin: 10px 0 8px; }
+  .check { width: 22px; height: 22px; border: 2px solid #a89c90; border-radius: 7px; flex: none; }
+  .check.done { background: #d97706; border-color: #d97706; color: #fff; text-align: center;
+    font-size: 14px; line-height: 20px; font-weight: 900; }
+  .strike { text-decoration: line-through; color: #a89c90 !important; }
+  .plus { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%;
+    background: #d97706; color: #fff; font-weight: 900; font-size: 16px; vertical-align: -6px; margin-left: 6px; }
+  h2 { font-size: clamp(24px, 4vw, 32px); font-weight: 900; text-align: center; margin: 64px 0 8px; }
+  .h2sub { text-align: center; color: var(--dim); font-weight: 600; margin: 0 auto 28px; max-width: 560px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 22px; padding: 22px; }
+  .card .icon { font-size: 26px; }
+  .card h3 { margin: 10px 0 6px; font-size: 18px; font-weight: 900; }
+  .card p { margin: 0; color: var(--dim); font-weight: 600; }
+  .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+  .step { background: var(--surface); border: 1px solid var(--border); border-radius: 22px; padding: 22px; }
+  .step .num { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 50%;
+    background: var(--accent); color: #fff; font-weight: 900; }
+  .step h3 { margin: 12px 0 6px; font-size: 18px; font-weight: 900; }
+  .step p { margin: 0; color: var(--dim); font-weight: 600; }
+  .promise { background: var(--surface-2); border: 1px solid var(--border); border-radius: 22px;
+    padding: 28px 24px; text-align: center; margin-top: 64px; }
+  .promise h2 { margin-top: 0; }
+  .promise p { color: var(--dim); font-weight: 600; max-width: 580px; margin: 0 auto 22px; }
+  footer { text-align: center; color: var(--dim); font-weight: 600; font-size: 14px; margin-top: 48px; }
+  footer a { margin: 0 8px; }
 </style>
 </head>
 <body>
 <main>
-<h1>About Helpful Hub</h1>
+  <section class="hero">
+    <img class="logo" src="/logo-mark.png" alt="Helpful Hub logo" />
+    <p class="brand">Helpful Hub</p>
+    <p class="tagline">Your life in one place</p>
+    <h1>One app for your whole household</h1>
+    <p class="sub">Calendar, bills, lists, chores, meals, and budget — shared with the people you live with, so everyone is on the same page.</p>
+    <a class="cta" href="/">Get started free</a>
+    <p class="cta-note">Free · No ads · Works on any phone</p>
+  </section>
 
-<p>Helpful Hub is a household app. Your life in one place. Bills, calendar, chores, meals, lists, budget, and family, all shared with the people in your household so everyone is on the same page.</p>
+  <section class="phones" aria-label="Helpful Hub screens">
+    <div class="phone">
+      <p class="ptitle">Calendar</p>
+      <p class="day">Tomorrow <span>Dec 13</span></p>
+      <div class="row"><span class="bar" style="background:#38bdf8"></span>
+        <span class="grow"><span class="name">Electric bill</span><br /><span class="meta">Due tomorrow</span></span>
+        <span class="amt">$96.40</span><span class="pill">Mark paid</span></div>
+      <p class="day">Friday <span>Dec 18</span></p>
+      <div class="row"><span class="bar" style="background:#f97316"></span>
+        <span class="grow"><span class="name">Dentist appointment</span><br /><span class="meta">household</span></span>
+        <span class="meta">2:00 PM</span></div>
+      <p class="day">Saturday <span>Dec 19</span></p>
+      <div class="row"><span class="bar" style="background:#f97316"></span>
+        <span class="grow"><span class="name">Groceries</span><br /><span class="meta">Due sat, dec 19</span></span>
+        <span class="amt">$300.00</span><span class="pill">Mark paid</span></div>
+      <span class="chip">Alex · $150.00</span><span class="chip">Sam · $150.00</span>
+    </div>
 
-<p>It was built by a family in Chicago for their own household, to keep one home running together in one place.</p>
+    <div class="phone">
+      <p class="ptitle">Budget</p>
+      <div class="row"><span class="bar" style="background:#f97316"></span>
+        <span class="grow"><span class="name">Rent</span></span>
+        <span class="amt">$1,400.00/mo<span class="meta">Due day 1</span></span>
+        <span class="pill paid">✓ Paid</span></div>
+      <div class="row"><span class="bar" style="background:#38bdf8"></span>
+        <span class="grow"><span class="name">Phone plan</span></span>
+        <span class="amt">$85.00/mo<span class="meta">Due day 9</span></span>
+        <span class="pill paid">✓ Paid</span></div>
+      <div class="row"><span class="bar" style="background:#ec4899"></span>
+        <span class="grow"><span class="name">Storage</span></span>
+        <span class="amt">$91.00/mo<span class="meta">Due day 20</span></span>
+        <span class="pill">Mark paid</span></div>
+      <div class="row"><span class="bar" style="background:#38bdf8"></span>
+        <span class="grow"><span class="name">Internet</span></span>
+        <span class="amt">$64.99/mo<span class="meta">Due day 24</span></span>
+        <span class="pill">Mark paid</span></div>
+    </div>
 
-<h2>Free, no ads, no selling your data</h2>
-<p>Helpful Hub is free to use. There are no ads, and your data is never sold. Extra features may be added later, but everything that's free now stays free.</p>
+    <div class="phone">
+      <p class="ptitle">Lists</p>
+      <p class="ptitle" style="font-size:17px">Groceries <span class="plus">+</span></p>
+      <div class="section-head">FOOD</div>
+      <div class="row"><span class="check"></span><span class="name">Chicken breast</span></div>
+      <div class="row"><span class="check"></span><span class="name">Eggs</span></div>
+      <div class="row"><span class="check done">✓</span><span class="name strike">Milk</span></div>
+      <div class="section-head">NON FOOD</div>
+      <div class="row"><span class="check"></span><span class="name">Paper towels</span></div>
+      <div class="row"><span class="check"></span><span class="name">Dish soap</span></div>
+    </div>
+  </section>
 
-<h2>Contact</h2>
-<p>Questions or ideas? Email <a href="mailto:helpfulhub.support@gmail.com">helpfulhub.support@gmail.com</a>.</p>
+  <h2>Everything your home runs on</h2>
+  <p class="h2sub">No more group-chat chaos, sticky notes, or "I thought you paid that."</p>
+  <section class="cards">
+    <div class="card"><span class="icon">📅</span><h3>Shared calendar</h3>
+      <p>Events, bills, chores, and meals on one calendar. See what's due, what's paid, and what's coming up.</p></div>
+    <div class="card"><span class="icon">🧾</span><h3>Bills split your way</h3>
+      <p>Split a bill 50/50 or any percentage. Each person marks their share paid, and the calendar shows the day it was paid.</p></div>
+    <div class="card"><span class="icon">🛒</span><h3>Lists with sections</h3>
+      <p>Groceries split into Food and Non Food, suggestions as you type, and everyone can add to the same list.</p></div>
+    <div class="card"><span class="icon">🧹</span><h3>Chores</h3>
+      <p>Assign chores, set reminders, and check them off. No more guessing whose turn it is.</p></div>
+    <div class="card"><span class="icon">🍽️</span><h3>Meals</h3>
+      <p>Plan the week's breakfasts, lunches, and dinners so "what's for dinner" is already answered.</p></div>
+    <div class="card"><span class="icon">🧒</span><h3>Kid view</h3>
+      <p>Kids get their own login that only shows their calendar, chores, and meals. Bills and budget stay hidden.</p></div>
+  </section>
 
-<a class="back" href="/">← Back to Helpful Hub</a>
+  <h2>Set up in minutes</h2>
+  <p class="h2sub">No app store, no downloads. It runs in your phone's browser and installs to your home screen.</p>
+  <section class="steps">
+    <div class="step"><span class="num">1</span><h3>Create your hub</h3>
+      <p>Sign up free and add your bills, events, and lists.</p></div>
+    <div class="step"><span class="num">2</span><h3>Invite your household</h3>
+      <p>Share a simple invite code. They make their own login and join your hub.</p></div>
+    <div class="step"><span class="num">3</span><h3>Everyone's on the same page</h3>
+      <p>Reminders ring before things are due, and paid bills check off for everyone.</p></div>
+  </section>
+
+  <section class="promise">
+    <h2>Free, no ads, no selling your data</h2>
+    <p>Helpful Hub was built by a family in Chicago for their own household. It's free to use, there are no ads, and your data is never sold. Extra features may be added later, but everything that's free now stays free.</p>
+    <a class="cta" href="/">Get started free</a>
+  </section>
+
+  <footer>
+    Questions or ideas? <a href="mailto:helpfulhub.support@gmail.com">helpfulhub.support@gmail.com</a><br />
+    <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/">Sign in</a>
+  </footer>
 </main>
 </body>
 </html>
