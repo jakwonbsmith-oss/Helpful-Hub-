@@ -1834,13 +1834,11 @@ function ScheduleTab({
   const timedEvents = events.filter((e) => !eventAllDay(e) && eventTime(e));
   const dayMeals = data.meals.filter((m) => m.date === day);
   const dayChores = data.chores.filter((c) => c.dueDate === day);
-  const dayBillOccs = billOccurrencesOnDay(data.bills, data.billPayments, day);
   const dayAutos = (data.autoTasks ?? []).filter((t) => t.dueDate === day);
   const dayHolidays = holidaysOnDay(day);
   const hasDue =
     dayHolidays.length > 0 ||
     allDayEvents.length > 0 ||
-    dayBillOccs.length > 0 ||
     dayChores.length > 0 ||
     dayAutos.length > 0;
 
@@ -1969,15 +1967,6 @@ function ScheduleTab({
                 </li>
               ),
             )}
-            {dayBillOccs.map((occ) => (
-              <BillOccurrenceRow
-                key={`sched-bill-${occ.bill.id}-${occ.monthKey}`}
-                data={data}
-                occ={occ}
-                subline={billDueSubline(data, occ)}
-                setSheet={setSheet}
-              />
-            ))}
             {dayChores.map((c) => {
               const inner = (
                 <>
