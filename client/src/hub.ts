@@ -482,6 +482,20 @@ export function isBillOccurrencePaid(
   );
 }
 
+/** YYYY-MM-DD the bill's occurrence on `dueKey` was marked paid, or
+    null when it is unpaid. Legacy rows (no due_key) match by month. */
+export function billPaidDate(
+  payments: BillPayment[],
+  billId: number,
+  dueKey: string,
+): string | null {
+  const mk = monthOf(dueKey);
+  const row = payments.find(
+    (p) => p.billId === billId && (p.dueKey === dueKey || (p.dueKey == null && p.monthKey === mk)),
+  );
+  return row?.paidDate ?? null;
+}
+
 /** True when the bill shows on `dateKey` as paid — it was marked paid on
     that date. */
 export function isBillPaidOnDay(
