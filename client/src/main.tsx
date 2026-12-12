@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import "./theme.css";
 import { spaceView } from "./spaceTarget";
-import { applyTheme, readThemePreference, resolveTheme, systemPrefersDark } from "./theme";
+import { applyBackground, applyTheme, readBackground, readThemePreference, resolveTheme, systemPrefersDark } from "./theme";
 import { Widget } from "./Widget";
 
 const queryClient = new QueryClient();
@@ -14,6 +14,7 @@ const queryClient = new QueryClient();
 // paints the surface and sets data-theme itself.
 if (spaceView !== "widget") {
   applyTheme(resolveTheme(readThemePreference(), systemPrefersDark()));
+  applyBackground(readBackground());
 }
 
 const rootEl = document.querySelector<HTMLElement>("[data-generated-space-root]");
