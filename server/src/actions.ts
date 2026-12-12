@@ -1138,7 +1138,7 @@ async function saveEventAttendees(ctx: Ctx, eventId: number, attendeeIds: number
 
 // How often a bill recurs: monthly, weekly, every 2 weeks, or every N
 // days (frequencyDays). Monthly is the old behavior.
-const billFrequencyInput = z.enum(["monthly", "weekly", "biweekly", "every_x_days", "yearly"]);
+const billFrequencyInput = z.enum(["once", "monthly", "weekly", "biweekly", "every_x_days", "yearly"]);
 
 // One split entry per member: their percent share of a shared bill.
 const billSplitInput = z.array(
