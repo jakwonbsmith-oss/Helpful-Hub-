@@ -1679,7 +1679,7 @@ export const Actions = {
 
   loginAccount: defineAction({
     description:
-      "Signs in with an existing account's email and password and returns that account. Fails when no account exists for the email or the password doesn't match, so the sign-in page can point the person to Create account or Join with an invite code.",
+      "Signs in with an existing account's email and password and returns that account. Fails with one generic message whether no account exists for the email or the password doesn't match, so the sign-in page can't be used to check which emails have accounts.",
     request: z.object({
       email: z.string().trim().email().max(200),
       password: z.string().min(1).max(200),
@@ -1694,13 +1694,11 @@ export const Actions = {
         .where(eq(schema.accounts.email, email));
       const account = rows[0];
       if (!account) {
-        throw new Error(
-          "No account for that email yet — create an account, or join with an invite code if someone invited you.",
-        );
+        throw new Error("Email or password doesn't match. Check both and try again.");
       }
       const check = await verifyPassword(args.password, account);
       if (!check) {
-        throw new Error("That password doesn't match this account. Check it and try again.");
+        throw new Error("Email or password doesn't match. Check both and try again.");
       }
       if (check === "legacy") {
         // Old SHA-256 row and the password just proved itself — upgrade
@@ -2314,7 +2312,7 @@ export const Actions = {
 
   createInvite: defineAction({
     description:
-      "Creates an invite into the caller's own household for the invite loop: returns a shareable invite code (like HUB-K7M2QX), valid for 24 hours. The signed-in person shares the code however they like; the invited person enters it on the sign-in page and creates their own login in that household. Optionally addressed to one person's name/email.",
+      "Creates an invite into the caller's own household for the invite loop: returns a shareable invite code (like HUB-K7M2QX), valid for 24 hours. Owner-only — members and kids can't invite people into the hub. The owner shares the code however they like; the invited person enters it on the sign-in page and creates their own login in that household. Optionally addressed to one person's name/email.",
     request: z.object({
       createdByName: z.string().trim().min(1).max(60),
       createdByEmail: z.string().trim().email().max(200),
@@ -2323,6 +2321,7 @@ export const Actions = {
     }),
     response: createInviteResponse,
     async handler(ctx, args): Promise<z.infer<typeof createInviteResponse>> {
+      await requireOwner(ctx);
       const db = ctx.db<typeof schema>();
       if (args.inviteeEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(args.inviteeEmail)) {
         throw new Error("That invite email doesn't look right. Check it, or leave it blank to invite anyone with the code.");
