@@ -2873,8 +2873,8 @@ function CalendarTab({
                     {cellHolidays.length > 1 ? ` +${cellHolidays.length - 1}` : ""}
                   </span>
                 ) : null}
-                {cellColors.length > 0 || cellPaid ? (
-                  <span className="flex h-2.5 items-center gap-0.5" aria-hidden="true">
+                {cellPaid || cellColors.length > 0 ? (
+                  <span className="flex flex-col items-center gap-0.5" aria-hidden="true">
                     {cellPaid ? (
                       <Check
                         size={10}
@@ -2882,13 +2882,17 @@ function CalendarTab({
                         className={selected ? "text-white" : "text-teal-400"}
                       />
                     ) : null}
-                    {cellColors.map((c) => (
-                      <span
-                        key={c}
-                        className="h-2 w-1 rounded-full"
-                        style={{ backgroundColor: c }}
-                      />
-                    ))}
+                    {cellColors.length > 0 ? (
+                      <span className="flex h-2 items-center gap-0.5">
+                        {cellColors.map((c) => (
+                          <span
+                            key={c}
+                            className="h-2 w-1 rounded-full"
+                            style={{ backgroundColor: c }}
+                          />
+                        ))}
+                      </span>
+                    ) : null}
                   </span>
                 ) : null}
               </button>
