@@ -150,7 +150,7 @@ type Tab = "calendar" | "lists" | "chores" | "meals" | "budget" | "family" | "au
 
 type Sheet =
   | { kind: "event"; event?: HubEvent; date?: string }
-  | { kind: "chore"; chore?: Chore }
+  | { kind: "chore"; chore?: Chore; date?: string }
   | { kind: "meal"; date: string; slot: MealSlot }
   | { kind: "member"; member?: Member }
   | { kind: "bill"; bill?: Bill }
@@ -869,14 +869,14 @@ function CalendarTab({
   return (
     <div className="flex flex-col gap-4">
       {detailDay !== null ? (
-        <div>
+        <div className="sticky top-[calc(4.0625rem+env(safe-area-inset-top,0px))] z-20">
           <button
             type="button"
             onClick={() => {
               onSelectDay(today);
               setDetailDay(null);
             }}
-            className="flex items-center gap-1 rounded-full bg-[var(--accent)] px-4 py-2 text-base font-black text-white"
+            className="flex items-center gap-1 rounded-full bg-[var(--accent)] px-4 py-2 text-base font-black text-white shadow-lg"
           >
             <ChevronLeft size={20} strokeWidth={3} /> Upcoming
           </button>
@@ -1114,7 +1114,23 @@ function CalendarTab({
       </section>
 
       {detailDay !== null ? (
-      <Card title={formatDayLong(selectedDay)}>
+      <Card
+        title={formatDayLong(selectedDay)}
+        headerAction={
+          /* Kid Safe View: kids can't add anything, so no quick-add. */
+          !isKid ? (
+            <button
+              type="button"
+              aria-label="Quick add"
+              aria-expanded={quickOpen}
+              onClick={onQuickAdd}
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[var(--accent)] text-white"
+            >
+              <Plus size={22} strokeWidth={3} />
+            </button>
+          ) : undefined
+        }
+      >
         <button
           type="button"
           onClick={() => {
@@ -4118,17 +4134,19 @@ function EventSheet({
 function ChoreSheet({
   data,
   initial,
+  presetDate,
   onClose,
 }: {
   data: HubData;
   initial?: Chore;
+  presetDate?: string;
   onClose: () => void;
 }) {
   const [title, setTitle] = useState(initial?.title ?? "");
   const [assignee, setAssignee] = useState<string>(
     initial?.assigneeMemberId ? String(initial.assigneeMemberId) : "",
   );
-  const [dueDate, setDueDate] = useState(initial?.dueDate ?? todayKey());
+  const [dueDate, setDueDate] = useState(initial?.dueDate ?? presetDate ?? todayKey());
   const [priority, setPriority] = useState<"low" | "normal" | "high">(initial?.priority ?? "normal");
   const [recurrence, setRecurrence] = useState<Chore["recurrence"]>(initial?.recurrence ?? "none");
   const [recurrenceDays, setRecurrenceDays] = useState<number[]>(() =>
@@ -5777,8 +5795,8 @@ export function App() {
     setQuickOpen(false);
     setMenuOpen(false);
     if (kind === "event") setSheet({ kind: "event", date: selectedDay });
-    else if (kind === "chore") setSheet({ kind: "chore" });
-    else if (kind === "meal") setSheet({ kind: "meal", date: todayKey(), slot: "dinner" });
+    else if (kind === "chore") setSheet({ kind: "chore", date: selectedDay });
+    else if (kind === "meal") setSheet({ kind: "meal", date: selectedDay, slot: "dinner" });
     else if (kind === "list") setTab("lists");
     else if (kind === "expense") {
       setTab("budget");
@@ -5794,7 +5812,7 @@ export function App() {
     }
     else if (kind === "autoTask") {
       setTab("auto");
-      setSheet({ kind: "autoTask" });
+      setSheet({ kind: "autoTask", date: selectedDay });
     }
     else setTab("family");
   };
@@ -6203,7 +6221,7 @@ export function App() {
             onClose={() => setSheet(null)}
           />
         ) : sheet.kind === "chore" ? (
-          <ChoreSheet data={data} initial={sheet.chore} onClose={() => setSheet(null)} />
+          <ChoreSheet data={data} initial={sheet.chore} presetDate={sheet.date} onClose={() => setSheet(null)} />
         ) : sheet.kind === "meal" ? (
           <MealSheet data={data} date={sheet.date} slot={sheet.slot} onClose={() => setSheet(null)} />
         ) : sheet.kind === "member" && sheet.member ? (
