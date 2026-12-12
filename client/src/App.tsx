@@ -1684,9 +1684,6 @@ function ListCard({
       <div className="mb-3 flex items-center justify-between gap-2">
         <h2 className="text-lg font-black">{list.name}</h2>
         <div className="flex items-center gap-2">
-          <span className="text-sm font-bold text-[var(--dim)]">
-            {open} open · {list.items.length} total
-          </span>
           {confirming ? (
             <span className="flex items-center gap-1">
               <button
