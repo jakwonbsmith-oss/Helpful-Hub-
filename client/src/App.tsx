@@ -2549,13 +2549,15 @@ function BudgetTab({
                       className="min-w-0 flex-1 text-left"
                     >
                       <span className="block truncate font-bold">{b.name}</span>
+                    </button>
+                    <span className="shrink-0 text-right">
+                      <span className="block font-black tnum">{moneyExact(b.amountCents)}{billAmountSuffix(b)}</span>
                       {b.dueDay ? (
                         <span className="block text-sm font-semibold text-[var(--dim)]">
                           Due day {b.dueDay}
                         </span>
                       ) : null}
-                    </button>
-                    <span className="shrink-0 font-black tnum">{moneyExact(b.amountCents)}{billAmountSuffix(b)}</span>
+                    </span>
                     {notStarted ? (
                       <span className="shrink-0 rounded-full bg-[var(--surface-3)] px-3 py-1.5 text-sm font-black text-[var(--dim)]">
                         Starts {formatMonthLong(startsThisMonth)}
