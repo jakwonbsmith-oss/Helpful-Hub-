@@ -5201,7 +5201,9 @@ function BillSheet({
   );
   // The amount label follows the frequency.
   const amountLabel =
-    frequency === "weekly"
+    frequency === "once"
+      ? "Amount ($)"
+      : frequency === "weekly"
       ? "Amount ($/wk)"
       : frequency === "biweekly"
         ? "Amount ($/2 wks)"
@@ -5837,7 +5839,7 @@ function VoiceSheet({ data, onClose }: { data: HubData; onClose: () => void }) {
   const describe = (d: VoiceDraft): string => {
     if (d.kind === "event") return `Event: ${d.title} — ${d.date}${d.time ? ` at ${d.time}` : " (all day)"}`;
     if (d.kind === "chore") return `Chore: ${d.title} — due ${d.date}`;
-    if (d.kind === "bill") return `Bill: ${d.name} — $${(d.amountCents / 100).toFixed(2)}, due day ${d.dueDay} (shared, split equally)`;
+    if (d.kind === "bill") return `Bill: ${d.name} — $${(d.amountCents / 100).toFixed(2)}, due day ${d.dueDay}, ${d.frequency === "once" ? "one-time" : `recurring ${d.frequency}`} (shared, split equally)`;
     return `List${d.listName ? ` (${d.listName})` : ""}: ${d.items.join(", ")}`;
   };
 
@@ -5853,7 +5855,7 @@ function VoiceSheet({ data, onClose }: { data: HubData; onClose: () => void }) {
       } else if (draft.kind === "bill") {
         if (draft.amountCents <= 0) { setError("I didn't hear an amount. Say it like \"Electric bill 96 dollars due on the 15th\"."); setSaving(false); return; }
         const equal = equalSplitPercents(data.members.length);
-        await addBill.mutateAsync({ name: draft.name, amountCents: draft.amountCents, category: "Bills", memberId: null, shared: true, dueDay: draft.dueDay, reminderTime: "09:00", startMonth: monthOf(todayKey()), frequency: "monthly", frequencyDays: null, splits: data.members.map((m, i) => ({ memberId: m.id, percent: equal[i] ?? 0 })) });
+        await addBill.mutateAsync({ name: draft.name, amountCents: draft.amountCents, category: "Bills", memberId: null, shared: true, dueDay: draft.dueDay, reminderTime: "09:00", startMonth: monthOf(todayKey()), frequency: draft.frequency, frequencyDays: null, splits: data.members.map((m, i) => ({ memberId: m.id, percent: equal[i] ?? 0 })) });
       } else {
         const wanted = (draft.listName ?? "").toLowerCase();
         const list = data.lists.find((l) => l.name.toLowerCase() === wanted) ??
