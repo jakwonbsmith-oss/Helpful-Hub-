@@ -18,38 +18,22 @@ import { useInstallPrompt, type InstallPromptState } from "./installPrompt";
 
 import {
 AlertCircle,
-ArrowDown,
 ArrowRight,
-ArrowUp,
-Activity,
 Bell,
-BellRing,
 CalendarDays,
 Car,
 Check,
 ChevronLeft,
 ChevronRight,
-  ChevronDown,
-Cloud,
-CloudLightning,
-CloudRain,
-CloudSnow,
-CloudSun,
-Copy,
-Droplets,
-Eye,
-EyeOff,
+  Copy,
 Fingerprint,
 Flame,
 Gauge,
 Heart,
 Home,
-LayoutGrid,
 ListChecks,
-LocateFixed,
 LogOut,
 Mail,
-MapPin,
 Menu,
 Moon,
 Pencil,
@@ -57,7 +41,6 @@ Plus,
 Receipt,
 RefreshCw,
 Repeat,
-RotateCcw,
 Settings,
 Share2,
 ShoppingCart,
@@ -65,14 +48,11 @@ Star,
 Sun,
 Ticket,
 Trash2,
-TrendingDown,
-TrendingUp,
 TriangleAlert,
 UserPlus,
 Users,
 UtensilsCrossed,
 Wallet,
-Wind,
 Wrench,
 X,
 } from "lucide-react";
@@ -112,22 +92,18 @@ billsActiveInMonth,
 billOccurrencesOnDay,
 billsShownOnDay,
 billPaidDate,
-currentBillOccurrence,
 equalSplitPercents,
 isBillOccurrencePaid,
-isBillPaid,
 isBillPaidOnDay,
 isBillSharePaid,
 unpaidDueOccurrences,
 BILL_FREQUENCIES,
 dowLong,
-dowShort,
 formatDayLong,
 formatDayShort,
 formatMonthLong,
 formatTime,
 formatWeekRange,
-homeDayKey,
 holidayKindLabel,
 holidaysOnDay,
 mondayOf,
@@ -146,14 +122,9 @@ choreRecurrenceLabel,
 eventRepeatLabel,
 parseRecurrenceDays,
 displayEventsOnDay,
-HOME_HUB_SECTIONS,
-homeHubSectionTitle,
-menuTabsHiddenBySections,
-resolveHomeHubLayout,
 vehicleLabel,
 vehicleShortLabel,
 type AutoTask,
-type HomeHubSectionId,
 type Bill,
 type BillFrequency,
 type BillOccurrence,
@@ -175,7 +146,7 @@ type Vehicle,
 
 
 
-type Tab = "home" | "calendar" | "lists" | "chores" | "meals" | "budget" | "family" | "auto" | "settings";
+type Tab = "calendar" | "lists" | "chores" | "meals" | "budget" | "family" | "auto" | "settings";
 
 type Sheet =
   | { kind: "event"; event?: HubEvent; date?: string }
@@ -654,556 +625,6 @@ function AutoTaskRow({
   );
 }
 
-/**
- * The Hub's bills card: every unpaid occurrence due today or earlier stays
- * listed (red once overdue) until marked paid, followed by the next
- * upcoming bills and any bills with no due day set.
- */
-function BillsDueCard({
-  data,
-  setSheet,
-  goTab,
-}: {
-  data: HubData;
-  setSheet: (s: Sheet) => void;
-  goTab: (t: Tab) => void;
-}) {
-  const today = todayKey();
-  const dueNow = unpaidDueOccurrences(data.bills, data.billPayments, today);
-  const dueIds = new Set(dueNow.map((o) => o.bill.id));
-  const upcoming = data.bills
-    .filter((b) => b.dueDay != null && !dueIds.has(b.id))
-    .map((b) => currentBillOccurrence(b, data.billPayments, today))
-    .filter(
-      (o): o is BillOccurrence =>
-        // A bill whose starting month is still ahead only previews once
-        // its first due date is within the next month, like any other
-        // upcoming monthly bill.
-        o != null && !o.paid && o.dueKey > today && o.dueKey <= addDays(today, 31),
-    )
-    .sort((a, b) => a.dueKey.localeCompare(b.dueKey))
-    .slice(0, 3);
-  const nextStartMonth = data.bills
-    .map((b) => billStartMonth(b))
-    .filter((mk) => mk > monthOf(today))
-    .sort()[0];
-  const undated = data.bills.filter(
-    (b) => b.dueDay == null && billActiveInMonth(b, monthOf(today)),
-  );
-  const overdueCount = dueNow.filter((o) => o.overdue).length;
-  // Only bills that have started by this month count toward the total.
-  // Each occurrence counts what is still owed on it — the amount minus
-  // the shares already paid, or nothing when it is paid — so a weekly
-  // bill counts about four times its amount, not once, and paying drops
-  // the total.
-  const billsMonthlyTotal = billsActiveInMonth(data.bills, monthOf(today)).reduce(
-    (n, b) =>
-      n +
-      billOccurrenceKeysInMonth(b, monthOf(today)).reduce(
-        (m, k) =>
-          m +
-          billRemainingCents(
-            b,
-            data.billPayments,
-            data.billSharePayments,
-            k,
-            data.members.map((mm) => mm.id),
-          ),
-        0,
-      ),
-    0,
-  );
-
-  return (
-    <Card title="Bills Due" actionLabel="Budget" onAction={() => goTab("budget")}>
-      {data.bills.length === 0 ? (
-        <p className="text-[var(--dim)]">
-          No recurring bills yet. Add rent, utilities, or subscriptions on the Budget
-          tab and they&apos;ll show up here and on the calendar on their due day.
-        </p>
-      ) : (
-        <>
-          {overdueCount > 0 ? (
-            <p className="mb-2 font-black text-red-400">
-              {overdueCount} bill{overdueCount === 1 ? " is" : "s are"} overdue. They
-              stay here until marked paid.
-            </p>
-          ) : null}
-          {dueNow.length === 0 && upcoming.length === 0 && undated.length === 0 ? (
-            <p className="text-[var(--dim)]">
-              No bills due right now
-              {nextStartMonth
-                ? ` The next bill starts in ${formatMonthLong(nextStartMonth)}.`
-                : "."}
-            </p>
-          ) : null}
-          <ul className="flex flex-col gap-2">
-            {[...dueNow, ...upcoming].map((occ) => (
-              <BillOccurrenceRow
-                key={`${occ.bill.id}-${occ.monthKey}`}
-                data={data}
-                occ={occ}
-                subline={billDueSubline(data, occ)}
-                setSheet={setSheet}
-              />
-            ))}
-            {undated.map((bill) => {
-              const mk = monthOf(today);
-              const occ: BillOccurrence = {
-                bill,
-                dueKey: today,
-                monthKey: mk,
-                paid: isBillPaid(data.billPayments, bill.id, mk),
-                overdue: false,
-              };
-              return (
-                <BillOccurrenceRow
-                  key={`${bill.id}-undated`}
-                  data={data}
-                  occ={occ}
-                  subline={`No due day set · ${billOwnerLabel(data, bill)}`}
-                  setSheet={setSheet}
-                />
-              );
-            })}
-          </ul>
-          <p className="mt-3 font-semibold text-[var(--dim)] tnum">
-            Total bills: {moneyExact(billsMonthlyTotal)}/mo
-          </p>
-        </>
-      )}
-    </Card>
-  );
-}
-
-function WeekStrip({
-  data,
-  weekStart,
-  selectedDay,
-  onSelectDay,
-  onShiftWeek,
-}: {
-  data: HubData;
-  weekStart: string;
-  selectedDay: string;
-  onSelectDay: (d: string) => void;
-  onShiftWeek: (dir: number) => void;
-}) {
-  const today = todayKey();
-  const days = weekKeys(weekStart);
-  return (
-    <section
-      aria-label="Week at a glance"
-      className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
-    >
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <div>
-          <h2 className="text-lg font-black">This Week</h2>
-          <p className="text-sm text-[var(--dim)]">{formatWeekRange(weekStart)}</p>
-        </div>
-        <div className="flex gap-1">
-          <button
-            type="button"
-            aria-label="Previous week"
-            onClick={() => onShiftWeek(-1)}
-            className="grid h-9 w-9 place-items-center rounded-full bg-[var(--surface-2)]"
-          >
-            <ChevronLeft size={18} />
-          </button>
-          <button
-            type="button"
-            aria-label="Next week"
-            onClick={() => onShiftWeek(1)}
-            className="grid h-9 w-9 place-items-center rounded-full bg-[var(--surface-2)]"
-          >
-            <ChevronRight size={18} />
-          </button>
-        </div>
-      </div>
-      <div className="grid grid-cols-7 gap-1">
-        {days.map((d) => {
-          const dayEvents = displayEventsOnDay(data, d);
-          const dayMeals = data.meals.filter((m) => m.date === d);
-          const openChores = data.chores.filter((c) => !c.done && c.dueDate === d).length;
-          const dayBills = billsShownOnDay(data.bills, data.billPayments, d).filter(
-            (b) => !isBillPaidOnDay(data.billPayments, b.id, d),
-          );
-          const billsOverdue = d < today && dayBills.length > 0;
-          const dayAuto = (data.autoTasks ?? []).filter(
-            (t) => !t.done && t.dueDate === d,
-          );
-          const autoOverdue = d < today && dayAuto.length > 0;
-          const selected = d === selectedDay;
-          // A day with anything still to do gets a pale blue tint instead
-          // of dots. Unpaid bills, open chores, and open auto services
-          // count; events only count from today onward — once an event's
-          // date has passed, the day turns regular again.
-          const tinted =
-            (d >= today && dayEvents.length > 0) ||
-            dayBills.length > 0 ||
-            openChores > 0 ||
-            dayAuto.length > 0;
-          const labelOverdue = billsOverdue || autoOverdue || (openChores > 0 && d < today);
-          // Past its date and still open — unpaid or missed — the day
-          // turns red instead of blue.
-          const overdueDay = labelOverdue;
-          return (
-            <button
-              key={d}
-              type="button"
-              onClick={() => onSelectDay(d)}
-              aria-label={`${formatDayLong(d)}: ${dayEvents.length} events, ${dayMeals.length} meals planned, ${openChores} chores due${dayBills.length > 0 ? `, ${dayBills.length} bill${dayBills.length === 1 ? "" : "s"} due${billsOverdue ? " (overdue)" : ""}` : ""}${dayAuto.length > 0 ? `, ${dayAuto.length} auto service${dayAuto.length === 1 ? "" : "s"} due${autoOverdue ? " (overdue)" : ""}` : ""}`}
-              aria-pressed={selected}
-              className={`flex flex-col items-center gap-1 rounded-2xl px-1 py-2 ${
-                selected
-                  ? "bg-[var(--surface-3)]"
-                  : overdueDay
-                    ? "bg-[#fee2e2] text-[#7f1d1d]"
-                    : tinted
-                      ? "bg-[#dbeafe] text-[#0c1d38]"
-                      : ""
-              }`}
-            >
-              <span className={`text-xs font-bold ${overdueDay && !selected ? "text-[#7f1d1d]" : tinted && !selected ? "text-[#475569]" : "text-[var(--dim)]"}`}>{dowShort(d)}</span>
-              <span
-                className={`grid h-8 w-8 place-items-center rounded-full text-base font-black tnum ${
-                  d === today ? "bg-[var(--accent)] text-white" : ""
-                }`}
-              >
-                {Number(d.slice(8, 10))}
-              </span>
-              <span
-                className={`max-w-full truncate text-[10px] font-bold ${
-                  labelOverdue
-                    ? tinted
-                      ? "text-red-600"
-                      : "text-red-400"
-                    : tinted
-                      ? "text-[#475569]"
-                      : "text-[var(--dim)]"
-                }`}
-              >
-                {[
-                  ...(openChores > 0
-                    ? [`${openChores} chore${openChores === 1 ? "" : "s"}`]
-                    : []),
-                  ...(dayBills.length > 0
-                    ? [`${dayBills.length} bill${dayBills.length === 1 ? "" : "s"}`]
-                    : []),
-                  ...(dayAuto.length > 0 ? [`${dayAuto.length} auto`] : []),
-                ].join(" · ") || " "}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-    </section>
-  );
-}
-
-/* ------------------------------ Weather card ----------------------------- */
-
-type WeatherData = ApiResponse<typeof api, "getWeather">;
-
-function isCoordString(s: string | null | undefined): boolean {
-  return !!s && /^-?\d{1,3}(?:\.\d+)?\s*,\s*-?\d{1,3}(?:\.\d+)?$/.test(s.trim());
-}
-
-function tempLabel(value: number | null | undefined, unit: string): string {
-  if (value == null || !Number.isFinite(value)) return "—";
-  const u = unit?.trim() || "°F";
-  const suffix = u.includes("°") ? u : `°${u.replace(/^°/, "")}`;
-  return `${Math.round(value)}${suffix}`;
-}
-
-function WeatherGlyph({ description, size = 40 }: { description: string | null; size?: number }) {
-  const d = (description ?? "").toLowerCase();
-  const cls = "shrink-0 text-[var(--accent)]";
-  if (d.includes("thunder") || d.includes("storm") || d.includes("lightning"))
-    return <CloudLightning size={size} className={cls} aria-hidden="true" />;
-  if (d.includes("snow") || d.includes("flurr") || d.includes("blizzard"))
-    return <CloudSnow size={size} className={cls} aria-hidden="true" />;
-  if (d.includes("rain") || d.includes("shower") || d.includes("drizzle"))
-    return <CloudRain size={size} className={cls} aria-hidden="true" />;
-  if (d.includes("partly") || d.includes("mostly sunny") || d.includes("few clouds"))
-    return <CloudSun size={size} className={cls} aria-hidden="true" />;
-  if (d.includes("cloud") || d.includes("overcast") || d.includes("fog") || d.includes("mist"))
-    return <Cloud size={size} className={cls} aria-hidden="true" />;
-  if (d.includes("clear") || d.includes("sunny"))
-    return <Sun size={size} className={cls} aria-hidden="true" />;
-  return <CloudSun size={size} className={cls} aria-hidden="true" />;
-}
-
-function WeatherCard({ data }: { data: HubData }) {
-  const qc = useQueryClient();
-  const saved = data.weatherLocation;
-  const savedIsCoords = isCoordString(saved);
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState("");
-  const [formError, setFormError] = useState("");
-  const [geoStatus, setGeoStatus] = useState<"idle" | "detecting" | "denied" | "unavailable">("idle");
-  const autoAttempted = useRef(false);
-
-  const invalidateWeather = () => {
-    void qc.invalidateQueries({ queryKey: ["hub"] });
-    void qc.invalidateQueries({ queryKey: ["weather"] });
-  };
-  const setLocation = useMutation({
-    mutationFn: async (args: { location: string }) => await api.setWeatherLocation(args),
-    onSuccess: () => {
-      setEditing(false);
-      setFormError("");
-      invalidateWeather();
-    },
-    onError: (e) => setFormError(e.message || "That location couldn't be saved. Try again."),
-  });
-  const clearLocation = useMutation({
-    mutationFn: async () => await api.clearWeatherLocation({}),
-    onSuccess: () => {
-      setEditing(false);
-      setDraft("");
-      autoAttempted.current = true;
-      try {
-        localStorage.setItem("hearth-weather-auto-attempted", "1");
-      } catch {
-        /* storage unavailable */
-      }
-      invalidateWeather();
-    },
-  });
-
-  const weather = useQuery({
-    queryKey: ["weather", saved],
-    queryFn: () => api.getWeather({}),
-    enabled: !!saved,
-    staleTime: 15 * 60 * 1000,
-    retry: 1,
-  });
-  const w: WeatherData | undefined = weather.data;
-
-  const detectLocation = (isAuto = false) => {
-    if (!("geolocation" in navigator)) {
-      setGeoStatus("unavailable");
-      return;
-    }
-    setGeoStatus("detecting");
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setGeoStatus("idle");
-        const loc = `${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`;
-        setLocation.mutate({ location: loc });
-      },
-      (err) => {
-        // Denied / unavailable / timeout all fall back to manual entry.
-        setGeoStatus(err.code === err.PERMISSION_DENIED ? "denied" : "unavailable");
-        if (!isAuto) {
-          // keep the form visible so the fallback is obvious
-          setEditing(true);
-        }
-      },
-      { timeout: 9000, maximumAge: 10 * 60 * 1000 },
-    );
-  };
-
-  // Automatic detection only once per device: remember the attempt in
-  // storage so reopening the home screen (which remounts this card)
-  // doesn't ask for location again. "Use my location automatically"
-  // still detects on demand whenever it's tapped.
-  useEffect(() => {
-    if (saved) return;
-    if (autoAttempted.current) return;
-    autoAttempted.current = true;
-    try {
-      if (localStorage.getItem("hearth-weather-auto-attempted") === "1") return;
-      localStorage.setItem("hearth-weather-auto-attempted", "1");
-    } catch {
-      /* storage unavailable — fall through and detect this once */
-    }
-    detectLocation(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [saved]);
-
-  const showForm = !saved || editing;
-  const displayLocation = w?.location && !isCoordString(w.location) ? w.location : savedIsCoords ? "Your location" : (saved ?? "");
-
-  const submitManual = (e: FormEvent) => {
-    e.preventDefault();
-    if (!draft.trim()) {
-      setFormError("Type a city, state, or ZIP first, or use automatic location above.");
-      return;
-    }
-    setFormError("");
-    setLocation.mutate({ location: draft.trim() });
-  };
-
-  if (showForm) {
-    return (
-      <section aria-label="Weather" className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-        <div className="flex items-start gap-3">
-          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-[var(--surface-2)]">
-            <CloudSun size={22} className="text-[var(--accent)]" aria-hidden="true" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <h2 className="text-lg font-black">Weather</h2>
-            <p className="text-sm font-semibold text-[var(--dim)]">
-              {geoStatus === "detecting"
-                ? "Detecting your location… if your browser asks, allow location access to show weather here automatically."
-                : geoStatus === "denied"
-                  ? "Location access was denied, so automatic weather isn't on. Type your location below, or allow location in your browser settings and try again."
-                  : geoStatus === "unavailable"
-                    ? "Automatic location isn't available on this device or browser. Type your location below instead."
-                    : saved
-                      ? "Change the location used for weather at the top of your hub."
-                      : "Weather for where you live, right at the top of your hub. We try your device location automatically, or type a place below."}
-            </p>
-          </div>
-        </div>
-        <div className="mt-3 flex flex-col gap-2">
-          <button
-            type="button"
-            onClick={() => detectLocation(false)}
-            disabled={geoStatus === "detecting" || setLocation.isPending}
-            className="flex items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-white disabled:opacity-60"
-          >
-            <LocateFixed size={18} />
-            {geoStatus === "detecting" ? "Detecting location…" : "Use my location automatically"}
-          </button>
-          <form onSubmit={submitManual} className="flex gap-2">
-            <label htmlFor="weather-location" className="sr-only">Location for weather</label>
-            <input
-              {...FIELDS.setWeatherLocation.location}
-              id="weather-location"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder={savedIsCoords ? "City, State or ZIP — e.g. Austin, TX" : "City, State or ZIP — e.g. Austin, TX"}
-              className={inputCls}
-            />
-            <button type="submit" disabled={setLocation.isPending} className="shrink-0 rounded-xl bg-[var(--surface-3)] px-4 font-black disabled:opacity-60">
-              Save
-            </button>
-          </form>
-          {savedIsCoords && !editing ? null : saved ? (
-            <p className="text-sm font-semibold text-[var(--dim)]">
-              Current: {savedIsCoords ? "your detected location" : saved}
-            </p>
-          ) : null}
-          {formError ? <p className="text-sm font-bold text-red-400">{formError}</p> : null}
-          {setLocation.isError && !formError ? (
-            <p className="text-sm font-bold text-red-400">That location couldn&apos;t be saved. Try again.</p>
-          ) : null}
-          <div className="flex flex-wrap gap-2">
-            {saved ? (
-              <>
-                <button type="button" onClick={() => { setEditing(false); setDraft(""); setFormError(""); }} className="rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-sm font-bold">
-                  Cancel
-                </button>
-                <button type="button" onClick={() => clearLocation.mutate()} className="rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-sm font-bold text-red-400">
-                  Clear location
-                </button>
-              </>
-            ) : null}
-          </div>
-        </div>
-      </section>
-    );
-  }
-
-  // Saved location, not editing: show the weather itself.
-  return (
-    <section aria-label="Weather" className="overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-      <div className="flex items-start justify-between gap-2">
-        <p className="flex min-w-0 items-center gap-1.5 text-sm font-black text-[var(--dim)]">
-          <MapPin size={15} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
-          <span className="truncate">{displayLocation || saved}</span>
-          {savedIsCoords ? <span className="shrink-0 rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-[11px] font-black">Auto-detected</span> : null}
-        </p>
-        <div className="flex shrink-0 gap-1">
-          <button type="button" aria-label="Detect my location for weather" onClick={() => detectLocation(false)} disabled={geoStatus === "detecting"} className="grid h-8 w-8 place-items-center rounded-full bg-[var(--surface-2)] disabled:opacity-60">
-            <LocateFixed size={15} />
-          </button>
-          <button type="button" aria-label="Refresh weather" onClick={() => void weather.refetch()} className="grid h-8 w-8 place-items-center rounded-full bg-[var(--surface-2)]">
-            <RefreshCw size={15} className={weather.isFetching ? "animate-spin" : ""} />
-          </button>
-          <button type="button" aria-label="Change weather location" onClick={() => { setDraft(savedIsCoords ? "" : (saved ?? "")); setEditing(true); }} className="grid h-8 w-8 place-items-center rounded-full bg-[var(--surface-2)]">
-            <Pencil size={15} />
-          </button>
-        </div>
-      </div>
-
-      {weather.isPending ? (
-        <p className="mt-3 font-bold text-[var(--dim)]">Loading weather for {displayLocation || saved}…</p>
-      ) : weather.isError || w?.error ? (
-        <div className="mt-3">
-          <p className="font-bold text-[var(--dim)]">{w?.error ?? "Weather couldn't be loaded right now."}</p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <button type="button" onClick={() => void weather.refetch()} className="rounded-full bg-[var(--accent)] px-4 py-2 text-sm font-black text-white">Refresh</button>
-            <button type="button" onClick={() => setEditing(true)} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-black">Change location</button>
-          </div>
-        </div>
-      ) : w ? (
-        <>
-          {w.alerts.length > 0 ? (
-            <div className="mt-3 rounded-2xl border border-red-500/50 bg-red-500/10 px-3 py-2">
-              {w.alerts.slice(0, 2).map((a, i) => (
-                <p key={i} className="text-sm font-black text-red-400">{a}</p>
-              ))}
-            </div>
-          ) : null}
-          <div className="mt-2 flex items-center gap-4">
-            <WeatherGlyph description={w.description} size={52} />
-            <div className="min-w-0">
-              <p className="text-xs font-black tracking-wide text-[var(--dim)] uppercase">Today</p>
-              <p className="mt-0.5 text-4xl leading-none font-black tnum">{tempLabel(w.temperature, w.unit)}</p>
-              <p className="mt-1 truncate font-bold">{w.description ?? "Current conditions"}</p>
-              <p className="text-sm font-semibold text-[var(--dim)]">
-                {w.feelsLike != null ? `Feels like ${tempLabel(w.feelsLike, w.unit)}` : ""}
-                {(() => {
-                  const hi = w.high ?? w.forecast[0]?.high ?? null;
-                  const lo = w.low ?? w.forecast[0]?.low ?? null;
-                  return hi != null && lo != null
-                    ? `${w.feelsLike != null ? " · " : ""}H ${tempLabel(hi, w.unit)} / L ${tempLabel(lo, w.unit)}`
-                    : lo != null
-                      ? `${w.feelsLike != null ? " · " : ""}Low ${tempLabel(lo, w.unit)}`
-                      : hi != null
-                        ? `${w.feelsLike != null ? " · " : ""}High ${tempLabel(hi, w.unit)}`
-                        : "";
-                })()}
-              </p>
-            </div>
-          </div>
-          {(w.humidityPercent != null || w.precipitationChance != null || w.wind) ? (
-            <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm font-bold text-[var(--dim)]">
-              {w.humidityPercent != null ? (
-                <span className="flex items-center gap-1"><Droplets size={14} /> {Math.round(w.humidityPercent)}% humidity</span>
-              ) : null}
-              {w.precipitationChance != null ? (
-                <span className="flex items-center gap-1"><CloudRain size={14} /> {Math.round(w.precipitationChance)}% chance of rain</span>
-              ) : null}
-              {w.wind ? (
-                <span className="flex items-center gap-1"><Wind size={14} /> {w.wind}</span>
-              ) : null}
-            </div>
-          ) : null}
-          {w.forecast[0]?.summary ? (
-            <p className="mt-3 text-sm font-semibold text-[var(--dim)]">
-              <span className="font-black text-[var(--text)]">Today: </span>
-              {w.forecast[0].summary}
-            </p>
-          ) : null}
-          {w.sources[0] ? (
-            <p className="mt-2 text-xs font-semibold text-[var(--dim)]">
-              Source: <a href={w.sources[0].url} target="_blank" rel="noreferrer" className="underline">{w.sources[0].title}</a>
-            </p>
-          ) : null}
-          {geoStatus === "denied" ? (
-            <p className="mt-2 text-sm font-bold text-[var(--dim)]">Location access was denied. Your typed/detected location above is still being used.</p>
-          ) : null}
-        </>
-      ) : null}
-    </section>
-  );
-}
-
 /* ------------------------------- Reminders ------------------------------- */
 
 async function createStagedReminders(
@@ -1239,7 +660,7 @@ function RemindersFieldUI({
       <span className={labelCls}>Reminders — up to 3</span>
       {offsets.length === 0 ? (
         <p className="mb-2 text-sm font-semibold text-[var(--dim)]">
-          No reminders yet. Add one and it will show on the Home Hub when it fires.
+          No reminders yet. Add one and it will pop up when it fires.
         </p>
       ) : (
         <ul className="mb-2 flex flex-wrap gap-2">
@@ -1342,458 +763,6 @@ function PersistedRemindersField({
   );
 }
 
-/** "5m ago", "2h ago", "3d ago" for a published time. */
-function timeAgo(ms: number | null): string {
-  if (ms == null) return "";
-  const mins = Math.max(0, Math.round((Date.now() - ms) / 60_000));
-  if (mins < 1) return "Just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.round(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return `${Math.round(hrs / 24)}d ago`;
-}
-
-/** Hub News section label for an activity item type. */
-const HUB_NEWS_SECTION: Record<
-  HubData["hubNews"][number]["itemType"],
-  string
-> = {
-  event: "events",
-  bill: "bills",
-  chore: "chores",
-  meal: "meals",
-  list: "lists",
-  "auto service": "auto",
-};
-
-/** First name only: "Jakwon smith" → "Jakwon", "Joi" stays "Joi". */
-function firstName(name: string): string {
-  return name.trim().split(" ")[0] ?? name;
-}
-
-/** Hub News — the last 5 things changed in the hub, and who did each
-    one. Hub-wide: everyone in the hub sees the same list. */
-/** Hub News — the last 5 things changed in the hub, and who did each
-    one. Hub-wide: everyone in the hub sees the same list. Tapping an
-    entry opens the item it is about (its detail/edit view, or its
-    section for lists, which have no detail view). Entries about items
-    that no longer exist — deleted entries, or old entries written
-    before items were linked — do nothing when tapped. */
-function HubNewsCard({
-  data,
-  setSheet,
-  goTab,
-  onSelectDay,
-}: {
-  data: HubData;
-  setSheet: (s: Sheet) => void;
-  goTab: (t: Tab) => void;
-  onSelectDay: (d: string) => void;
-}) {
-  const news = data.hubNews;
-  const openNewsItem = (item: HubData["hubNews"][number]) => {
-    // Deleted items are gone by definition, and old entries carry no
-    // reference — either way there is nothing to open. Never crash.
-    if (item.verb === "deleted" || item.itemId == null) return;
-    if (item.itemType === "event") {
-      const ev = data.events.find((e) => e.id === item.itemId);
-      if (!ev) return;
-      onSelectDay(ev.date);
-      goTab("calendar");
-      setSheet({ kind: "event", event: ev });
-    } else if (item.itemType === "bill") {
-      const bill = data.bills.find((b) => b.id === item.itemId);
-      if (!bill) return;
-      goTab("budget");
-      setSheet({ kind: "bill", bill });
-    } else if (item.itemType === "chore") {
-      const chore = data.chores.find((c) => c.id === item.itemId);
-      if (!chore) return;
-      goTab("chores");
-      setSheet({ kind: "chore", chore });
-    } else if (item.itemType === "meal") {
-      const meal = data.meals.find((m) => m.id === item.itemId);
-      if (!meal) return;
-      onSelectDay(meal.date);
-      goTab("meals");
-      setSheet({ kind: "meal", date: meal.date, slot: meal.slot });
-    } else if (item.itemType === "list") {
-      const list = data.lists.find((l) => l.id === item.itemId);
-      if (!list) return;
-      goTab("lists");
-    } else if (item.itemType === "auto service") {
-      const task = (data.autoTasks ?? []).find((t) => t.id === item.itemId);
-      if (!task) return;
-      goTab("auto");
-      setSheet({ kind: "autoTask", task });
-    }
-  };
-  return (
-    <section aria-label="Hub News" className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-      <div className="mb-3 flex items-center gap-2">
-        <h2 className="flex items-center gap-2 text-lg font-black">
-          <Activity size={19} className="text-[var(--accent)]" /> Hub News
-        </h2>
-      </div>
-      {news.length === 0 ? (
-        <p className="text-[var(--dim)]">Nothing changed yet. New activity will show up here.</p>
-      ) : (
-        <ul className="flex flex-col gap-2">
-          {news.map((item) => (
-            <li key={item.id}>
-              <button
-                type="button"
-                onClick={() => openNewsItem(item)}
-                className="block w-full rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
-              >
-                <span className="block font-bold">
-                  {item.verb === "added"
-                    ? `${firstName(item.actorName)} added ${item.itemTitle} to ${HUB_NEWS_SECTION[item.itemType]}`
-                    : `${firstName(item.actorName)} ${item.verb} ${item.itemTitle}`}
-                </span>
-                <span className="mt-0.5 block text-sm font-semibold text-[var(--dim)]">
-                  {timeAgo(item.createdAtMs) ? `${timeAgo(item.createdAtMs)}` : ""}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-/** My Stocks — the calling account's watched tickers (up to 5), each
-    with its price, plus price reminders. Each person picks their own
-    stocks; the price is delayed ~15 minutes and never invented. Up to
-    3 reminders per account in total, like every other reminder in the
-    hub. */
-function StockCard({ data }: { data: HubData }) {
-  const qc = useQueryClient();
-  const stock = data.stock;
-  const [adding, setAdding] = useState(false);
-  const [symbolDraft, setSymbolDraft] = useState("");
-  const [symbolError, setSymbolError] = useState("");
-  const [alertFor, setAlertFor] = useState<string | null>(null);
-  const [priceDraft, setPriceDraft] = useState("");
-  const [direction, setDirection] = useState<"above" | "below">("above");
-  const [alertError, setAlertError] = useState("");
-
-  const invalidate = () => {
-    void qc.invalidateQueries({ queryKey: ["hub"] });
-  };
-  const addSymbol = useMutation({
-    mutationFn: async (args: { symbol: string }) => await api.addStockSymbol(args),
-    onSuccess: () => {
-      setAdding(false);
-      setSymbolDraft("");
-      setSymbolError("");
-      invalidate();
-    },
-    onError: (e) => setSymbolError(e.message || "That stock couldn't be saved. Try again."),
-  });
-  const removeSymbol = useMutation({
-    mutationFn: async (args: { symbol: string }) => await api.removeStockSymbol(args),
-    onSuccess: () => {
-      invalidate();
-    },
-  });
-  const addAlert = useMutation({
-    mutationFn: async (args: { symbol: string; targetPrice: number; direction: "above" | "below" }) =>
-      await api.addStockAlert(args),
-    onSuccess: () => {
-      setAlertFor(null);
-      setPriceDraft("");
-      setAlertError("");
-      invalidate();
-    },
-    onError: (e) => setAlertError(e.message || "That reminder couldn't be saved. Try again."),
-  });
-  const removeAlert = useMutation({
-    mutationFn: async (args: { id: number }) => await api.removeStockAlert(args),
-    onSuccess: () => invalidate(),
-  });
-
-  const submitSymbol = (e: FormEvent) => {
-    e.preventDefault();
-    if (!symbolDraft.trim()) {
-      setSymbolError("Type a ticker first, like AAPL.");
-      return;
-    }
-    setSymbolError("");
-    addSymbol.mutate({ symbol: symbolDraft.trim() });
-  };
-  const submitAlert = (symbol: string) => (e: FormEvent) => {
-    e.preventDefault();
-    const price = Number(priceDraft);
-    if (!Number.isFinite(price) || price <= 0) {
-      setAlertError("Type a target price first, like 200.");
-      return;
-    }
-    setAlertError("");
-    addAlert.mutate({ symbol, targetPrice: price, direction });
-  };
-
-  const watched = stock.watched;
-  const unfired = stock.alerts.filter((a) => !a.fired);
-  const fired = stock.alerts.filter((a) => a.fired);
-  const showAddForm = watched.length === 0 || adding;
-
-  return (
-    <section aria-label="My Stocks" className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-lg font-black">
-          <TrendingUp size={19} className="text-[var(--accent)]" /> My Stocks
-          <span className="text-sm font-bold text-[var(--dim)]">({watched.length}/5)</span>
-        </h2>
-        {watched.length > 0 && watched.length < 5 && !adding ? (
-          <button
-            type="button"
-            onClick={() => {
-              setSymbolDraft("");
-              setSymbolError("");
-              setAdding(true);
-            }}
-            className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-sm font-bold"
-          >
-            <Plus size={14} /> Add a stock
-          </button>
-        ) : null}
-      </div>
-
-      {showAddForm ? (
-        <form onSubmit={submitSymbol} className="flex flex-col gap-2">
-          <p className="text-sm font-semibold text-[var(--dim)]">
-            Pick a stock to watch. Type its ticker, like AAPL or TSLA. Everyone in the hub
-            picks their own.
-          </p>
-          <div className="flex gap-2">
-            <label htmlFor="stock-symbol" className="sr-only">Stock ticker</label>
-            <input
-              {...FIELDS.addStockSymbol.symbol}
-              id="stock-symbol"
-              value={symbolDraft}
-              onChange={(e) => setSymbolDraft(e.target.value.toUpperCase())}
-              placeholder="Ticker — e.g. AAPL"
-              autoCapitalize="characters"
-              className={inputCls}
-            />
-            <button
-              type="submit"
-              disabled={addSymbol.isPending}
-              className="shrink-0 rounded-xl bg-[var(--accent)] px-4 font-black text-white disabled:opacity-60"
-            >
-              Save
-            </button>
-          </div>
-          {symbolError ? <p className="text-sm font-bold text-red-400">{symbolError}</p> : null}
-          {addSymbol.isError && !symbolError ? (
-            <p className="text-sm font-bold text-red-400">That stock couldn&apos;t be saved. Try again.</p>
-          ) : null}
-          {watched.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => {
-                setAdding(false);
-                setSymbolDraft("");
-                setSymbolError("");
-              }}
-              className="self-start rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-sm font-bold"
-            >
-              Cancel
-            </button>
-          ) : null}
-        </form>
-      ) : null}
-      {watched.length > 0 ? (
-        <div className="flex flex-col gap-3">
-          {watched.map((w) => {
-            const q = w.quote;
-            const rowUnfired = unfired.filter((a) => a.symbol === w.symbol);
-            return (
-              <div key={w.symbol} className="rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    {w.quoteError ? (
-                      <p className="text-sm font-bold text-red-400">{w.quoteError}</p>
-                    ) : q && q.price != null ? (
-                      <>
-                        <p className="text-sm font-bold text-[var(--dim)]">
-                          {q.name ? `${q.name} · ` : ""}
-                          {q.symbol}
-                        </p>
-                        <p className="mt-1 text-3xl font-black tnum">
-                          ${q.price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </p>
-                        {q.change != null && q.changePercent != null ? (
-                          <p
-                            className={`mt-1 flex items-center gap-1 text-sm font-black tnum ${
-                              q.change >= 0 ? "text-teal-400" : "text-red-400"
-                            }`}
-                          >
-                            {q.change >= 0 ? <TrendingUp size={15} /> : <TrendingDown size={15} />}
-                            {q.change >= 0 ? "+" : ""}
-                            {q.change.toFixed(2)} ({q.changePercent >= 0 ? "+" : ""}
-                            {q.changePercent.toFixed(2)}% today)
-                          </p>
-                        ) : null}
-                      </>
-                    ) : (
-                      <p className="text-[var(--dim)]">No price right now. Try reloading the hub.</p>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    aria-label={`Stop watching ${w.symbol}`}
-                    disabled={removeSymbol.isPending}
-                    onClick={() => {
-                      setAlertFor(null);
-                      removeSymbol.mutate({ symbol: w.symbol });
-                    }}
-                    className="shrink-0 rounded-full bg-[var(--surface)] px-2.5 py-1.5 text-sm font-black text-red-400 disabled:opacity-50"
-                  >
-                    <X size={15} />
-                  </button>
-                </div>
-
-                <div className="mt-2">
-                  {rowUnfired.length === 0 ? null : (
-                    <ul className="flex flex-col gap-2">
-                      {rowUnfired.map((a) => (
-                        <li
-                          key={a.id}
-                          className="flex items-center gap-2 rounded-2xl bg-[var(--surface)] px-3 py-2.5"
-                        >
-                          <span className="min-w-0 flex-1 truncate font-bold">
-                            Alert me when {a.symbol} goes {a.direction === "above" ? "above" : "below"} $
-                            {a.targetPrice.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </span>
-                          <button
-                            type="button"
-                            aria-label={`Remove reminder for $${a.targetPrice}`}
-                            disabled={removeAlert.isPending}
-                            onClick={() => removeAlert.mutate({ id: a.id })}
-                            className="shrink-0 rounded-full bg-[var(--surface-2)] px-2.5 py-1.5 text-sm font-black text-red-400 disabled:opacity-50"
-                          >
-                            <X size={15} />
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {unfired.length < 3 ? (
-                    alertFor === w.symbol ? (
-                      <form onSubmit={submitAlert(w.symbol)} className="mt-2 flex flex-col gap-2">
-                        <div className="flex gap-2">
-                          <label htmlFor={`stock-alert-price-${w.symbol}`} className="sr-only">Target price</label>
-                          <input
-                            {...FIELDS.addStockAlert.targetPrice}
-                            id={`stock-alert-price-${w.symbol}`}
-                            type="number"
-                            inputMode="decimal"
-                            step="0.01"
-                            min="0.01"
-                            value={priceDraft}
-                            onChange={(e) => setPriceDraft(e.target.value)}
-                            placeholder="Target price — e.g. 200"
-                            className={inputCls}
-                          />
-                          <div className="flex shrink-0 gap-1 rounded-full bg-[var(--surface)] p-1" role="group" aria-label="Alert direction">
-                            {(["above", "below"] as const).map((d) => (
-                              <button
-                                key={d}
-                                type="button"
-                                aria-pressed={direction === d}
-                                onClick={() => setDirection(d)}
-                                className={`rounded-full px-3 py-1.5 text-sm font-black ${
-                                  direction === d ? "bg-[var(--accent)] text-white" : ""
-                                }`}
-                              >
-                                {d === "above" ? "Above" : "Below"}
-                              </button>
-                            ))}
-                          </div>
-                          <button
-                            type="submit"
-                            disabled={addAlert.isPending}
-                            className="shrink-0 rounded-xl bg-[var(--accent)] px-4 font-black text-white disabled:opacity-60"
-                          >
-                            Add
-                          </button>
-                        </div>
-                        {alertError ? <p className="text-sm font-bold text-red-400">{alertError}</p> : null}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAlertFor(null);
-                            setPriceDraft("");
-                            setAlertError("");
-                          }}
-                          className="self-start rounded-full bg-[var(--surface)] px-3 py-1.5 text-sm font-bold"
-                        >
-                          Cancel
-                        </button>
-                      </form>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAlertFor(w.symbol);
-                          setPriceDraft("");
-                          setAlertError("");
-                        }}
-                        className="mt-2 rounded-full bg-[var(--surface)] px-3 py-1.5 text-sm font-bold"
-                      >
-                        Add a price reminder
-                      </button>
-                    )
-                  ) : (
-                    <p className="mt-2 text-sm font-semibold text-[var(--dim)]">
-                      You have 3 price reminders. Remove one to add another.
-                    </p>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-          <p className="text-xs font-semibold text-[var(--dim)]">Prices delayed ~15 min · Yahoo Finance</p>
-          {watched.length >= 5 ? (
-            <p className="text-sm font-semibold text-[var(--dim)]">
-              You&apos;re watching 5 stocks. Remove one to add another.
-            </p>
-          ) : null}
-        </div>
-      ) : null}
-
-      {fired.length > 0 ? (
-        <ul className="mt-3 flex flex-col gap-2">
-          {fired.map((a) => (
-            <li
-              key={a.id}
-              className="flex items-center gap-2 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 opacity-70"
-            >
-              <Check size={15} className="shrink-0 text-teal-400" />
-              <span className="min-w-0 flex-1 truncate font-bold">
-                {a.symbol} {a.direction === "above" ? "hit" : "fell to"} $
-                {a.targetPrice.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </span>
-              <button
-                type="button"
-                aria-label={`Remove fired reminder for $${a.targetPrice}`}
-                disabled={removeAlert.isPending}
-                onClick={() => removeAlert.mutate({ id: a.id })}
-                className="shrink-0 rounded-full bg-[var(--surface)] px-2.5 py-1.5 text-sm font-black text-red-400 disabled:opacity-50"
-              >
-                <X size={15} />
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </section>
-  );
-}
-
 /** Whole days between a past due date (YYYY-MM-DD) and today. */
 function daysOverdue(dueKey: string, today: string): number {
   const [y1 = 1970, m1 = 1, d1 = 1] = dueKey.split("-").map(Number);
@@ -1801,777 +770,6 @@ function daysOverdue(dueKey: string, today: string): number {
   const a = new Date(y1, m1 - 1, d1).getTime();
   const b = new Date(y2, m2 - 1, d2).getTime();
   return Math.max(1, Math.round((b - a) / 86_400_000));
-}
-
-/**
- * Past Due — sits where the Reminders card used to sit on the Home Hub
- * (under Weather, above This Week). It lists everything that is past its
- * due date and not yet cleared: unpaid bills past their due day (red,
- * with Mark paid) and unfinished chores past their due date (with a
- * checkbox to check them off). Items leave the list only when the bill
- * is marked paid or the chore is marked done.
- */
-function PastDueCard({
-  data,
-  setSheet,
-}: {
-  data: HubData;
-  setSheet: (s: Sheet) => void;
-}) {
-  const toggleChore = useHubMutation((args: { id: number; done: boolean }) =>
-    api.toggleChore(args),
-  );
-  const toggleAuto = useHubMutation((args: { id: number; done: boolean; completedDate: string | null }) =>
-    api.toggleAutoTask(args),
-  );
-  const today = todayKey();
-  const overdueBills = unpaidDueOccurrences(data.bills, data.billPayments, today).filter(
-    (o) => o.overdue,
-  );
-  const overdueChores = data.chores
-    .filter((c) => !c.done && c.dueDate < today)
-    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-  const overdueAuto = (data.autoTasks ?? [])
-    .filter((t) => !t.done && t.dueDate < today)
-    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-  const total = overdueBills.length + overdueChores.length + overdueAuto.length;
-
-  return (
-    <section
-      aria-label="Past due"
-      className={`rounded-3xl border bg-[var(--surface)] p-4 sm:p-5 ${
-        total > 0 ? "border-red-500/50" : "border-[var(--border)]"
-      }`}
-    >
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-lg font-black">
-          <AlertCircle
-            size={19}
-            className={total > 0 ? "text-red-400" : "text-[var(--dim)]"}
-            aria-hidden="true"
-          />
-          Past Due
-          {total > 0 ? (
-            <span className="rounded-full bg-red-600 px-2 py-0.5 text-xs font-black text-white">
-              {total} past due
-            </span>
-          ) : null}
-        </h2>
-      </div>
-
-      {total === 0 ? (
-        <p className="flex items-center gap-2 font-semibold text-[var(--dim)]">
-          <Check size={16} className="shrink-0 text-teal-400" strokeWidth={3.5} aria-hidden="true" />
-          Nothing past due. You&apos;re all caught up.
-        </p>
-      ) : (
-        <div className="flex flex-col gap-4">
-          {overdueBills.length > 0 ? (
-            <div>
-              <h3 className="mb-2 text-sm font-black tracking-wide text-red-400 uppercase">
-                Bills — {overdueBills.length} overdue
-              </h3>
-              <ul className="flex flex-col gap-2">
-                {overdueBills.map((occ) => (
-                  <BillOccurrenceRow
-                    key={`pastdue-bill-${occ.bill.id}-${occ.monthKey}`}
-                    data={data}
-                    occ={occ}
-                    subline={billDueSubline(data, occ)}
-                    setSheet={setSheet}
-                  />
-                ))}
-              </ul>
-            </div>
-          ) : null}
-
-          {overdueChores.length > 0 ? (
-            <div>
-              <h3 className="mb-2 text-sm font-black tracking-wide text-red-400 uppercase">
-                Chores — {overdueChores.length} overdue
-              </h3>
-              <ul className="flex flex-col gap-2">
-                {overdueChores.map((c) => {
-                  const assignee = memberName(data.members, c.assigneeMemberId);
-                  const days = daysOverdue(c.dueDate, today);
-                  return (
-                    <li
-                      key={`pastdue-chore-${c.id}`}
-                      className="flex items-center gap-3 rounded-2xl border border-red-500/60 bg-red-500/10 px-3 py-2.5"
-                    >
-                      <CheckButton
-                        done={false}
-                        label={`Mark "${c.title}" done`}
-                        onToggle={() => toggleChore.mutate({ id: c.id, done: true })}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setSheet({ kind: "chore", chore: c })}
-                        className="min-w-0 flex-1 text-left"
-                      >
-                        <span className="block truncate font-bold">{c.title}</span>
-                        <span className="block text-sm font-semibold text-red-400">
-                          Was due {formatDayShort(c.dueDate)} · {days} day{days === 1 ? "" : "s"} overdue
-                          {c.priority === "high" ? " · High priority" : ""}
-                          {choreRecurrenceLabel(c) ? ` · ${choreRecurrenceLabel(c)}` : ""}
-                        </span>
-                      </button>
-                      {c.priority === "high" ? (
-                        <Flame size={15} className="shrink-0 text-[var(--accent)]" aria-label="High priority" />
-                      ) : null}
-                      <span
-                        className="shrink-0 text-sm font-black text-[var(--dim)]"
-                      >
-                        {assignee?.name ?? "Anyone"}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ) : null}
-
-          {overdueAuto.length > 0 ? (
-            <div>
-              <h3 className="mb-2 text-sm font-black tracking-wide text-red-400 uppercase">
-                Auto — {overdueAuto.length} overdue
-              </h3>
-              <ul className="flex flex-col gap-2">
-                {overdueAuto.map((t) => {
-                  const veh = (data.vehicles ?? []).find((v) => v.id === t.vehicleId);
-                  const days = daysOverdue(t.dueDate, today);
-                  return (
-                    <li key={`pastdue-auto-${t.id}`} className="flex items-center gap-3 rounded-2xl border border-red-500/60 bg-red-500/10 px-3 py-2.5">
-                      <CheckButton done={false} label={`Mark "${t.title}" done`} onToggle={() => toggleAuto.mutate({ id: t.id, done: true, completedDate: today })} />
-                      <button type="button" onClick={() => setSheet({ kind: "autoTask", task: t })} className="min-w-0 flex-1 text-left">
-                        <span className="block truncate font-bold">{t.title}{veh ? ` — ${veh.name}` : ""}</span>
-                        <span className="block text-sm font-semibold text-red-400">Was due {formatDayShort(t.dueDate)} · {days} day{days === 1 ? "" : "s"} overdue{t.dueMileage ? ` · ${t.dueMileage.toLocaleString()} mi` : ""}</span>
-                      </button>
-                      <Car size={16} className="shrink-0 text-red-400" aria-hidden="true" />
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ) : null}
-
-          <p className="text-xs font-semibold text-[var(--dim)]">
-            Past-due bills stay here until marked paid, and past-due chores and auto service stay until checked off. You&apos;ll get a notification once a day while something here is past due.
-          </p>
-        </div>
-      )}
-    </section>
-  );
-}
-
-function AutoMaintenanceCard({
-  data,
-  setSheet,
-  goTab,
-}: {
-  data: HubData;
-  setSheet: (s: Sheet) => void;
-  goTab: (t: Tab) => void;
-}) {
-  const toggleAuto = useHubMutation((args: { id: number; done: boolean; completedDate: string | null }) => api.toggleAutoTask(args));
-  const today = todayKey();
-  const vehicles = data.vehicles ?? [];
-  const tasks = data.autoTasks ?? [];
-  const open = tasks.filter((t) => !t.done).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-  const overdue = open.filter((t) => t.dueDate < today);
-  const dueSoon = open.filter((t) => t.dueDate >= today && t.dueDate <= addDays(today, 30));
-  const nextUp = [...overdue, ...dueSoon].slice(0, 3);
-  const doneCount = tasks.filter((t) => t.done).length;
-
-  return (
-    <section aria-label="Auto" className={`rounded-3xl border bg-[var(--surface)] p-4 sm:p-5 ${overdue.length > 0 ? "border-red-500/40" : "border-[var(--border)]"}`}>
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-lg font-black">
-          <Car size={20} className="text-[var(--accent)]" aria-hidden="true" />
-          Auto
-          {overdue.length > 0 ? <span className="rounded-full bg-red-600 px-2 py-0.5 text-xs font-black text-white">{overdue.length} overdue</span> : null}
-        </h2>
-        <button type="button" onClick={() => goTab("auto")} className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-sm font-bold">
-          View all <ArrowRight size={14} />
-        </button>
-      </div>
-      {vehicles.length === 0 ? (
-        <div>
-          <p className="font-semibold text-[var(--dim)]">No vehicles yet. Add your car, truck, or SUV to track oil changes, tires, brakes, inspections, and more.</p>
-          <button type="button" onClick={() => setSheet({ kind: "vehicle" })} className="mt-3 flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 font-black text-white">
-            <Plus size={16} strokeWidth={3} /> Add Vehicle
-          </button>
-        </div>
-      ) : (
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap gap-2">
-            {vehicles.map((v) => (
-              <button key={v.id} type="button" onClick={() => goTab("auto")} className="flex items-center gap-2 rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-sm font-bold">
-                <Car size={14} className="text-[var(--accent)]" />
-                <span className="max-w-[160px] truncate">{v.name}</span>
-                {v.mileage != null ? <span className="text-[var(--dim)] tnum">{v.mileage.toLocaleString()} mi</span> : null}
-              </button>
-            ))}
-          </div>
-          {open.length === 0 ? (
-            <p className="flex items-center gap-2 font-semibold text-[var(--dim)]"><Check size={16} className="text-teal-400" strokeWidth={3.5} /> All caught up. No service due. {doneCount > 0 ? `${doneCount} completed.` : ""}</p>
-          ) : nextUp.length === 0 ? (
-            <p className="font-semibold text-[var(--dim)]">{open.length} upcoming service{open.length === 1 ? "" : "s"} scheduled. Nothing due in the next 30 days.</p>
-          ) : (
-            <ul className="flex flex-col gap-2">
-              {nextUp.map((t) => {
-                const veh = vehicles.find((v) => v.id === t.vehicleId);
-                const isOver = t.dueDate < today;
-                const isToday = t.dueDate === today;
-                return (
-                  <li key={t.id} className={`flex items-center gap-3 rounded-2xl px-3 py-2.5 ${isOver ? "border border-red-500/60 bg-red-500/10" : "bg-[var(--surface-2)]"}`}>
-                    <CheckButton done={false} label={`Mark "${t.title}" done`} onToggle={() => toggleAuto.mutate({ id: t.id, done: true, completedDate: today })} />
-                    <button type="button" onClick={() => setSheet({ kind: "autoTask", task: t })} className="min-w-0 flex-1 text-left">
-                      <span className="block truncate font-bold">{t.title}</span>
-                      <span className={`block text-sm font-semibold ${isOver ? "font-black text-red-400" : "text-[var(--dim)]"}`}>
-                        {veh ? `${veh.name} · ` : ""}{isOver ? `Overdue — was due ${formatDayShort(t.dueDate)}` : isToday ? "Due today" : `Due ${relativeDayLabel(t.dueDate).toLowerCase()} · ${formatDayShort(t.dueDate)}`}{t.dueMileage ? ` · ${t.dueMileage.toLocaleString()} mi` : ""}{t.costCents ? ` · ${money(t.costCents)}` : ""}
-                      </span>
-                    </button>
-                    <Wrench size={15} className={`shrink-0 ${isOver ? "text-red-400" : "text-[var(--dim)]"}`} aria-hidden="true" />
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => setSheet({ kind: "autoTask" })} className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-sm font-black"><Plus size={14} strokeWidth={3} /> Add Service</button>
-            <button type="button" onClick={() => goTab("auto")} className="rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-sm font-bold text-[var(--dim)]">{vehicles.length} vehicle{vehicles.length === 1 ? "" : "s"} · {open.length} open · {doneCount} done</button>
-          </div>
-        </div>
-      )}
-    </section>
-  );
-}
-
-/* ------------------------------- Home tab ------------------------------- */
-
-function HomeTab({
-  data,
-  onSelectDay,
-  setSheet,
-  goTab,
-  isKid,
-  kidMemberId,
-}: {
-  data: HubData;
-  onSelectDay: (d: string) => void;
-  setSheet: (s: Sheet) => void;
-  goTab: (t: Tab) => void;
-  /** Kid Safe View: a kid sees only their own day and their own
-      chores — no bills, budget, stocks, or editing. */
-  isKid: boolean;
-  /** The family member this kid is linked to; null = not linked yet. */
-  kidMemberId: number | null;
-}) {
-  const toggleChore = useHubMutation((args: { id: number; done: boolean }) =>
-    api.toggleChore(args),
-  );
-  const today = todayKey();
-  // Home Hub day: today until 9:00 PM, then tomorrow. HomeTab remounts
-  // every time the user comes home, so this resets on every visit — the
-  // Home Hub never stays stuck on a day tapped in the calendar. Tapping
-  // a day in the week strip or Week Ahead just peeks at that day.
-  const [viewDay, setViewDay] = useState(() => homeDayKey());
-  const tomorrow = addDays(today, 1);
-  const isCurrent = viewDay === today || viewDay === tomorrow;
-  const scheduleTitle =
-    viewDay === today
-      ? "Today's Schedule"
-      : viewDay === tomorrow
-        ? "Tomorrow's Schedule"
-        : `${dowLong(viewDay)}'s Schedule`;
-  const mealTitle =
-    viewDay === today
-      ? "Today's Meal Plan"
-      : viewDay === tomorrow
-        ? "Tomorrow's Meal Plan"
-        : `${dowLong(viewDay)}'s Meal Plan`;
-
-  const dayEvents = displayEventsOnDay(data, viewDay);
-  const dayMeals = data.meals.filter((m) => m.date === viewDay);
-  // Bills shown on the shown day — due and unpaid, plus ones paid that day —
-  // plus, when looking at today or tomorrow, every overdue unpaid bill
-  // carried over from its due date until marked paid.
-  const dayBillOccs: BillOccurrence[] = billOccurrencesOnDay(data.bills, data.billPayments, viewDay);
-  const overdueCarry: BillOccurrence[] = isCurrent
-    ? unpaidDueOccurrences(data.bills, data.billPayments, today).filter(
-        (o) => o.dueKey < today,
-      )
-    : [];
-  // Auto service due on the selected day, plus — when looking at today —
-  // every overdue open service carried over until it is checked off.
-  const dayAuto = (data.autoTasks ?? [])
-    .filter((t) => t.dueDate === viewDay)
-    .sort((a, b) => Number(a.done) - Number(b.done) || a.title.localeCompare(b.title));
-  const overdueAutoCarry: AutoTask[] = isCurrent
-    ? (data.autoTasks ?? [])
-        .filter((t) => !t.done && t.dueDate < today)
-        .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
-    : [];
-  type Row =
-    | { kind: "event"; time: string; event: HubEvent; colors: string[] }
-    | { kind: "googleEvent"; time: string; googleEvent: GoogleCalendarEvent; colors: string[] }
-    | { kind: "meal"; time: string; slot: MealSlot; dish: string }
-    | { kind: "holiday"; time: string; holiday: Holiday };
-  const rows: Row[] = [
-    ...dayEvents.map((d): Row =>
-      d.source === "hub"
-        ? { kind: "event", time: d.time ?? "", event: d.event, colors: d.colors }
-        : { kind: "googleEvent", time: d.time ?? "", googleEvent: d.googleEvent, colors: d.colors },
-    ),
-    ...dayMeals.map((m): Row => {
-      const meta = MEAL_SLOTS.find((s) => s.slot === m.slot);
-      return { kind: "meal", time: meta?.time ?? "12:00", slot: m.slot, dish: m.dish };
-    }),
-    // Holidays are all-day, so they sort first with the all-day events.
-    ...holidaysOnDay(viewDay).map((holiday): Row => ({ kind: "holiday", time: "", holiday })),
-  ].sort((a, b) => a.time.localeCompare(b.time));
-
-  const priorityChores = data.chores
-    .filter((c) => !c.done && (c.priority === "high" || c.dueDate <= viewDay))
-    .sort((a, b) => {
-      if (a.priority !== b.priority) return a.priority === "high" ? -1 : 1;
-      return a.dueDate.localeCompare(b.dueDate);
-    })
-    .slice(0, 4);
-  const fallbackChores =
-    priorityChores.length > 0
-      ? priorityChores
-      : data.chores.filter((c) => !c.done).slice(0, 3);
-
-  const openItems = data.lists.reduce(
-    (n, l) => n + l.items.filter((i) => !i.done).length,
-    0,
-  );
-  const listsWithOpen = data.lists.filter((l) => l.items.some((i) => !i.done)).length;
-  const thisMonth = monthOf(today);
-  const spent = data.expenses
-    .filter((e) => monthOf(e.date) === thisMonth)
-    .reduce((n, e) => n + e.amountCents, 0);
-  const budget = data.monthlyBudgetCents;
-  const pct = budget && budget > 0 ? Math.min(100, Math.round((spent / budget) * 100)) : 0;
-
-  // The Week Ahead shows the next 7 days starting today — never days
-  // already past.
-  const days = weekKeys(today);
-  const homeLayout = resolveHomeHubLayout(data.homeHubOrder, data.homeHubHidden);
-  // Kid Safe View: kids only see their own day — weather, schedule,
-  // week strip, week ahead, meals, and chores. Bills, budget, stocks,
-  // auto, Hub News, and past-due cards are hidden for them (the server
-  // strips the data behind those cards too).
-  const homeHidden = new Set<HomeHubSectionId>(homeLayout.hidden);
-  if (isKid) {
-    for (const s of ["stocks", "hubNews", "pastDue", "auto", "bills", "listsBudget"] as HomeHubSectionId[]) {
-      homeHidden.add(s);
-    }
-  }
-  const homeOrder = (id: HomeHubSectionId) => homeLayout.order.indexOf(id);
-  const homeVisibleCount = homeLayout.order.filter((id) => !homeHidden.has(id)).length;
-
-  return (
-    <div className="flex flex-col gap-4">
-      <div style={{ order: -1 }}>
-        <h1 className="text-3xl font-black">Home Hub</h1>
-        <p className="mt-1 text-[var(--dim)]">
-          {formatDayLong(today)} • Everything at a glance
-        </p>
-        {/* Kid Safe View: kids can't add events. */}
-        {!isKid ? (
-          <button
-            type="button"
-            onClick={() => setSheet({ kind: "event", date: viewDay })}
-            className="mt-3 flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 font-black text-white"
-          >
-            <Plus size={18} strokeWidth={3} /> Add Event
-          </button>
-        ) : null}
-        {isKid && kidMemberId == null ? (
-          <div className="mt-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3">
-            <p className="font-black">Ask a parent to link you</p>
-            <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
-              Your login isn&apos;t linked to your name in the family yet, so your chores and schedule can&apos;t show up here. A parent can link you in Settings → Who can log in.
-            </p>
-          </div>
-        ) : null}
-      </div>
-
-      <div style={{ order: homeOrder("weather") }} className={homeHidden.has("weather") ? "hidden" : ""}>
-        <WeatherCard data={data} />
-      </div>
-
-      <div style={{ order: homeOrder("stocks") }} className={homeHidden.has("stocks") ? "hidden" : ""}>
-        <StockCard data={data} />
-      </div>
-
-      <div style={{ order: homeOrder("hubNews") }} className={homeHidden.has("hubNews") ? "hidden" : ""}>
-        <HubNewsCard data={data} setSheet={setSheet} goTab={goTab} onSelectDay={onSelectDay} />
-      </div>
-
-      <div style={{ order: homeOrder("pastDue") }} className={homeHidden.has("pastDue") ? "hidden" : ""}>
-        <PastDueCard data={data} setSheet={setSheet} />
-      </div>
-
-      <div style={{ order: homeOrder("auto") }} className={homeHidden.has("auto") ? "hidden" : ""}>
-        <AutoMaintenanceCard data={data} setSheet={setSheet} goTab={goTab} />
-      </div>
-
-      <div style={{ order: homeOrder("week") }} className={homeHidden.has("week") ? "hidden" : ""}>
-        <WeekStrip
-          data={data}
-          weekStart={mondayOf(viewDay)}
-          selectedDay={viewDay}
-          onSelectDay={setViewDay}
-          onShiftWeek={(dir) => setViewDay((prev) => addDays(prev, dir * 7))}
-        />
-      </div>
-
-      <div style={{ order: homeOrder("schedule") }} className={homeHidden.has("schedule") ? "hidden" : ""}>
-      <Card
-        title={scheduleTitle}
-        actionLabel="Calendar"
-        onAction={() => {
-          onSelectDay(viewDay);
-          goTab("calendar");
-        }}
-      >
-        {rows.length === 0 && dayBillOccs.length === 0 && overdueCarry.length === 0 && dayAuto.length === 0 && overdueAutoCarry.length === 0 ? (
-          <p className="text-[var(--dim)]">
-            {isKid
-              ? `Nothing planned for ${relativeDayLabel(viewDay).toLowerCase()} yet.`
-              : `Nothing planned for ${relativeDayLabel(viewDay).toLowerCase()} yet. Tap Add Event to put something on the board.`}
-          </p>
-        ) : (
-          <div className="flex flex-col gap-2">
-            {overdueCarry.length > 0 ? (
-              <ul className="flex flex-col gap-2">
-                {overdueCarry.map((occ) => (
-                  <BillOccurrenceRow
-                    key={`overdue-${occ.bill.id}-${occ.monthKey}`}
-                    data={data}
-                    occ={occ}
-                    subline={billDueSubline(data, occ)}
-                    setSheet={setSheet}
-                  />
-                ))}
-              </ul>
-            ) : null}
-            {dayBillOccs.length > 0 ? (
-              <ul className="flex flex-col gap-2">
-                {dayBillOccs.map((occ) => (
-                  <BillOccurrenceRow
-                    key={`due-${occ.bill.id}-${occ.monthKey}`}
-                    data={data}
-                    occ={occ}
-                    subline={billDueSubline(data, occ)}
-                    setSheet={setSheet}
-                  />
-                ))}
-              </ul>
-            ) : null}
-            {overdueAutoCarry.length > 0 ? (
-              <ul className="flex flex-col gap-2">
-                {overdueAutoCarry.map((t) => (
-                  <AutoTaskRow key={`sched-overdue-auto-${t.id}`} data={data} task={t} setSheet={setSheet} />
-                ))}
-              </ul>
-            ) : null}
-            {dayAuto.length > 0 ? (
-              <ul className="flex flex-col gap-2">
-                {dayAuto.map((t) => (
-                  <AutoTaskRow key={`sched-auto-${t.id}`} data={data} task={t} setSheet={setSheet} />
-                ))}
-              </ul>
-            ) : null}
-            {rows.length > 0 ? (
-          <ul className="flex flex-col gap-2">
-            {rows.map((r) => {
-              // Kid Safe View: a kid's rows are plain text — tapping an
-              // event or meal must not open the edit form.
-              if (r.kind === "event") {
-                const inner = (
-                  <>
-                    <AttendeeBars colors={r.colors} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-bold">{r.event.title}</span>
-                    </span>
-                    {attendeeNames(data.members, r.event).length > 0 ? (
-                      <span className="shrink-0 text-sm font-bold text-[var(--dim)]">
-                        {attendeeNames(data.members, r.event).join(", ")}
-                      </span>
-                    ) : null}
-                    <span className="shrink-0 font-bold text-[var(--dim)] tnum">
-                      {r.event.allDay ? "All day" : formatTime(r.event.time ?? "")}
-                    </span>
-                  </>
-                );
-                return (
-                  <li key={`e${r.event.id}`}>
-                    {isKid ? (
-                      <div className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">{inner}</div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setSheet({ kind: "event", event: r.event })}
-                        className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
-                      >
-                        {inner}
-                      </button>
-                    )}
-                  </li>
-                );
-              }
-              if (r.kind === "googleEvent") {
-                return (
-                  <li key={`g${r.googleEvent.accountId}-${r.googleEvent.googleId}`} className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
-                    <AttendeeBars colors={r.colors} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-bold">{r.googleEvent.title}</span>
-                    </span>
-                    <span className="shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-black text-[var(--dim)]">{r.googleEvent.ownerName} (Google)</span>
-                    <span className="shrink-0 font-bold text-[var(--dim)] tnum">
-                      {r.googleEvent.allDay ? "All day" : formatTime(r.googleEvent.time ?? "")}
-                    </span>
-                  </li>
-                );
-              }
-              if (r.kind === "holiday") {
-                return <HolidayRow key={`h-${r.holiday.dateKey}-${r.holiday.name}`} holiday={r.holiday} />;
-              }
-              const inner = (
-                <>
-                  <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--accent)]" />
-                  <UtensilsCrossed size={15} className="shrink-0 text-[var(--dim)]" />
-                  <span className="min-w-0 flex-1 truncate font-bold">{r.dish}</span>
-                  <span className="shrink-0 font-bold text-[var(--dim)] tnum">
-                    {formatTime(r.time)}
-                  </span>
-                </>
-              );
-              return (
-                <li key={`m${r.slot}`}>
-                  {isKid ? (
-                    <div className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">{inner}</div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setSheet({ kind: "meal", date: viewDay, slot: r.slot })}
-                      className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
-                    >
-                      {inner}
-                    </button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-            ) : null}
-          </div>
-        )}
-      </Card>
-      </div>
-
-      <div style={{ order: homeOrder("meals") }} className={homeHidden.has("meals") ? "hidden" : ""}>
-      <Card
-        title={mealTitle}
-        actionLabel="Planner"
-        onAction={() => goTab("meals")}
-      >
-        <ul className="flex flex-col gap-2">
-          {MEAL_SLOTS.map(({ slot, label }) => {
-            const meal = dayMeals.find((m) => m.slot === slot);
-            const inner = (
-              <>
-                <span className="w-20 shrink-0 font-bold text-[var(--dim)]">{label}</span>
-                <span
-                  className={`min-w-0 flex-1 truncate text-right font-bold ${
-                    meal ? "" : "text-[var(--dim)]"
-                  }`}
-                >
-                  {meal ? meal.dish : "Not planned"}
-                </span>
-              </>
-            );
-            return (
-              <li key={slot}>
-                {isKid ? (
-                  <div className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">{inner}</div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setSheet({ kind: "meal", date: viewDay, slot })}
-                    className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
-                  >
-                    {inner}
-                  </button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      </Card>
-      </div>
-
-      <div style={{ order: homeOrder("chores") }} className={homeHidden.has("chores") ? "hidden" : ""}>
-      <Card title="Priority Chores" actionLabel="All Chores" onAction={() => goTab("chores")}>
-        {fallbackChores.length === 0 ? (
-          <p className="text-[var(--dim)]">No open chores. The house is in good shape.</p>
-        ) : (
-          <ul className="flex flex-col gap-2">
-            {fallbackChores.map((c) => {
-              const assignee = memberName(data.members, c.assigneeMemberId);
-              return (
-                <li
-                  key={c.id}
-                  className="flex items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5"
-                >
-                  <CheckButton
-                    done={false}
-                    label={`Mark "${c.title}" done`}
-                    onToggle={() => toggleChore.mutate({ id: c.id, done: true })}
-                  />
-                  {isKid ? (
-                    <span className="min-w-0 flex-1 truncate text-left font-bold">{c.title}</span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setSheet({ kind: "chore", chore: c })}
-                      className="min-w-0 flex-1 truncate text-left font-bold"
-                    >
-                      {c.title}
-                    </button>
-                  )}
-                  {c.priority === "high" ? (
-                    <Flame size={15} className="shrink-0 text-[var(--accent)]" aria-label="High priority" />
-                  ) : null}
-                  <span
-                    className="shrink-0 text-sm font-black text-[var(--dim)]"
-                  >
-                    {assignee?.name ?? "Anyone"}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </Card>
-      </div>
-
-      <div style={{ order: homeOrder("bills") }} className={homeHidden.has("bills") ? "hidden" : ""}>
-        <BillsDueCard data={data} setSheet={setSheet} goTab={goTab} />
-      </div>
-
-      <div style={{ order: homeOrder("weekAhead") }} className={homeHidden.has("weekAhead") ? "hidden" : ""}>
-      <Card title="The Week Ahead">
-        <ul className="flex flex-col divide-y divide-[var(--border)]">
-          {days.map((d) => {
-            const evs = displayEventsOnDay(data, d);
-            const dinner = data.meals.find((m) => m.date === d && m.slot === "dinner");
-            const due = data.chores.filter((c) => !c.done && c.dueDate === d).length;
-            const dayBillsDue = billsShownOnDay(data.bills, data.billPayments, d).filter(
-              (b) => !isBillPaidOnDay(data.billPayments, b.id, d),
-            );
-            const dayAutoDue = (data.autoTasks ?? []).filter(
-              (t) => !t.done && t.dueDate === d,
-            );
-            return (
-              <li key={d}>
-                <button
-                  type="button"
-                  onClick={() => setViewDay(d)}
-                  className="flex w-full items-baseline gap-3 py-2 text-left"
-                >
-                  <span
-                    className={`w-24 shrink-0 font-black ${d === today ? "text-[var(--accent)]" : ""}`}
-                  >
-                    {d === today ? "Today" : dowShort(d)}{" "}
-                    <span className="font-bold text-[var(--dim)] tnum">{Number(d.slice(8, 10))}</span>
-                  </span>
-                  <span className="min-w-0 flex-1 text-sm font-semibold text-[var(--dim)]">
-                    {evs.length === 0 && !dinner && due === 0 && dayBillsDue.length === 0 && dayAutoDue.length === 0
-                      ? "Nothing planned"
-                      : [
-                          ...evs.map((e) => (e.source === "google" ? `${e.title} (${e.googleEvent.ownerName} · Google)` : e.title)),
-                          ...(dinner ? [`Dinner: ${dinner.dish}`] : []),
-                          ...dayBillsDue.map((b) => `Bill due: ${b.name}`),
-                          ...dayAutoDue.map((t) => `Auto due: ${t.title}`),
-                          ...(due > 0 ? [`${due} chore${due === 1 ? "" : "s"} due`] : []),
-                        ].join(" · ")}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      </Card>
-      </div>
-
-      <div style={{ order: homeOrder("listsBudget") }} className={homeHidden.has("listsBudget") ? "hidden" : ""}>
-      <Card
-        title="Lists & Monthly Budget"
-        actionLabel={`Lists (${data.lists.length})`}
-        onAction={() => goTab("lists")}
-      >
-        <div className="flex flex-col gap-3">
-          <div className="flex items-baseline justify-between gap-3">
-            <span className="font-semibold text-[var(--dim)]">Active Shopping Items</span>
-            <span className="text-right font-black">
-              {data.lists.length === 0
-                ? "No lists yet"
-                : `${openItems} item${openItems === 1 ? "" : "s"} across ${listsWithOpen} list${listsWithOpen === 1 ? "" : "s"}`}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => goTab("budget")}
-            className="text-left"
-            aria-label="Open budget"
-          >
-            <div className="flex items-baseline justify-between gap-3">
-              <span className="font-semibold text-[var(--dim)]">Monthly Budget Spent</span>
-              <span className="text-right font-black tnum">
-                {budget
-                  ? `${money(spent)} / ${money(budget)} (${pct}%)`
-                  : `${money(spent)} spent · no budget set`}
-              </span>
-            </div>
-            {budget ? (
-              <div
-                className="mt-2 h-2.5 overflow-hidden rounded-full bg-[var(--surface-3)]"
-                role="progressbar"
-                aria-valuenow={pct}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-label="Monthly budget used"
-              >
-                <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${pct}%` }} />
-              </div>
-            ) : null}
-          </button>
-        </div>
-      </Card>
-      </div>
-
-      {homeVisibleCount === 0 ? (
-        <section style={{ order: 99 }} className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 text-center">
-          <LayoutGrid size={28} className="mx-auto text-[var(--accent)]" aria-hidden="true" />
-          <h2 className="mt-2 text-lg font-black">All Home Hub cards are hidden</h2>
-          <p className="mt-1 font-semibold text-[var(--dim)]">
-            {isKid
-              ? "Ask a parent to bring your cards back in Settings."
-              : "You hid every card from the Home Hub in Settings. Your bills, chores, meals, and everything else are still saved in their tabs."}
-          </p>
-          {!isKid ? (
-            <button type="button" onClick={() => goTab("settings")} className="mx-auto mt-4 rounded-full bg-[var(--accent)] px-5 py-2.5 font-black text-white">Customize in Settings</button>
-          ) : null}
-        </section>
-      ) : null}
-    </div>
-  );
 }
 
 /* ----------------------------- Calendar tab ----------------------------- */
@@ -4489,10 +2687,6 @@ function SettingsTab({
     onSuccess: () => { setSavedNote("Household saved."); void qc.invalidateQueries({ queryKey: ["hub"] }); },
     onError: (e) => setHouseholdError(e.message || "Couldn't save. Try again."),
   });
-  const clearWeather = useMutation({
-    mutationFn: async () => await api.clearWeatherLocation({}),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["hub"] }),
-  });
   const [tipDraft, setTipDraft] = useState(data.tipJarUrl ?? "");
   const [tipError, setTipError] = useState("");
   const [tipNote, setTipNote] = useState("");
@@ -4547,45 +2741,6 @@ function SettingsTab({
   };
   const openCount = (data.autoTasks ?? []).filter((t) => !t.done).length;
   const overdueAuto = (data.autoTasks ?? []).filter((t) => !t.done && t.dueDate < todayKey()).length;
-  const [layoutNote, setLayoutNote] = useState("");
-  const [layoutError, setLayoutError] = useState("");
-  const homeLayout = resolveHomeHubLayout(data.homeHubOrder, data.homeHubHidden);
-  const homeHiddenSet = new Set<HomeHubSectionId>(homeLayout.hidden);
-  const setLayout = useMutation({
-    mutationFn: async (args: { order: HomeHubSectionId[]; hidden: HomeHubSectionId[] }) => await api.setHomeHubLayout(args),
-    onSuccess: () => { setLayoutNote("Home Hub updated. Check the Home Hub to see your new layout."); setLayoutError(""); void qc.invalidateQueries({ queryKey: ["hub"] }); },
-    onError: (e) => setLayoutError(e.message || "Couldn't save that change. Try again."),
-  });
-  const resetLayout = useMutation({
-    mutationFn: async () => await api.resetHomeHubLayout({}),
-    onSuccess: () => { setLayoutNote("Home Hub restored to the default order with every card shown."); setLayoutError(""); void qc.invalidateQueries({ queryKey: ["hub"] }); },
-    onError: (e) => setLayoutError(e.message || "Couldn't reset. Try again."),
-  });
-  const saveLayout = (order: HomeHubSectionId[], hidden: HomeHubSectionId[]) => {
-    // The server enforces creator-only too — this just keeps the buttons
-    // from even trying for anyone else.
-    if (!isCreator) return;
-    setLayoutNote("");
-    setLayout.mutate({ order, hidden });
-  };
-  const moveSection = (id: HomeHubSectionId, dir: -1 | 1) => {
-    const idx = homeLayout.order.indexOf(id);
-    const nextIdx = idx + dir;
-    if (idx < 0 || nextIdx < 0 || nextIdx >= homeLayout.order.length) return;
-    const next = [...homeLayout.order];
-    const [item] = next.splice(idx, 1);
-    if (!item) return;
-    next.splice(nextIdx, 0, item);
-    saveLayout(next, homeLayout.hidden);
-  };
-  const removeSection = (id: HomeHubSectionId) => {
-    if (homeHiddenSet.has(id)) return;
-    saveLayout(homeLayout.order, [...homeLayout.hidden, id]);
-  };
-  const restoreSection = (id: HomeHubSectionId) => {
-    saveLayout(homeLayout.order, homeLayout.hidden.filter((h) => h !== id));
-  };
-  const showAllSections = () => saveLayout(homeLayout.order, []);
   const submitHousehold = (e: FormEvent) => {
     e.preventDefault();
     if (!householdDraft.trim()) { setHouseholdError("Give your household a name first, or leave the current one."); return; }
@@ -4745,7 +2900,6 @@ function SettingsTab({
           <button type="button" onClick={() => goTab("family")} className="rounded-2xl bg-[var(--surface-2)] px-3 py-3 text-left"><span className="block font-black">Family</span><span className="block text-sm font-semibold text-[var(--dim)]">{data.members.length} people · Manage members</span></button>
           <button type="button" onClick={() => goTab("auto")} className="rounded-2xl bg-[var(--surface-2)] px-3 py-3 text-left"><span className="block font-black">Auto</span><span className="block text-sm font-semibold text-[var(--dim)]">{openCount} open{overdueAuto > 0 ? ` · ${overdueAuto} overdue` : ""} · View vehicles</span></button>
           <button type="button" onClick={() => goTab("budget")} className="rounded-2xl bg-[var(--surface-2)] px-3 py-3 text-left"><span className="block font-black">Budget</span><span className="block text-sm font-semibold text-[var(--dim)]">{data.monthlyBudgetCents != null ? `${moneyExact(data.monthlyBudgetCents)}/mo budget` : "No budget set"} · {data.bills.length} bills</span></button>
-          <button type="button" onClick={() => goTab("home")} className="rounded-2xl bg-[var(--surface-2)] px-3 py-3 text-left"><span className="block font-black">Home Hub</span><span className="block text-sm font-semibold text-[var(--dim)]">Weather, Past Due &amp; Auto at a glance</span></button>
         </div>
       </section>
 
@@ -4758,62 +2912,8 @@ function SettingsTab({
         <h2 className="mb-2 flex items-center gap-2 text-lg font-black"><Fingerprint size={19} className="text-[var(--accent)]" /> Fingerprint sign-in</h2>
         <PasskeyManager />
       </section>
-
-
-      <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5" aria-label="Customize Home Hub">
-        <div className="mb-1 flex items-start justify-between gap-2">
-          <h2 className="flex items-center gap-2 text-lg font-black"><LayoutGrid size={19} className="text-[var(--accent)]" /> Customize Home Hub</h2>
-          <button type="button" onClick={() => goTab("home")} className="shrink-0 rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-sm font-black">Preview Hub</button>
-        </div>
-        <p className="mb-3 text-sm font-semibold text-[var(--dim)]">Move cards up or down to change the order on your Home Hub, or hide a card you don&apos;t want there. Hiding a card also removes its entry from the menu. Meals, Chores, Auto, and Lists &amp; Budget have menu entries. Hiding only hides the card. Your bills, chores, meals, and other data stay saved in their own tabs, and you can add the card back here anytime. Only the hub creator can change the Home Hub layout.</p>
-        {!isCreator ? (
-          <p className="mb-3 text-sm font-semibold text-[var(--dim)]">Only the hub creator can change the Home Hub layout.</p>
-        ) : null}
-        <p className="mb-3 text-sm font-black text-[var(--dim)]">{homeLayout.order.length - homeLayout.hidden.length} of {homeLayout.order.length} cards showing on Home Hub{homeLayout.hidden.length > 0 ? ` · ${homeLayout.hidden.length} hidden` : ""}</p>
-        <ul className="flex flex-col gap-2">
-          {homeLayout.order.map((id, idx) => {
-            const meta = HOME_HUB_SECTIONS.find((s) => s.id === id);
-            if (!meta) return null;
-            const title = homeHubSectionTitle(id);
-            const isHidden = homeHiddenSet.has(id);
-            const isFirst = idx === 0;
-            const isLast = idx === homeLayout.order.length - 1;
-            return (
-              <li key={id} className={`rounded-2xl px-3 py-3 ${isHidden ? "bg-[var(--surface-2)] opacity-70" : "bg-[var(--surface-2)]"}`}>
-                <div className="flex items-start gap-3">
-                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--surface)] text-sm font-black tnum" aria-hidden="true">{idx + 1}</span>
-                  <div className="min-w-0 flex-1">
-                    <p className="flex flex-wrap items-center gap-2 font-black">
-                      <span className="truncate">{title}</span>
-                      {isHidden ? <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-[11px] font-black text-red-400">Hidden from Home Hub</span> : <span className="rounded-full bg-teal-500/15 px-2 py-0.5 text-[11px] font-black text-teal-400">Showing</span>}
-                    </p>
-                    <p className="mt-0.5 text-sm font-semibold text-[var(--dim)]">{meta.description}</p>
-                  </div>
-                </div>
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  <button type="button" aria-label={`Move ${title} up`} disabled={isFirst || !isCreator || setLayout.isPending} onClick={() => moveSection(id, -1)} className="flex items-center gap-1 rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-black disabled:opacity-40"><ArrowUp size={14} /> Move up</button>
-                  <button type="button" aria-label={`Move ${title} down`} disabled={isLast || !isCreator || setLayout.isPending} onClick={() => moveSection(id, 1)} className="flex items-center gap-1 rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-black disabled:opacity-40"><ArrowDown size={14} /> Move down</button>
-                  {isHidden ? (
-                    <button type="button" aria-label={`Add ${title} back to Home Hub`} disabled={!isCreator || setLayout.isPending} onClick={() => restoreSection(id)} className="flex items-center gap-1 rounded-full bg-[var(--accent)] px-3 py-2 text-sm font-black text-white disabled:opacity-50"><Eye size={14} /> Add back</button>
-                  ) : (
-                    <button type="button" aria-label={`Hide ${title} from Home Hub`} disabled={!isCreator || setLayout.isPending} onClick={() => removeSection(id)} className="flex items-center gap-1 rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-bold text-[var(--dim)] disabled:opacity-50"><EyeOff size={14} /> Hide</button>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-        {layoutError ? <p className="mt-3 text-sm font-bold text-red-400">{layoutError}</p> : null}
-        {layoutNote ? <p className="mt-3 text-sm font-bold text-teal-400">{layoutNote}</p> : null}
-        <div className="mt-3 flex flex-wrap gap-2">
-          {homeLayout.hidden.length > 0 ? <button type="button" onClick={showAllSections} disabled={!isCreator || setLayout.isPending} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-black disabled:opacity-50">Show all cards</button> : null}
-          <button type="button" onClick={() => resetLayout.mutate()} disabled={!isCreator || resetLayout.isPending || setLayout.isPending} className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-black disabled:opacity-50"><RotateCcw size={14} /> Reset to default order</button>
-          <button type="button" onClick={() => goTab("home")} className="rounded-full bg-[var(--accent)] px-4 py-2 text-sm font-black text-white">Done — View Home Hub</button>
-        </div>
-      </section>
-
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-        <h2 className="mb-3 flex items-center gap-2 text-lg font-black"><Settings size={19} className="text-[var(--accent)]" /> Appearance &amp; Weather</h2>
+        <h2 className="mb-3 flex items-center gap-2 text-lg font-black"><Settings size={19} className="text-[var(--accent)]" /> Appearance</h2>
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-3">
           <div><p className="font-black">Theme</p><p className="text-sm font-semibold text-[var(--dim)]">{themePref === "system" ? `System. Follows your phone (currently ${theme === "dark" ? "Dark" : "Light"})` : themePref === "dark" ? "Dark. Deep navy." : "Light. Light blue."}</p></div>
           <div className="flex shrink-0 gap-1 rounded-full bg-[var(--surface)] p-1" role="group" aria-label="Theme">
@@ -4823,17 +2923,10 @@ function SettingsTab({
           </div>
         </div>
         <div className="mt-2 flex items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-3">
-          <div className="min-w-0"><p className="font-black">Weather location</p><p className="truncate text-sm font-semibold text-[var(--dim)]">{data.weatherLocation ?? "Not set. Home Hub will try to detect it."}</p></div>
-          <div className="flex shrink-0 gap-1">
-            <button type="button" onClick={() => goTab("home")} className="rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-black">Change on Hub</button>
-            {data.weatherLocation ? <button type="button" onClick={() => clearWeather.mutate()} className="rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-black text-red-400">Clear</button> : null}
-          </div>
-        </div>
-        <div className="mt-2 flex items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-3">
           <div className="min-w-0"><p className="font-black">Push notifications</p><p className="text-sm font-semibold text-[var(--dim)]">{pushState === "unsupported" ? "Not available on this browser" : pushState === "denied" ? "Blocked. Allow notifications in your browser settings." : pushState === "on" ? "On. Reminders reach this phone even when the hub is closed." : "Off. Reminders only pop up while the hub is open."}</p>{pushNote ? <p className="mt-1 text-sm font-semibold text-red-400">{pushNote}</p> : null}</div>
           <button type="button" onClick={togglePush} disabled={pushState === "unsupported" || pushState === "busy"} className="shrink-0 rounded-full bg-[var(--surface)] px-4 py-2 font-black disabled:opacity-40">{pushState === "on" ? "On" : "Off"}</button>
         </div>
-        <p className="mt-3 text-sm font-semibold text-[var(--dim)]">Reminders ring from the Home Hub, up to 3 per event, chore, bill, or meal. Notifications are on automatically: when a reminder fires, a notification pops up while the hub is open, and anything past due, an unpaid bill, an unfinished chore, or overdue auto service, notifies once a day while it stays past due, even if no reminder was set on it (your browser may ask once to allow them). With push notifications on, those same alerts also reach this phone when the hub is closed. Past-due and due-reminder alerts also show in a Notifications banner at the top of the hub. On iPhone, push only works once Helpful Hub is added to the Home Screen.</p>
+        <p className="mt-3 text-sm font-semibold text-[var(--dim)]">Reminders ring up to 3 per event, chore, bill, or meal. Notifications are on automatically: when a reminder fires, a notification pops up while the hub is open, and anything past due, an unpaid bill, an unfinished chore, or overdue auto service, notifies once a day while it stays past due, even if no reminder was set on it (your browser may ask once to allow them). With push notifications on, those same alerts also reach this phone when the hub is closed. Past-due and due-reminder alerts also show in a Notifications banner at the top of the hub. On iPhone, push only works once Helpful Hub is added to the Home Screen.</p>
       </section>
 
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
@@ -4863,7 +2956,7 @@ function SettingsTab({
             )}
           </div>
         </div>
-        <p className="mt-3 text-sm font-semibold text-[var(--dim)]">Your phone events show on the hub calendar and Home Hub for everyone in the hub, labeled with your name, and when someone else in the hub connects their calendar, you see theirs the same way. Events you add in the hub are copied to your Google Calendar. Imported events can&apos;t be edited or deleted from the hub; change them in Google Calendar instead, then Refresh here. If you edit a hub event on Google, the hub won&apos;t pick that edit up. The next time you edit it in the hub, the hub&apos;s copy overwrites Google&apos;s.</p>
+        <p className="mt-3 text-sm font-semibold text-[var(--dim)]">Your phone events show on the hub calendar for everyone in the hub, labeled with your name, and when someone else in the hub connects their calendar, you see theirs the same way. Events you add in the hub are copied to your Google Calendar. Imported events can&apos;t be edited or deleted from the hub; change them in Google Calendar instead, then Refresh here. If you edit a hub event on Google, the hub won&apos;t pick that edit up. The next time you edit it in the hub, the hub&apos;s copy overwrites Google&apos;s.</p>
       </section>
 
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
@@ -7169,7 +5262,6 @@ function AutoTaskSheet({
 /* --------------------------------- App ---------------------------------- */
 
 const TABS: { id: Tab; label: string; icon: typeof Home }[] = [
-  { id: "home", label: "Home Hub", icon: Home },
   { id: "calendar", label: "Calendar", icon: CalendarDays },
   { id: "lists", label: "Lists", icon: ShoppingCart },
   { id: "chores", label: "Chores", icon: ListChecks },
@@ -7184,7 +5276,6 @@ const TABS: { id: Tab; label: string; icon: typeof Home }[] = [
 // labels. Chores, Meals, Auto, and Settings stay reachable from the
 // hamburger menu exactly as today.
 const PRIMARY_TABS: { id: Tab; label: string; icon: typeof Home }[] = [
-  { id: "home", label: "Home", icon: Home },
   { id: "calendar", label: "Calendar", icon: CalendarDays },
   { id: "lists", label: "Lists", icon: ShoppingCart },
   { id: "budget", label: "Budget", icon: Wallet },
@@ -7334,13 +5425,13 @@ export function App() {
   // the app runs standalone, so nothing here ever shows once installed).
   const install = useInstallPrompt();
   const [installPopup, setInstallPopup] = useState(false);
-  // Once per session: the popup shows a moment after Home Hub opens, and
+  // Once per session: the popup shows a moment after the Calendar opens, and
   // only when the browser can actually install (Android prompt ready, or
   // iOS with its manual steps). It waits out the welcome and rating
   // pop-ups so two never stack.
   const installPopupShownRef = useRef(false);
   useEffect(() => {
-    if (tab !== "home") return;
+    if (tab !== "calendar") return;
     if (installPopupShownRef.current) return;
     if (install.installed || install.dismissed) return;
     if (welcomePrompt || ratingPrompt !== "hidden") return;
@@ -7393,28 +5484,21 @@ export function App() {
   // kid is linked to — null when a parent hasn't linked them yet.
   const isKid = myAccount?.isKid === true || authUser?.isKid === true;
   const kidMemberId = myAccount?.memberId ?? null;
-  // Menu entries hidden by hidden Home Hub cards: hiding a card hides
-  // its menu entry too (Meals, Chores, Auto Maintenance, Lists & Budget).
-  // Home Hub and Settings are never hidden. While the hub is loading
-  // nothing is hidden yet.
+  // Kid Safe View: kids only ever see Calendar, Chores, and Meals.
+  // Lists, Budget, Family, Auto, and Settings are hidden from the menu
+  // and the bottom tab bar (the redirect below sends a kid back to the
+  // Calendar if they land on one anyway).
   const hiddenMenuTabs = useMemo(() => {
-    const hidden = data
-      ? menuTabsHiddenBySections(resolveHomeHubLayout(data.homeHubOrder, data.homeHubHidden).hidden)
-      : new Set<string>();
-    // Kid Safe View: kids only ever see Home, Calendar, Chores, and
-    // Meals. Lists, Budget, Family, Auto, and Settings are hidden from
-    // the menu and the bottom tab bar (the redirect below sends a kid
-    // back home if they land on one anyway).
+    const hidden = new Set<string>();
     if (isKid) {
       for (const t of ["lists", "budget", "family", "auto", "settings"]) hidden.add(t);
     }
     return hidden;
-  }, [data, isKid]);
-  // If the tab being viewed gets hidden — hidden here, or by another
-  // device — go back to the Home Hub instead of showing a tab with no
-  // menu entry.
+  }, [isKid]);
+  // If the tab being viewed gets hidden, go back to the Calendar
+  // instead of showing a tab with no menu entry.
   useEffect(() => {
-    if (hiddenMenuTabs.has(tab)) setTab("home");
+    if (hiddenMenuTabs.has(tab)) setTab("calendar");
   }, [hiddenMenuTabs, tab]);
   // A 401 means the session is gone (signed out elsewhere, expired, or
   // from before sessions existed) — drop back to the sign-in gate
@@ -7504,7 +5588,7 @@ export function App() {
     );
   }, [data]);
   // Past due = unpaid bills, unfinished chores, and open auto service past
-  // their due date (the same list as the Home Hub Past Due card). These
+  // their due date. These
   // notify on their own — no reminder needs to be set on the item first.
   const pastDueList = useMemo(() => (data ? pastDueItems(data) : []), [data]);
   // Signature of everything currently notifying (past due + due reminders).
@@ -7733,11 +5817,11 @@ export function App() {
           </button>
           <button
             type="button"
-            aria-label="Go to Home Hub"
-            aria-current={tab === "home" ? "page" : undefined}
-            title="Go to Home Hub"
+            aria-label="Go to Calendar"
+            aria-current={tab === "calendar" ? "page" : undefined}
+            title="Go to Calendar"
             onClick={() => {
-              setTab("home");
+              setTab("calendar");
               setMenuOpen(false);
               setQuickOpen(false);
               setSheet(null);
@@ -7749,13 +5833,13 @@ export function App() {
             }}
             className="grid h-10 w-10 shrink-0 cursor-pointer place-items-center rounded-xl bg-[var(--accent)] text-white"
           >
-            <Home size={22} />
+            <CalendarDays size={22} />
           </button>
           <button
             type="button"
-            aria-label="Go to Home Hub"
+            aria-label="Go to Calendar"
             onClick={() => {
-              setTab("home");
+              setTab("calendar");
               setMenuOpen(false);
               setQuickOpen(false);
               setSheet(null);
@@ -7988,7 +6072,7 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      setTab("home");
+                      setTab("calendar");
                       setMenuOpen(false);
                       try {
                         window.scrollTo({ top: 0, behavior: "smooth" });
@@ -7997,7 +6081,7 @@ export function App() {
                       }
                     }}
                     className="mt-2 flex w-full items-start gap-2 rounded-2xl border border-red-500/60 bg-red-500/10 px-3 py-2.5 text-left"
-                    aria-label={`View ${pastDueList.length} past due items on the Home Hub`}
+                    aria-label={`View ${pastDueList.length} past due items on the Calendar`}
                   >
                     <AlertCircle size={17} className="mt-0.5 shrink-0 text-red-400" aria-hidden="true" />
                     <span className="min-w-0">
@@ -8009,7 +6093,7 @@ export function App() {
                           .join(" · ")}
                         {pastDueList.length > 3 ? ` · +${pastDueList.length - 3} more` : ""}
                       </span>
-                      <span className="block text-sm font-semibold text-[var(--dim)]">Tap to see them in Past Due on the Home Hub.</span>
+                      <span className="block text-sm font-semibold text-[var(--dim)]">Tap to see them on the Calendar.</span>
                     </span>
                   </button>
                 ) : null}
@@ -8038,16 +6122,6 @@ export function App() {
                 ) : null}
               </section>
             ) : null}
-            {tab === "home" && (
-              <HomeTab
-                data={data}
-                onSelectDay={selectDay}
-                setSheet={setSheet}
-                goTab={setTab}
-                isKid={isKid}
-                kidMemberId={kidMemberId}
-              />
-            )}
             {tab === "calendar" && (
               <CalendarTab data={data} selectedDay={selectedDay} onSelectDay={selectDay} setSheet={setSheet} isKid={isKid} quickOpen={quickOpen} onQuickAdd={() => { setQuickOpen((o) => !o); setMenuOpen(false); }} />
             )}
@@ -8069,8 +6143,7 @@ export function App() {
       {/* Native-feeling bottom tab bar for the primary sections. Fixed to
           the bottom with pb-safe so it clears the iPhone home indicator.
           Same tab switching as the hamburger menu (setTab, close menu and
-          quick-add, close any open sheet, scroll to top). Tabs the user
-          hid in Customize Home Hub stay hidden here too, matching the menu. */}
+          quick-add, close any open sheet, scroll to top). */}
       <nav
         aria-label="Primary sections"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--surface)] pb-safe"
@@ -8213,11 +6286,11 @@ export function App() {
               </li>
               <li className="flex items-start gap-2.5">
                 <Menu size={18} className="mt-0.5 shrink-0 text-[var(--accent)]" />
-                <span>Tap the menu at the top left to jump between Home Hub, Calendar, Lists, Chores, Meals, Budget, and Family.</span>
+                <span>Tap the menu at the top left to jump between Calendar, Lists, Chores, Meals, Budget, and Family.</span>
               </li>
               <li className="flex items-start gap-2.5">
                 <Plus size={18} className="mt-0.5 shrink-0 text-[var(--accent)]" />
-                <span>Add bills in Budget, chores in Chores, and meals in Meals. They&apos;ll show up on your Home Hub and Calendar.</span>
+                <span>Add bills in Budget, chores in Chores, and meals in Meals. They&apos;ll show up on your Calendar.</span>
               </li>
               <li className="flex items-start gap-2.5">
                 <UserPlus size={18} className="mt-0.5 shrink-0 text-[var(--accent)]" />
