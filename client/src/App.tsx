@@ -150,7 +150,7 @@ type Member,
 type ReminderItemType,
 type Vehicle,
 } from "./hub";
-import { LIST_SUGGESTIONS } from "./listCatalog";
+import { LIST_SUGGESTIONS, aisleRank } from "./listCatalog";
 import { parseVoice, voiceSupported, type VoiceDraft } from "./voice";
 
 
@@ -1719,9 +1719,17 @@ function ListCard({
     </li>
   );
 
-  const uncategorized = list.items.filter(
-    (i) => i.categoryId == null || !list.categories.some((c) => c.id === i.categoryId),
-  );
+  // Uncategorized items auto-sort in store-aisle order (no categories
+  // created or shown); checked-off items sink to the bottom.
+  const uncategorized = list.items
+    .filter((i) => i.categoryId == null || !list.categories.some((c) => c.id === i.categoryId))
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) =>
+      Number(a.item.done) - Number(b.item.done) ||
+      aisleRank(a.item.text) - aisleRank(b.item.text) ||
+      a.index - b.index,
+    )
+    .map(({ item }) => item);
 
   return (
     <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
