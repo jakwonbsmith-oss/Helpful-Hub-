@@ -249,7 +249,8 @@ function billDueKeyForMonth(bill: any, monthKey: string): string | null {
 }
 
 function billFrequency(bill: any): string {
-  return bill.frequency === "weekly" ||
+  return bill.frequency === "once" ||
+    bill.frequency === "weekly" ||
     bill.frequency === "biweekly" ||
     bill.frequency === "every_x_days" ||
     bill.frequency === "yearly"
@@ -290,6 +291,7 @@ function billYearlyKeyForYear(bill: any, year: number): string | null {
 function billOccursOn(bill: any, dateKey: string): boolean {
   const anchor = billAnchorKey(bill);
   if (!anchor) return false;
+  if (billFrequency(bill) === "once") return dateKey === anchor;
   if (billFrequency(bill) === "yearly") {
     if (dateKey < anchor) return false;
     const [y] = dateKey.split("-").map(Number);
@@ -305,6 +307,9 @@ function billOccursOn(bill: any, dateKey: string): boolean {
 function billOccurrenceKeysInRange(bill: any, fromKey: string, throughKey: string, maxCount = 400): string[] {
   const anchor = billAnchorKey(bill);
   if (!anchor) return [];
+  if (billFrequency(bill) === "once") {
+    return anchor >= fromKey && anchor <= throughKey ? [anchor] : [];
+  }
   if (billFrequency(bill) === "yearly") {
     const out: string[] = [];
     const startYear = Number(anchor.slice(0, 4));
