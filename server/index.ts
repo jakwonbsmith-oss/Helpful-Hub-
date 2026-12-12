@@ -128,6 +128,20 @@ Bun.serve({
 async function handleRequest(req: Request): Promise<Response> {
     const url = new URL(req.url);
 
+    // One public address: the Render subdomain redirects to the real
+    // domain. The push-check ping and the Google Calendar callback
+    // (registered with Google under the onrender address) are exempt.
+    if (
+      url.hostname === "helpful-hub.onrender.com" &&
+      url.pathname !== "/api/push-check" &&
+      url.pathname !== "/google-calendar-callback"
+    ) {
+      return Response.redirect(
+        `https://helpfulhub.co${url.pathname}${url.search}`,
+        301,
+      );
+    }
+
     // External-cron trigger for the same push sweep the interval runs.
     // Needs ?key=<PUSH_CHECK_KEY>; without the key set on the server the
     // endpoint answers 503 so it can't be abused to wake/spam the server.
