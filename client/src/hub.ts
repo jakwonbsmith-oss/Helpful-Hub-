@@ -156,6 +156,11 @@ export function formatTime(time: string): string {
   return `${h}:${String(mRaw).padStart(2, "0")} ${suffix}`;
 }
 
+/** "6:00 PM – 7:30 PM" when an end time is set, else just the start. */
+export function formatTimeRange(time: string, endTime?: string | null): string {
+  return endTime ? `${formatTime(time)} – ${formatTime(endTime)}` : formatTime(time);
+}
+
 /** Always two decimals, e.g. "$3,420.00" — used on the Budget tab cards. */
 export function moneyExact(cents: number): string {
   return `$${(cents / 100).toLocaleString("en-US", {
