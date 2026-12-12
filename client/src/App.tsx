@@ -1667,7 +1667,18 @@ function ListCard({
   return (
     <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
       <div className="mb-3 flex items-center justify-between gap-2">
-        <h2 className="text-lg font-black">{list.name}</h2>
+        <div className="flex items-center gap-2">
+          <h2 className="text-lg font-black">{list.name}</h2>
+          <button
+            type="button"
+            aria-expanded={addOpen}
+            aria-label={addOpen ? `Close add item for ${list.name}` : `Add item to ${list.name}`}
+            onClick={() => setAddOpen((v) => !v)}
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--accent)] text-white"
+          >
+            {addOpen ? <X size={16} strokeWidth={3} /> : <Plus size={16} strokeWidth={3} />}
+          </button>
+        </div>
         <div className="flex items-center gap-2">
           {confirming ? (
             <span className="flex items-center gap-1">
@@ -1807,17 +1818,6 @@ function ListCard({
                       </button>
                         </>
                       ) : null}
-                      <button
-                        type="button"
-                        aria-label={`Add item to ${c.name}`}
-                        onClick={() => {
-                          setDraftCategoryId(c.id);
-                          setAddOpen((v) => !v);
-                        }}
-                        className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--accent)] text-white"
-                      >
-                        <Plus size={16} strokeWidth={3} />
-                      </button>
                     </>
                   )}
                 </>
@@ -1916,17 +1916,6 @@ function ListCard({
         </button>
       )}
       </>
-      ) : null}
-      {list.categories.length === 0 ? (
-      <button
-        type="button"
-        aria-expanded={addOpen}
-        aria-label={addOpen ? `Close add item for ${list.name}` : `Add item to ${list.name}`}
-        onClick={() => setAddOpen((v) => !v)}
-        className="flex h-10 w-10 items-center justify-center self-end rounded-full bg-[var(--accent)] text-white"
-      >
-        {addOpen ? <X size={20} /> : <Plus size={20} />}
-      </button>
       ) : null}
     </section>
   );
