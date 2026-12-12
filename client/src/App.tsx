@@ -1525,6 +1525,8 @@ function ListCard({
   const [movingItemId, setMovingItemId] = useState<number | null>(null);
   const [collapsedIds, setCollapsedIds] = useState<Set<number>>(new Set());
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  // The add-item row and Add category stay hidden until the + is tapped.
+  const [addOpen, setAddOpen] = useState(false);
   const draftInputRef = useRef<HTMLInputElement | null>(null);
   const addItem = useHubMutation((args: { listId: number; text: string; categoryId: number | null }) => api.addListItem(args));
   const toggleItem = useHubMutation((args: { id: number; done: boolean }) => api.toggleListItem(args));
@@ -1824,7 +1826,8 @@ function ListCard({
                         aria-label={`Add item to ${c.name}`}
                         onClick={() => {
                           setDraftCategoryId(c.id);
-                          draftInputRef.current?.focus();
+                          setAddOpen(true);
+                          setTimeout(() => draftInputRef.current?.focus(), 50);
                         }}
                         className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--accent)] text-white"
                       >
@@ -1844,6 +1847,8 @@ function ListCard({
         );
       })}
 
+      {addOpen ? (
+      <>
       <form onSubmit={submit} className="relative flex gap-2">
         {suggestions.length > 0 ? (
           <ul className="absolute right-0 bottom-full left-0 z-20 mb-2 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-xl">
@@ -1930,6 +1935,20 @@ function ListCard({
           <Plus size={16} strokeWidth={3} /> Add category
         </button>
       )}
+      </>
+      ) : null}
+      <button
+        type="button"
+        aria-expanded={addOpen}
+        aria-label={addOpen ? `Close add item for ${list.name}` : `Add item to ${list.name}`}
+        onClick={() => {
+          setAddOpen((v) => !v);
+          if (!addOpen) setTimeout(() => draftInputRef.current?.focus(), 50);
+        }}
+        className="flex h-10 w-10 items-center justify-center self-end rounded-full bg-[var(--accent)] text-white"
+      >
+        {addOpen ? <X size={20} /> : <Plus size={20} />}
+      </button>
     </section>
   );
 }
