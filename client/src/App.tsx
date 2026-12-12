@@ -104,6 +104,7 @@ formatDayLong,
 formatDayShort,
 formatMonthLong,
 formatTime,
+  formatTimeRange,
 formatWeekRange,
 holidayKindLabel,
 holidaysOnDay,
@@ -1225,7 +1226,7 @@ function CalendarTab({
                     </span>
                     <span className="shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-black text-[var(--dim)]">{e.googleEvent.ownerName} (Google)</span>
                     <span className="shrink-0 font-bold text-[var(--dim)] tnum">
-                      {e.googleEvent.allDay ? "All day" : formatTime(e.googleEvent.time ?? "")}
+                      {e.googleEvent.allDay ? "All day" : formatTimeRange(e.googleEvent.time ?? "", e.googleEvent.endTime)}
                     </span>
                   </li>
                 );
@@ -1246,7 +1247,7 @@ function CalendarTab({
                       <span className="block truncate font-bold">{e.event.title}</span>
                       <span className="block text-[11px] font-light text-[var(--dim)]">{attendeeLabel}</span>
                     </span>
-                    <span className="shrink-0 font-bold text-[var(--dim)] tnum">{e.event.allDay ? "All day" : formatTime(e.event.time ?? "")}</span>
+                    <span className="shrink-0 font-bold text-[var(--dim)] tnum">{e.event.allDay ? "All day" : formatTimeRange(e.event.time ?? "", e.event.endTime)}</span>
                     </div>
                   ) : (
                   <button
@@ -1259,7 +1260,7 @@ function CalendarTab({
                       <span className="block truncate font-bold">{e.event.title}</span>
                       <span className="block text-[11px] font-light text-[var(--dim)]">{attendeeLabel}</span>
                     </span>
-                    <span className="shrink-0 font-bold text-[var(--dim)] tnum">{e.event.allDay ? "All day" : formatTime(e.event.time ?? "")}</span>
+                    <span className="shrink-0 font-bold text-[var(--dim)] tnum">{e.event.allDay ? "All day" : formatTimeRange(e.event.time ?? "", e.event.endTime)}</span>
                   </button>
                   )}
                 </li>
@@ -1388,7 +1389,7 @@ function CalendarTab({
                           </span>
                           <span className="shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-black text-[var(--dim)]">{e.googleEvent.ownerName} (Google)</span>
                           <span className="shrink-0 font-bold text-[var(--dim)] tnum">
-                            {e.googleEvent.allDay ? "All day" : formatTime(e.googleEvent.time ?? "")}
+                            {e.googleEvent.allDay ? "All day" : formatTimeRange(e.googleEvent.time ?? "", e.googleEvent.endTime)}
                           </span>
                         </li>
                       );
@@ -1409,7 +1410,7 @@ function CalendarTab({
                             <span className="block truncate font-bold">{e.event.title}</span>
                             <span className="block text-[11px] font-light text-[var(--dim)]">{attendeeLabel}</span>
                           </span>
-                          <span className="shrink-0 font-bold text-[var(--dim)] tnum">{e.event.allDay ? "All day" : formatTime(e.event.time ?? "")}</span>
+                          <span className="shrink-0 font-bold text-[var(--dim)] tnum">{e.event.allDay ? "All day" : formatTimeRange(e.event.time ?? "", e.event.endTime)}</span>
                           </div>
                         ) : (
                         <button
@@ -1422,7 +1423,7 @@ function CalendarTab({
                             <span className="block truncate font-bold">{e.event.title}</span>
                             <span className="block text-[11px] font-light text-[var(--dim)]">{attendeeLabel}</span>
                           </span>
-                          <span className="shrink-0 font-bold text-[var(--dim)] tnum">{e.event.allDay ? "All day" : formatTime(e.event.time ?? "")}</span>
+                          <span className="shrink-0 font-bold text-[var(--dim)] tnum">{e.event.allDay ? "All day" : formatTimeRange(e.event.time ?? "", e.event.endTime)}</span>
                         </button>
                         )}
                       </li>
@@ -1996,13 +1997,13 @@ function ScheduleTab({
                       <div key={e.key} className="flex items-center gap-2 rounded-xl bg-[var(--surface-2)] px-3 py-2">
                         <AttendeeBars colors={e.colors} />
                         <span className="min-w-0 flex-1 truncate font-bold">{e.googleEvent.title}</span>
-                        <span className="shrink-0 text-sm font-bold text-[var(--dim)] tnum">{formatTime(e.googleEvent.time ?? "")}</span>
+                        <span className="shrink-0 text-sm font-bold text-[var(--dim)] tnum">{formatTimeRange(e.googleEvent.time ?? "", e.googleEvent.endTime)}</span>
                       </div>
                     ) : isKid ? (
                       <div key={e.key} className="flex items-center gap-2 rounded-xl bg-[var(--surface-2)] px-3 py-2">
                         <AttendeeBars colors={e.colors} />
                         <span className="min-w-0 flex-1 truncate font-bold">{e.event.title}</span>
-                        <span className="shrink-0 text-sm font-bold text-[var(--dim)] tnum">{formatTime(e.event.time ?? "")}</span>
+                        <span className="shrink-0 text-sm font-bold text-[var(--dim)] tnum">{formatTimeRange(e.event.time ?? "", e.event.endTime)}</span>
                       </div>
                     ) : (
                       <button
@@ -2013,7 +2014,7 @@ function ScheduleTab({
                       >
                         <AttendeeBars colors={e.colors} />
                         <span className="min-w-0 flex-1 truncate font-bold">{e.event.title}</span>
-                        <span className="shrink-0 text-sm font-bold text-[var(--dim)] tnum">{formatTime(e.event.time ?? "")}</span>
+                        <span className="shrink-0 text-sm font-bold text-[var(--dim)] tnum">{formatTimeRange(e.event.time ?? "", e.event.endTime)}</span>
                       </button>
                     ),
                   )}
@@ -4136,6 +4137,7 @@ function EventSheet({
     return !initial && d < todayKey() ? todayKey() : d;
   });
   const [time, setTime] = useState(initial?.time ?? presetTime ?? "18:00");
+  const [endTime, setEndTime] = useState(initial?.endTime ?? "");
   const [allDay, setAllDay] = useState(initial?.allDay ?? false);
   // Repeat rule: stored once on the event's date; the calendar expands
   // it into an occurrence on every matching day. Editing or deleting
@@ -4181,6 +4183,10 @@ function EventSheet({
       setError("Pick a time, or mark the event all day.");
       return;
     }
+    if (!allDay && endTime && time && endTime <= time) {
+      setError("The end time has to be after the start time.");
+      return;
+    }
     if (repeatPattern !== "none" && repeatUntil && repeatUntil < date) {
       setError("The repeat end date can't be before the event date.");
       return;
@@ -4189,6 +4195,7 @@ function EventSheet({
       title: title.trim(),
       date,
       time: allDay ? null : time,
+      endTime: allDay || !endTime ? null : endTime,
       allDay,
       attendeeIds,
       notes: notes.trim(),
@@ -4268,6 +4275,20 @@ function EventSheet({
           <div>
             <label htmlFor="ev-time" className={labelCls}>Time</label>
             <input id="ev-time" type="time" value={time} disabled={allDay} onChange={(e) => setTime(e.target.value)} className={`${inputCls} disabled:opacity-50`} />
+            <label htmlFor="ev-end-time" className={`${labelCls} mt-2`}>Ends (optional)</label>
+            <div className="flex items-center gap-1">
+              <input id="ev-end-time" type="time" value={endTime} disabled={allDay} onChange={(e) => setEndTime(e.target.value)} className={`${inputCls} disabled:opacity-50`} />
+              {endTime ? (
+                <button
+                  type="button"
+                  aria-label="Clear end time"
+                  onClick={() => setEndTime("")}
+                  className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--surface-2)] text-[var(--dim)]"
+                >
+                  <X size={16} />
+                </button>
+              ) : null}
+            </div>
             <label className="mt-1.5 flex cursor-pointer items-center gap-2 text-sm font-bold">
               <input type="checkbox" checked={allDay} onChange={(e) => setAllDay(e.target.checked)} />
               All day
