@@ -80,13 +80,6 @@ export function todayKey(): string {
   return toKey(new Date());
 }
 
-/** Home Hub day: today until 9:00 PM, then tomorrow. The Home Hub schedule
-    always opens on this day — never on a day tapped in the calendar. */
-export function homeDayKey(): string {
-  const now = new Date();
-  return now.getHours() >= 21 ? addDays(todayKey(), 1) : todayKey();
-}
-
 export function addDays(key: string, n: number): string {
   const d = dateFromKey(key);
   d.setDate(d.getDate() + n);
@@ -734,7 +727,7 @@ export function unpaidDueOccurrences(
 
 /* ------------------------------- Past due -------------------------------- */
 /* Everything past its due date and not yet cleared — the same set the
-   Home Hub Past Due card lists: unpaid bills past their due day,
+   Past-due lists: unpaid bills past their due day,
    unfinished chores past their due date, and open auto service past its
    due date. Past-due notifications (browser pop-ups and the in-app
    notification banner) are driven from this one list so every surface
@@ -1184,101 +1177,6 @@ export function displayEventsOnDay(data: HubData, day: string): DisplayEvent[] {
   return [...hub, ...google].sort(
     (a, b) => timeOf(a).localeCompare(timeOf(b)) || a.title.localeCompare(b.title),
   );
-}
-
-/* --------------------------- Home Hub layout --------------------------- */
-/* The Home Hub is a stack of cards. Settings lets the household reorder
-   them and hide the ones they don't want — the underlying data
-   is never deleted, the card just stops showing on the Home Hub and can
-   be added back in Settings. Hiding a card also removes its entry
-   from the hamburger menu where the card has one (see
-   HOME_HUB_SECTION_MENU_TABS). The layout is saved on the server in the
-   settings table under `home_hub_layout`. */
-
-export const HOME_HUB_SECTIONS = [
-  { id: "weather", title: "Weather", description: "Today's weather for your location" },
-  { id: "stocks", title: "My Stocks", description: "Your watched stocks and their price reminders" },
-  { id: "hubNews", title: "Hub News", description: "The last 5 things changed in the hub, and who did them" },
-  { id: "pastDue", title: "Past Due", description: "Overdue bills, chores, and auto service" },
-  { id: "auto", title: "Auto", description: "Your vehicles and the next service due" },
-  { id: "week", title: "This Week", description: "Week-at-a-glance strip. Tap a day to see it" },
-  { id: "schedule", title: "Schedule", description: "Events, meals, bills, and auto service for the selected day" },
-  { id: "meals", title: "Meal Plan", description: "Breakfast, lunch, and dinner for the selected day" },
-  { id: "chores", title: "Priority Chores", description: "High-priority and due chores" },
-  { id: "bills", title: "Bills Due", description: "Upcoming, due, and overdue recurring bills" },
-  { id: "weekAhead", title: "The Week Ahead", description: "Day-by-day summary for the whole week" },
-  { id: "listsBudget", title: "Lists & Monthly Budget", description: "Open list items and how much of the budget is spent" },
-] as const;
-
-export type HomeHubSectionId = (typeof HOME_HUB_SECTIONS)[number]["id"];
-
-export const DEFAULT_HOME_HUB_ORDER: HomeHubSectionId[] = HOME_HUB_SECTIONS.map(
-  (s) => s.id,
-) as HomeHubSectionId[];
-
-export function isHomeHubSectionId(v: string): v is HomeHubSectionId {
-  return HOME_HUB_SECTIONS.some((s) => s.id === v);
-}
-
-/** The display title for a Home Hub section. */
-export function homeHubSectionTitle(id: HomeHubSectionId): string {
-  return HOME_HUB_SECTIONS.find((s) => s.id === id)?.title ?? id;
-}
-
-/** Menu tabs controlled by each Home Hub section: hiding the card hides
-    these menu entries too. Sections with an empty list have no menu
-    entry — hiding them only hides the card. Home Hub and Settings are
-    never hidden, and neither are Calendar and Family, which have no card. */
-export const HOME_HUB_SECTION_MENU_TABS: Record<HomeHubSectionId, readonly string[]> = {
-  weather: [],
-  stocks: [],
-  hubNews: [],
-  pastDue: [],
-  auto: ["auto"],
-  week: [],
-  schedule: [],
-  meals: ["meals"],
-  chores: ["chores"],
-  bills: [],
-  weekAhead: [],
-  listsBudget: ["lists", "budget"],
-};
-
-/** The menu tab ids hidden when these Home Hub cards are hidden. */
-export function menuTabsHiddenBySections(hidden: readonly HomeHubSectionId[]): Set<string> {
-  const out = new Set<string>();
-  for (const id of hidden) {
-    for (const tab of HOME_HUB_SECTION_MENU_TABS[id] ?? []) out.add(tab);
-  }
-  return out;
-}
-
-/** Sanitise a saved order/hidden pair: known ids only, no duplicates,
-    and any section missing from the order is appended in default order. */
-export function resolveHomeHubLayout(
-  orderRaw: readonly string[] | null | undefined,
-  hiddenRaw: readonly string[] | null | undefined,
-): { order: HomeHubSectionId[]; hidden: HomeHubSectionId[] } {
-  const seen = new Set<string>();
-  const order: HomeHubSectionId[] = [];
-  for (const id of orderRaw ?? []) {
-    if (isHomeHubSectionId(id) && !seen.has(id)) {
-      seen.add(id);
-      order.push(id);
-    }
-  }
-  for (const id of DEFAULT_HOME_HUB_ORDER) {
-    if (!seen.has(id)) order.push(id);
-  }
-  const hidden: HomeHubSectionId[] = [];
-  const hiddenSeen = new Set<string>();
-  for (const id of hiddenRaw ?? []) {
-    if (isHomeHubSectionId(id) && !hiddenSeen.has(id)) {
-      hiddenSeen.add(id);
-      hidden.push(id);
-    }
-  }
-  return { order, hidden };
 }
 
 export const AUTO_SERVICE_SUGGESTIONS = [
