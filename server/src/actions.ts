@@ -966,6 +966,9 @@ const hubResponse = z.object({
   /** The household's own color — whole-household events show in this
       color (see displayEventsOnDay on the client). */
   householdColor: z.string(),
+  /** Background palette id for the whole hub (Settings → Appearance);
+      "navy" is the default theme. Everyone in the hub sees it. */
+  backgroundColor: z.string(),
   /** Account id of the person who created this hub (null when unknown —
       only the creator may delete the hub; see deleteHousehold). */
   creatorAccountId: z.number().nullable(),
@@ -1251,7 +1254,7 @@ export const Actions = {
     response: hubResponse,
     async handler(ctx): Promise<z.infer<typeof hubResponse>> {
       const db = ctx.db<typeof schema>();
-      const [members, events, meals, chores, lists, items, listCategoryRows, expenses, budget, caps, bills, payments, weatherLoc, reminderRows, dismissalRows, vehicleRows, autoTaskRows, householdNameRows, homeLayoutRows, tipJarRows, contactRows, tipJarHiddenRows, accountRows, inviteRows, householdRows, googleConnectionRows, googleEventRows, stockPickRows, stockAlertRows, hubActivityRows, attendeeRows, billSplitRows, sharePayments] =
+      const [members, events, meals, chores, lists, items, listCategoryRows, expenses, budget, caps, bills, payments, weatherLoc, reminderRows, dismissalRows, vehicleRows, autoTaskRows, householdNameRows, backgroundRows, homeLayoutRows, tipJarRows, contactRows, tipJarHiddenRows, accountRows, inviteRows, householdRows, googleConnectionRows, googleEventRows, stockPickRows, stockAlertRows, hubActivityRows, attendeeRows, billSplitRows, sharePayments] =
         await Promise.all([
           db.select().from(schema.familyMembers).where(eq(schema.familyMembers.householdId, hid(ctx))).orderBy(asc(schema.familyMembers.id)),
           db.select().from(schema.events).where(eq(schema.events.householdId, hid(ctx))).orderBy(asc(schema.events.date), asc(schema.events.time)),
@@ -1271,6 +1274,7 @@ export const Actions = {
           db.select().from(schema.vehicles).where(eq(schema.vehicles.householdId, hid(ctx))).orderBy(asc(schema.vehicles.id)),
           db.select().from(schema.autoTasks).where(eq(schema.autoTasks.householdId, hid(ctx))).orderBy(asc(schema.autoTasks.dueDate), asc(schema.autoTasks.id)),
           db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "household_name"))),
+          db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "background_color"))),
           db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "home_hub_layout"))),
           // Global settings: the tip jar link and contact email always
           // come from household 1 (the app owner's hub), for every caller.
@@ -1380,6 +1384,7 @@ export const Actions = {
       const parsed = budgetRow ? Number.parseInt(budgetRow.value, 10) : NaN;
       const weatherLocation = weatherLoc[0]?.value?.trim() ? weatherLoc[0].value.trim() : null;
       const householdName = householdNameRows[0]?.value?.trim() ? householdNameRows[0].value.trim() : null;
+      const backgroundColor = backgroundRows[0]?.value?.trim() ? backgroundRows[0].value.trim() : "navy";
       const tipJarUrl = tipJarRows[0]?.value?.trim() ? tipJarRows[0].value.trim() : null;
       const tipJarHidden = tipJarHiddenRows[0]?.value?.trim() === "1";
       const contactEmail = contactRows[0]?.value?.trim() ? contactRows[0].value.trim() : null;
@@ -1541,6 +1546,7 @@ export const Actions = {
         householdName,
         householdId: hid(ctx),
         householdColor: householdRows[0]?.color ?? "#38BDF8",
+        backgroundColor,
         creatorAccountId: householdRows[0]?.createdByAccountId ?? null,
         tipJarUrl,
         tipJarHidden,
@@ -4362,6 +4368,26 @@ export const Actions = {
         await db.update(schema.settings).set({ value: args.name }).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "household_name")));
       } else {
         await db.insert(schema.settings).values({ householdId: hid(ctx), key: "household_name", value: args.name });
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  setBackgroundColor: defineAction({
+    description: "Sets the background palette for the whole hub (Settings → Appearance). Everyone in the hub sees it. Same standing as the household name: any member may change it.",
+    request: z.object({
+      color: z.enum(["navy", "forest", "plum", "slate", "charcoal", "teal", "cream", "sage"]),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
+      const db = ctx.db<typeof schema>();
+      const existing = await db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "background_color")));
+      if (existing[0]) {
+        await db.update(schema.settings).set({ value: args.color }).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "background_color")));
+      } else {
+        await db.insert(schema.settings).values({ householdId: hid(ctx), key: "background_color", value: args.color });
       }
       ctx.invalidateQueries();
       return { ok: true };
