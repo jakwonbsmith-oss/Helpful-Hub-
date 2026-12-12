@@ -323,9 +323,10 @@ export function billDueKeyForMonth(bill: Bill, monthKey: string): string | null 
 /** How often a bill recurs. Monthly is the old behavior; weekly, every
     2 weeks, and every N days step forward from the anchor. Yearly repeats
     on the same month and day each year. */
-export type BillFrequency = "monthly" | "weekly" | "biweekly" | "every_x_days" | "yearly";
+export type BillFrequency = "once" | "monthly" | "weekly" | "biweekly" | "every_x_days" | "yearly";
 
 export const BILL_FREQUENCIES: { value: BillFrequency; label: string }[] = [
+  { value: "once", label: "One time" },
   { value: "monthly", label: "Monthly" },
   { value: "weekly", label: "Weekly" },
   { value: "biweekly", label: "Every 2 weeks" },
@@ -336,7 +337,8 @@ export const BILL_FREQUENCIES: { value: BillFrequency; label: string }[] = [
 /** The bill's frequency, defaulting to monthly for bills saved before
     frequencies existed (and for any unknown value). */
 export function billFrequency(bill: Bill): BillFrequency {
-  return bill.frequency === "weekly" ||
+  return bill.frequency === "once" ||
+    bill.frequency === "weekly" ||
     bill.frequency === "biweekly" ||
     bill.frequency === "every_x_days" ||
     bill.frequency === "yearly"
@@ -347,6 +349,7 @@ export function billFrequency(bill: Bill): BillFrequency {
 /** "Weekly", "Every 2 weeks", "Every 10 days", "Yearly", or "Monthly". */
 export function billFrequencyLabel(bill: Bill): string {
   const f = billFrequency(bill);
+  if (f === "once") return "One time";
   if (f === "weekly") return "Weekly";
   if (f === "biweekly") return "Every 2 weeks";
   if (f === "every_x_days") return `Every ${bill.frequencyDays ?? "X"} days`;
@@ -358,6 +361,7 @@ export function billFrequencyLabel(bill: Bill): string {
     "/2 wks", "/10 days", or "/yr". */
 export function billAmountSuffix(bill: Bill): string {
   const f = billFrequency(bill);
+  if (f === "once") return "";
   if (f === "weekly") return "/wk";
   if (f === "biweekly") return "/2 wks";
   if (f === "every_x_days") return `/${bill.frequencyDays ?? "X"} days`;
@@ -398,6 +402,7 @@ function billYearlyKeyForYear(bill: Bill, year: number): string | null {
 export function billOccursOn(bill: Bill, dateKey: string): boolean {
   const anchor = billAnchorKey(bill);
   if (!anchor) return false;
+  if (billFrequency(bill) === "once") return dateKey === anchor;
   if (billFrequency(bill) === "yearly") {
     if (dateKey < anchor) return false;
     const [y] = dateKey.split("-").map(Number);
@@ -418,6 +423,9 @@ export function billOccurrenceKeysInRange(
 ): string[] {
   const anchor = billAnchorKey(bill);
   if (!anchor) return [];
+  if (billFrequency(bill) === "once") {
+    return anchor >= fromKey && anchor <= throughKey ? [anchor] : [];
+  }
   if (billFrequency(bill) === "yearly") {
     const out: string[] = [];
     const startYear = Number(anchor.slice(0, 4));
