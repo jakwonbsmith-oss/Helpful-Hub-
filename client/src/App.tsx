@@ -23,6 +23,7 @@ Bell,
 CalendarDays,
 Car,
 Check,
+ChevronDown,
 ChevronLeft,
 ChevronRight,
   Copy,
@@ -144,6 +145,7 @@ type Member,
 type ReminderItemType,
 type Vehicle,
 } from "./hub";
+import { LIST_SUGGESTIONS } from "./listCatalog";
 
 
 
@@ -1499,7 +1501,14 @@ function CalendarTab({
 
 /* ------------------------------- Lists tab ------------------------------ */
 
-function ListCard({ list }: { list: HubList }) {
+function ListCard({
+  list,
+  history,
+}: {
+  list: HubList;
+  /** Every item the household has put on any list, for suggestions. */
+  history: { text: string; category: string | null }[];
+}) {
   const [draft, setDraft] = useState("");
   const [draftCategoryId, setDraftCategoryId] = useState<number | null>(null);
   const [error, setError] = useState("");
@@ -1510,6 +1519,8 @@ function ListCard({ list }: { list: HubList }) {
   const [renameDraft, setRenameDraft] = useState("");
   const [confirmingCategoryId, setConfirmingCategoryId] = useState<number | null>(null);
   const [movingItemId, setMovingItemId] = useState<number | null>(null);
+  const [collapsedIds, setCollapsedIds] = useState<Set<number>>(new Set());
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const draftInputRef = useRef<HTMLInputElement | null>(null);
   const addItem = useHubMutation((args: { listId: number; text: string; categoryId: number | null }) => api.addListItem(args));
   const toggleItem = useHubMutation((args: { id: number; done: boolean }) => api.toggleListItem(args));
@@ -1546,6 +1557,59 @@ function ListCard({ list }: { list: HubList }) {
           setAddingCategory(false);
         },
       },
+    );
+  };
+
+  // Suggestions while typing: the household's own past items first,
+  // then the built-in catalog. Items already open on this list and
+  // exact matches for what's typed are left out.
+  const draftKey = draft.trim().toLowerCase();
+  const suggestions = (() => {
+    if (!suggestionsOpen || draftKey.length === 0) return [];
+    const openTexts = new Set(
+      list.items.filter((i) => !i.done).map((i) => i.text.toLowerCase()),
+    );
+    const seen = new Set<string>();
+    const pool: { text: string; category: string | null }[] = [
+      ...history,
+      ...LIST_SUGGESTIONS,
+    ];
+    const starts: typeof pool = [];
+    const contains: typeof pool = [];
+    for (const entry of pool) {
+      const key = entry.text.toLowerCase();
+      if (seen.has(key) || openTexts.has(key) || key === draftKey) continue;
+      if (key.startsWith(draftKey)) {
+        seen.add(key);
+        starts.push(entry);
+      } else if (key.includes(draftKey)) {
+        seen.add(key);
+        contains.push(entry);
+      }
+    }
+    return [...starts, ...contains].slice(0, 8);
+  })();
+
+  const addSuggestion = async (entry: { text: string; category: string | null }) => {
+    setSuggestionsOpen(false);
+    let categoryId: number | null = null;
+    if (entry.category) {
+      const existing = list.categories.find(
+        (c) => c.name.toLowerCase() === entry.category?.toLowerCase(),
+      );
+      if (existing) {
+        categoryId = existing.id;
+      } else {
+        const res = (await addCategory.mutateAsync({
+          listId: list.id,
+          name: entry.category,
+        })) as { id: number };
+        categoryId = res.id;
+      }
+    }
+    addItem.mutate(
+      { listId: list.id, text: entry.text, categoryId },
+      { onSuccess: () => setDraft("") },
     );
   };
 
@@ -1685,9 +1749,31 @@ function ListCard({ list }: { list: HubList }) {
                 </form>
               ) : (
                 <>
-                  <h3 className="min-w-0 flex-1 truncate text-sm font-black tracking-wide uppercase">
-                    {c.name}
-                  </h3>
+                  <button
+                    type="button"
+                    aria-expanded={!collapsedIds.has(c.id)}
+                    aria-label={`${collapsedIds.has(c.id) ? "Expand" : "Collapse"} category ${c.name}`}
+                    onClick={() =>
+                      setCollapsedIds((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(c.id)) next.delete(c.id);
+                        else next.add(c.id);
+                        return next;
+                      })
+                    }
+                    className="flex min-w-0 flex-1 items-center gap-1 text-left"
+                  >
+                    <h3 className="truncate text-sm font-black tracking-wide uppercase">
+                      {c.name}
+                    </h3>
+                    <span className="shrink-0 text-xs font-black text-[var(--dim)]">
+                      {items.filter((i) => !i.done).length}
+                    </span>
+                    <ChevronDown
+                      size={16}
+                      className={`shrink-0 text-[var(--dim)] transition-transform ${collapsedIds.has(c.id) ? "-rotate-90" : ""}`}
+                    />
+                  </button>
                   {confirmingCategoryId === c.id ? (
                     <span className="flex shrink-0 items-center gap-1">
                       <button
@@ -1745,7 +1831,7 @@ function ListCard({ list }: { list: HubList }) {
                 </>
               )}
             </div>
-            {items.length > 0 ? (
+            {collapsedIds.has(c.id) ? null : items.length > 0 ? (
               <ul className="flex flex-col gap-2">{items.map(itemRow)}</ul>
             ) : (
               <p className="px-1 text-sm font-semibold text-[var(--dim)]">Nothing here yet.</p>
@@ -1754,13 +1840,38 @@ function ListCard({ list }: { list: HubList }) {
         );
       })}
 
-      <form onSubmit={submit} className="flex gap-2">
+      <form onSubmit={submit} className="relative flex gap-2">
+        {suggestions.length > 0 ? (
+          <ul className="absolute right-0 bottom-full left-0 z-20 mb-2 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-xl">
+            {suggestions.map((entry) => (
+              <li key={`${entry.text}-${entry.category ?? ""}`}>
+                <button
+                  type="button"
+                  onClick={() => void addSuggestion(entry)}
+                  className="flex w-full items-center gap-2 px-3 py-2.5 text-left hover:bg-[var(--surface-2)]"
+                >
+                  <span className="min-w-0 flex-1 truncate font-bold">{entry.text}</span>
+                  {entry.category ? (
+                    <span className="shrink-0 text-sm font-semibold text-[var(--dim)]">
+                      {entry.category}
+                    </span>
+                  ) : null}
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
         <input
           {...FIELDS.addListItem.text}
           ref={draftInputRef}
           aria-label={`Add item to ${list.name}`}
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setSuggestionsOpen(true);
+          }}
+          onFocus={() => setSuggestionsOpen(true)}
+          onBlur={() => setTimeout(() => setSuggestionsOpen(false), 150)}
           placeholder="Add an item…"
           className={inputCls}
         />
@@ -1859,7 +1970,19 @@ function ListsTab({ data }: { data: HubData }) {
           No lists yet. Create one above and start adding what the house needs.
         </p>
       ) : (
-        data.lists.map((l) => <ListCard key={l.id} list={l} />)
+        data.lists.map((l) => (
+          <ListCard
+            key={l.id}
+            list={l}
+            history={data.lists.flatMap((hl) =>
+              hl.items.map((i) => ({
+                text: i.text,
+                category:
+                  hl.categories.find((c) => c.id === i.categoryId)?.name ?? null,
+              })),
+            )}
+          />
+        ))
       )}
     </div>
   );
