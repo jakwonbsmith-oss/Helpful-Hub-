@@ -488,12 +488,19 @@ function normaliseRecurrence(args: {
 const listItemOut = z.object({
   id: z.number(),
   listId: z.number(),
+  /** Section inside the list; null = uncategorized. */
+  categoryId: z.number().nullable(),
   text: z.string(),
   done: z.boolean(),
+});
+const listCategoryOut = z.object({
+  id: z.number(),
+  name: z.string(),
 });
 const listOut = z.object({
   id: z.number(),
   name: z.string(),
+  categories: z.array(listCategoryOut),
   items: z.array(listItemOut),
 });
 const expenseOut = z.object({
@@ -1244,7 +1251,7 @@ export const Actions = {
     response: hubResponse,
     async handler(ctx): Promise<z.infer<typeof hubResponse>> {
       const db = ctx.db<typeof schema>();
-      const [members, events, meals, chores, lists, items, expenses, budget, caps, bills, payments, weatherLoc, reminderRows, dismissalRows, vehicleRows, autoTaskRows, householdNameRows, homeLayoutRows, tipJarRows, contactRows, tipJarHiddenRows, accountRows, inviteRows, householdRows, googleConnectionRows, googleEventRows, stockPickRows, stockAlertRows, hubActivityRows, attendeeRows, billSplitRows, sharePayments] =
+      const [members, events, meals, chores, lists, items, listCategoryRows, expenses, budget, caps, bills, payments, weatherLoc, reminderRows, dismissalRows, vehicleRows, autoTaskRows, householdNameRows, homeLayoutRows, tipJarRows, contactRows, tipJarHiddenRows, accountRows, inviteRows, householdRows, googleConnectionRows, googleEventRows, stockPickRows, stockAlertRows, hubActivityRows, attendeeRows, billSplitRows, sharePayments] =
         await Promise.all([
           db.select().from(schema.familyMembers).where(eq(schema.familyMembers.householdId, hid(ctx))).orderBy(asc(schema.familyMembers.id)),
           db.select().from(schema.events).where(eq(schema.events.householdId, hid(ctx))).orderBy(asc(schema.events.date), asc(schema.events.time)),
@@ -1252,6 +1259,7 @@ export const Actions = {
           db.select().from(schema.chores).where(eq(schema.chores.householdId, hid(ctx))).orderBy(asc(schema.chores.dueDate), asc(schema.chores.id)),
           db.select().from(schema.lists).where(eq(schema.lists.householdId, hid(ctx))).orderBy(asc(schema.lists.id)),
           db.select().from(schema.listItems).where(eq(schema.listItems.householdId, hid(ctx))).orderBy(asc(schema.listItems.id)),
+          db.select().from(schema.listCategories).where(eq(schema.listCategories.householdId, hid(ctx))).orderBy(asc(schema.listCategories.id)),
           db.select().from(schema.expenses).where(eq(schema.expenses.householdId, hid(ctx))).orderBy(asc(schema.expenses.date), asc(schema.expenses.id)),
           db.select().from(schema.settings).where(and(eq(schema.settings.householdId, hid(ctx)), eq(schema.settings.key, "monthly_budget_cents"))),
           db.select().from(schema.categoryCaps).where(eq(schema.categoryCaps.householdId, hid(ctx))).orderBy(asc(schema.categoryCaps.category)),
@@ -1442,9 +1450,12 @@ export const Actions = {
         lists: visibleLists.map((l) => ({
           id: l.id,
           name: l.name,
+          categories: listCategoryRows
+            .filter((c) => c.listId === l.id)
+            .map((c) => ({ id: c.id, name: c.name })),
           items: items
             .filter((i) => i.listId === l.id)
-            .map((i) => ({ id: i.id, listId: i.listId, text: i.text, done: i.done === 1 })),
+            .map((i) => ({ id: i.id, listId: i.listId, categoryId: i.categoryId ?? null, text: i.text, done: i.done === 1 })),
         })),
         expenses: visibleExpenses.map((e) => ({
           id: e.id,
@@ -2669,6 +2680,7 @@ export const Actions = {
         await tx.delete(schema.mealPlans).where(eq(schema.mealPlans.householdId, householdId));
         await tx.delete(schema.chores).where(eq(schema.chores.householdId, householdId));
         await tx.delete(schema.listItems).where(eq(schema.listItems.householdId, householdId));
+        await tx.delete(schema.listCategories).where(eq(schema.listCategories.householdId, householdId));
         await tx.delete(schema.lists).where(eq(schema.lists.householdId, householdId));
         await tx.delete(schema.expenses).where(eq(schema.expenses.householdId, householdId));
         await tx.delete(schema.categoryCaps).where(eq(schema.categoryCaps.householdId, householdId));
@@ -3683,6 +3695,7 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const existing = await db.select().from(schema.lists).where(and(eq(schema.lists.householdId, hid(ctx)), eq(schema.lists.id, args.id)));
       await db.delete(schema.listItems).where(and(eq(schema.listItems.householdId, hid(ctx)), eq(schema.listItems.listId, args.id)));
+      await db.delete(schema.listCategories).where(and(eq(schema.listCategories.householdId, hid(ctx)), eq(schema.listCategories.listId, args.id)));
       await db.delete(schema.lists).where(and(eq(schema.lists.householdId, hid(ctx)), eq(schema.lists.id, args.id)));
       ctx.invalidateQueries();
       if (existing[0]) {
@@ -3693,19 +3706,23 @@ export const Actions = {
   }),
 
   addListItem: defineAction({
-    description: "Adds an item to a list.",
+    description: "Adds an item to a list, optionally inside one of the list's categories (sections).",
     request: z.object({
       listId: z.number().int().positive(),
       text: z.string().trim().min(1).max(120),
+      categoryId: z.number().int().positive().nullable().default(null),
     }),
     response: idResponse,
     async handler(ctx, args) {
       await requireNotKid(ctx);
       const db = ctx.db<typeof schema>();
       await requireRowInHousehold(ctx, schema.lists, args.listId, "That list");
+      if (args.categoryId != null) {
+        await requireRowInHousehold(ctx, schema.listCategories, args.categoryId, "That category");
+      }
       const rows = await db
         .insert(schema.listItems)
-        .values({ householdId: hid(ctx), listId: args.listId, text: args.text })
+        .values({ householdId: hid(ctx), listId: args.listId, categoryId: args.categoryId, text: args.text })
         .returning({ id: schema.listItems.id });
       const row = rows[0];
       if (!row) throw new Error("addListItem: insert returned no rows");
@@ -3744,6 +3761,86 @@ export const Actions = {
       if (existing[0]) {
         await recordHubActivity(ctx, { verb: "deleted", itemType: "list", itemTitle: existing[0].text, itemId: existing[0].listId });
       }
+      return { ok: true };
+    },
+  }),
+
+  addListCategory: defineAction({
+    description: "Adds a category (section) to a list, like FOOD or NON FOOD on a grocery list.",
+    request: z.object({
+      listId: z.number().int().positive(),
+      name: z.string().trim().min(1).max(60),
+    }),
+    response: idResponse,
+    async handler(ctx, args) {
+      await requireNotKid(ctx);
+      const db = ctx.db<typeof schema>();
+      await requireRowInHousehold(ctx, schema.lists, args.listId, "That list");
+      const rows = await db
+        .insert(schema.listCategories)
+        .values({ householdId: hid(ctx), listId: args.listId, name: args.name })
+        .returning({ id: schema.listCategories.id });
+      const row = rows[0];
+      if (!row) throw new Error("addListCategory: insert returned no rows");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  renameListCategory: defineAction({
+    description: "Renames a list category (section).",
+    request: z.object({
+      id: z.number().int().positive(),
+      name: z.string().trim().min(1).max(60),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
+      const db = ctx.db<typeof schema>();
+      await db
+        .update(schema.listCategories)
+        .set({ name: args.name })
+        .where(and(eq(schema.listCategories.householdId, hid(ctx)), eq(schema.listCategories.id, args.id)));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deleteListCategory: defineAction({
+    description: "Removes a list category (section). Its items stay on the list, uncategorized.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
+      const db = ctx.db<typeof schema>();
+      await db
+        .update(schema.listItems)
+        .set({ categoryId: null })
+        .where(and(eq(schema.listItems.householdId, hid(ctx)), eq(schema.listItems.categoryId, args.id)));
+      await db.delete(schema.listCategories).where(and(eq(schema.listCategories.householdId, hid(ctx)), eq(schema.listCategories.id, args.id)));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  setListItemCategory: defineAction({
+    description: "Moves a list item into a category (section), or out of one with categoryId null.",
+    request: z.object({
+      id: z.number().int().positive(),
+      categoryId: z.number().int().positive().nullable(),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      await requireNotKid(ctx);
+      const db = ctx.db<typeof schema>();
+      if (args.categoryId != null) {
+        await requireRowInHousehold(ctx, schema.listCategories, args.categoryId, "That category");
+      }
+      await db
+        .update(schema.listItems)
+        .set({ categoryId: args.categoryId })
+        .where(and(eq(schema.listItems.householdId, hid(ctx)), eq(schema.listItems.id, args.id)));
+      ctx.invalidateQueries();
       return { ok: true };
     },
   }),
