@@ -97,3 +97,41 @@ export const LIST_CATALOG: Record<string, string[]> = {
 export const LIST_SUGGESTIONS: { text: string; category: string }[] = Object.entries(
   LIST_CATALOG,
 ).flatMap(([category, items]) => items.map((text) => ({ text, category })));
+
+/** Store-aisle order for auto-sorting uncategorized items: things you'd
+    grab near each other sort near each other. No categories are created
+    or shown — this only decides the order. */
+const AISLE_ORDER = [
+  "Fruits & Vegetables",
+  "Bakery",
+  "Meat & Seafood",
+  "Dairy & Eggs",
+  "Frozen",
+  "Pantry",
+  "Snacks",
+  "Drinks",
+  "Household",
+  "Health & Beauty",
+  "Baby",
+  "Pet",
+];
+
+const ITEM_AISLE = new Map<string, number>();
+for (const [category, items] of Object.entries(LIST_CATALOG)) {
+  const rank = AISLE_ORDER.indexOf(category);
+  for (const item of items) ITEM_AISLE.set(item.toLowerCase(), rank < 0 ? AISLE_ORDER.length : rank);
+}
+
+/** Aisle rank for an item name; unknown items sort last. Matches the
+    full name first, then any catalog item contained in the name
+    ("organic milk" -> Milk). */
+export function aisleRank(text: string): number {
+  const t = text.trim().toLowerCase();
+  const exact = ITEM_AISLE.get(t);
+  if (exact != null) return exact;
+  let best = AISLE_ORDER.length;
+  for (const [item, rank] of ITEM_AISLE) {
+    if (t.includes(item) && rank < best) best = rank;
+  }
+  return best;
+}
