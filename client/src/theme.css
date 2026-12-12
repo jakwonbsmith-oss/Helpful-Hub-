@@ -126,9 +126,64 @@ body {
   padding-bottom: calc(7.5rem + env(safe-area-inset-bottom, 0px));
 }
 
-/* Phone tap targets: at least 32px tall. */
+/* Phone tap targets: at least 40px tall; icon-only buttons also get
+   40px of width so small h-7/h-8/h-9 icon buttons stay easy to tap. */
 @layer base {
   button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
-    min-height: 2rem;
+    min-height: 2.5rem;
+  }
+  button:has(> svg:only-child) {
+    min-width: 2.5rem;
+  }
+}
+
+/* Motion: subtle, fast, app-like. Press feedback on every button,
+   sheets slide up, tab content fades in, checkmarks pop, toasts rise. */
+@layer base {
+  button, [role="button"] {
+    transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+  button:active:not(:disabled), [role="button"]:active {
+    transform: scale(0.97);
+    opacity: 0.85;
+  }
+}
+
+@keyframes hh-sheet-up {
+  from { transform: translateY(24px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+@keyframes hh-fade-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes hh-pop {
+  0% { transform: scale(0.6); }
+  60% { transform: scale(1.15); }
+  100% { transform: scale(1); }
+}
+@keyframes hh-toast-up {
+  from { transform: translate(-50%, 16px); opacity: 0; }
+  to { transform: translate(-50%, 0); opacity: 1; }
+}
+@keyframes hh-logo-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.06); opacity: 0.85; }
+}
+.hh-sheet { animation: hh-sheet-up 0.22s ease-out; }
+.hh-fade { animation: hh-fade-in 0.2s ease-out; }
+.hh-check-pop { animation: hh-pop 0.2s ease-out; }
+.hh-toast { animation: hh-toast-up 0.2s ease-out; }
+.hh-logo-pulse { animation: hh-logo-pulse 1.4s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  button:active:not(:disabled), [role="button"]:active {
+    transform: none;
   }
 }
