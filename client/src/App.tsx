@@ -1812,8 +1812,8 @@ function ListCard({
                         aria-label={`Add item to ${c.name}`}
                         onClick={() => {
                           setDraftCategoryId(c.id);
-                          setAddOpen(true);
-                          setTimeout(() => draftInputRef.current?.focus(), 50);
+                          setAddOpen((v) => !v);
+                          if (!addOpen) setTimeout(() => draftInputRef.current?.focus(), 50);
                         }}
                         className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--accent)] text-white"
                       >
@@ -1918,6 +1918,7 @@ function ListCard({
       )}
       </>
       ) : null}
+      {list.categories.length === 0 ? (
       <button
         type="button"
         aria-expanded={addOpen}
@@ -1930,6 +1931,7 @@ function ListCard({
       >
         {addOpen ? <X size={20} /> : <Plus size={20} />}
       </button>
+      ) : null}
     </section>
   );
 }
