@@ -868,6 +868,20 @@ function CalendarTab({
 
   return (
     <div className="flex flex-col gap-4">
+      {detailDay !== null ? (
+        <div>
+          <button
+            type="button"
+            onClick={() => {
+              onSelectDay(today);
+              setDetailDay(null);
+            }}
+            className="flex items-center gap-1 rounded-full bg-[var(--accent)] px-4 py-2 text-base font-black text-white"
+          >
+            <ChevronLeft size={20} strokeWidth={3} /> Upcoming
+          </button>
+        </div>
+      ) : null}
       <h1 className="text-2xl font-black">{formatMonthLong(monthKey)}</h1>
 
       {overdueBills.length > 0 ? (
@@ -1100,21 +1114,7 @@ function CalendarTab({
       </section>
 
       {detailDay !== null ? (
-      <Card
-        title={formatDayLong(selectedDay)}
-        headerAction={
-          <button
-            type="button"
-            onClick={() => {
-              onSelectDay(today);
-              setDetailDay(null);
-            }}
-            className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent)] px-4 py-2 text-base font-black text-white"
-          >
-            <ChevronLeft size={20} strokeWidth={3} /> Upcoming
-          </button>
-        }
-      >
+      <Card title={formatDayLong(selectedDay)}>
         <button
           type="button"
           onClick={() => {
