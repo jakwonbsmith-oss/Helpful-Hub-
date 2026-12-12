@@ -617,6 +617,8 @@ export type HubEventRow = {
   title: string;
   date: string;
   time: string | null;
+  /** Optional end time (HH:MM, same day); null = one hour on Google. */
+  endTime?: string | null;
   allDay: boolean;
   notes: string;
   googleEventId: string | null;
@@ -660,7 +662,10 @@ function googleEventBody(event: HubEventRow): Record<string, unknown> {
   } else {
     const startMs = chicagoWallToUtcMs(event.date, event.time);
     body.start = { dateTime: new Date(startMs).toISOString(), timeZone: HOUSEHOLD_TIME_ZONE };
-    body.end = { dateTime: new Date(startMs + 60 * 60 * 1000).toISOString(), timeZone: HOUSEHOLD_TIME_ZONE };
+    const endMs = event.endTime
+      ? chicagoWallToUtcMs(event.date, event.endTime)
+      : startMs + 60 * 60 * 1000;
+    body.end = { dateTime: new Date(endMs).toISOString(), timeZone: HOUSEHOLD_TIME_ZONE };
   }
   if (event.notes?.trim()) body.description = event.notes.trim().slice(0, 300);
   // Always send recurrence: a rule becomes an RRULE, and a one-off
