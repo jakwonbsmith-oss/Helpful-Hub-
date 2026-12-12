@@ -40,6 +40,7 @@ ListChecks,
 LogOut,
 Mail,
 Menu,
+Mic,
 Moon,
 Pencil,
 Plus,
@@ -150,6 +151,7 @@ type ReminderItemType,
 type Vehicle,
 } from "./hub";
 import { LIST_SUGGESTIONS } from "./listCatalog";
+import { parseVoice, voiceSupported, type VoiceDraft } from "./voice";
 
 
 
@@ -165,6 +167,7 @@ type Sheet =
   | { kind: "caps" }
   | { kind: "vehicle"; vehicle?: Vehicle }
   | { kind: "autoTask"; task?: AutoTask; vehicleId?: number; date?: string }
+  | { kind: "voice" }
   | null;
 
 const inputCls =
@@ -5791,6 +5794,122 @@ const PRIMARY_TABS: { id: Tab; label: string; icon: typeof Home }[] = [
   { id: "settings", label: "Settings", icon: Settings },
 ];
 
+function VoiceSheet({ data, onClose }: { data: HubData; onClose: () => void }) {
+  const [listening, setListening] = useState(false);
+  const [heard, setHeard] = useState("");
+  const [draft, setDraft] = useState<VoiceDraft | null>(null);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const addEvent = useHubMutation((args: Parameters<typeof api.addEvent>[0]) => api.addEvent(args), "Event saved");
+  const addChore = useHubMutation((args: Parameters<typeof api.addChore>[0]) => api.addChore(args), "Chore saved");
+  const addBill = useHubMutation((args: Parameters<typeof api.addBill>[0]) => api.addBill(args), "Bill saved");
+  const addListItem = useHubMutation((args: { listId: number; text: string; categoryId: number | null }) => api.addListItem(args), "Added to list");
+
+  const listen = () => {
+    setError("");
+    setDraft(null);
+    setHeard("");
+    const Ctor = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!Ctor) {
+      setError("Voice isn't supported in this browser. Try Chrome on Android.");
+      return;
+    }
+    const rec = new Ctor();
+    rec.lang = "en-US";
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    setListening(true);
+    rec.onresult = (e: any) => {
+      const text = e.results?.[0]?.[0]?.transcript ?? "";
+      setHeard(text);
+      const parsed = parseVoice(text);
+      if (!parsed) setError("I couldn't make sense of that. Try again, like \"Dentist Friday at 2\".");
+      else setDraft(parsed);
+    };
+    rec.onerror = (e: any) => {
+      setListening(false);
+      setError(e?.error === "not-allowed" ? "Microphone permission was blocked. Allow it in your browser settings and try again." : "I didn't catch that. Try again.");
+    };
+    rec.onend = () => setListening(false);
+    try { rec.start(); } catch { setListening(false); }
+  };
+
+  const describe = (d: VoiceDraft): string => {
+    if (d.kind === "event") return `Event: ${d.title} — ${d.date}${d.time ? ` at ${d.time}` : " (all day)"}`;
+    if (d.kind === "chore") return `Chore: ${d.title} — due ${d.date}`;
+    if (d.kind === "bill") return `Bill: ${d.name} — $${(d.amountCents / 100).toFixed(2)}, due day ${d.dueDay} (shared, split equally)`;
+    return `List${d.listName ? ` (${d.listName})` : ""}: ${d.items.join(", ")}`;
+  };
+
+  const save = async () => {
+    if (!draft) return;
+    setSaving(true);
+    setError("");
+    try {
+      if (draft.kind === "event") {
+        await addEvent.mutateAsync({ title: draft.title, date: draft.date, time: draft.time, endTime: null, allDay: !draft.time, attendeeIds: [], notes: "", repeatPattern: "none", repeatUntil: null });
+      } else if (draft.kind === "chore") {
+        await addChore.mutateAsync({ title: draft.title, assigneeMemberId: null, dueDate: draft.date, priority: "normal", recurrence: "none", recurrenceDays: null, recurrenceIntervalDays: null });
+      } else if (draft.kind === "bill") {
+        if (draft.amountCents <= 0) { setError("I didn't hear an amount. Say it like \"Electric bill 96 dollars due on the 15th\"."); setSaving(false); return; }
+        const equal = equalSplitPercents(data.members.length);
+        await addBill.mutateAsync({ name: draft.name, amountCents: draft.amountCents, category: "Bills", memberId: null, shared: true, dueDay: draft.dueDay, reminderTime: "09:00", startMonth: monthOf(todayKey()), frequency: "monthly", frequencyDays: null, splits: data.members.map((m, i) => ({ memberId: m.id, percent: equal[i] ?? 0 })) });
+      } else {
+        const wanted = (draft.listName ?? "").toLowerCase();
+        const list = data.lists.find((l) => l.name.toLowerCase() === wanted) ??
+          data.lists.find((l) => wanted && l.name.toLowerCase().includes(wanted)) ??
+          data.lists[0];
+        if (!list) { setError("You don't have a list yet. Make one in the Lists tab first."); setSaving(false); return; }
+        for (const item of draft.items) {
+          await addListItem.mutateAsync({ listId: list.id, text: item, categoryId: null });
+        }
+      }
+      onClose();
+    } catch {
+      setError("That didn't save. Try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <SheetShell title="Add by voice" onClose={onClose}>
+      <div className="flex flex-col items-center gap-4 py-2">
+        <button
+          type="button"
+          onClick={listen}
+          disabled={listening}
+          aria-label={listening ? "Listening" : "Tap and speak"}
+          className={`grid h-20 w-20 place-items-center rounded-full text-white ${listening ? "animate-pulse bg-red-500" : "bg-[var(--accent)]"}`}
+        >
+          <Mic size={34} />
+        </button>
+        <p className="text-center font-bold text-[var(--dim)]">
+          {listening ? "Listening…" : "Tap and say it"}
+        </p>
+        <p className="text-center text-sm font-semibold text-[var(--dim)]">
+          "Dentist Friday at 2" · "Electric bill 96 dollars due on the 15th" · "Take out the trash tomorrow" · "Add milk and eggs to groceries"
+        </p>
+        {heard ? <p className="text-center font-black">"{heard}"</p> : null}
+        {draft ? (
+          <div className="w-full rounded-2xl bg-[var(--surface-2)] p-4">
+            <p className="font-black">{describe(draft)}</p>
+            <div className="mt-3 flex gap-2">
+              <button type="button" onClick={() => void save()} disabled={saving} className="flex-1 rounded-xl bg-[var(--accent)] px-4 py-3 font-black text-white disabled:opacity-60">
+                {saving ? "Saving…" : "Add it"}
+              </button>
+              <button type="button" onClick={listen} disabled={listening || saving} className="flex-1 rounded-xl border border-[var(--border)] px-4 py-3 font-black disabled:opacity-60">
+                Say it again
+              </button>
+            </div>
+          </div>
+        ) : null}
+        {error ? <p className="text-center font-bold text-red-400" role="alert">{error}</p> : null}
+      </div>
+    </SheetShell>
+  );
+}
+
 export function App() {
   const [tab, setTab] = useState<Tab>("calendar");
   // Theme: a per-device choice stored in localStorage ("system" is the
@@ -6373,6 +6492,7 @@ export function App() {
           <div className="relative ml-auto flex shrink-0 gap-2">
             {/* Kid Safe View: kids can't add anything, so no quick-add. */}
             {!isKid ? (
+              <>
               <button
                 type="button"
                 aria-label="Quick add"
@@ -6385,6 +6505,17 @@ export function App() {
               >
                 <Plus size={22} strokeWidth={3} />
               </button>
+              {voiceSupported() && !isKid ? (
+                <button
+                  type="button"
+                  aria-label="Add by voice"
+                  onClick={() => { setSheet({ kind: "voice" }); setQuickOpen(false); setMenuOpen(false); }}
+                  className="grid h-10 w-10 place-items-center rounded-xl bg-[var(--surface-2)]"
+                >
+                  <Mic size={20} />
+                </button>
+              ) : null}
+              </>
             ) : null}
             <button
               type="button"
@@ -6726,6 +6857,8 @@ export function App() {
           <VehicleSheet initial={sheet.vehicle} onClose={() => setSheet(null)} />
         ) : sheet.kind === "autoTask" ? (
           <AutoTaskSheet data={data} initial={sheet.task} presetVehicleId={sheet.vehicleId} presetDate={sheet.date} onClose={() => setSheet(null)} />
+        ) : sheet.kind === "voice" ? (
+          <VoiceSheet data={data} onClose={() => setSheet(null)} />
         ) : null
       ) : sheet && sheet.kind === "vehicle" ? (
         <VehicleSheet initial={sheet.vehicle} onClose={() => setSheet(null)} />
