@@ -98,9 +98,34 @@ if (pushConfigured()) {
   }, 30_000);
 }
 
+/** Standard security headers on every response: no framing the app in
+    another site, no content-type sniffing, no referrer leaking to
+    other sites, HTTPS pinned for a year, and camera/mic/location off
+    (the app never uses them). */
+const SECURITY_HEADERS: Record<string, string> = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "same-origin",
+  "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+};
+
+function withSecurityHeaders(res: Response): Response {
+  const headers = new Headers(res.headers);
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+    headers.set(name, value);
+  }
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
 Bun.serve({
   port,
   async fetch(req) {
+    return withSecurityHeaders(await handleRequest(req));
+  },
+});
+
+async function handleRequest(req: Request): Promise<Response> {
     const url = new URL(req.url);
 
     // External-cron trigger for the same push sweep the interval runs.
@@ -207,7 +232,6 @@ Bun.serve({
       return new Response(Bun.file(filePath));
     }
     return new Response(Bun.file(path.join(distDir, "index.html")));
-  },
-});
+}
 
 console.log(`Helpful Hub running on http://localhost:${port}`);
