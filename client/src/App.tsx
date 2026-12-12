@@ -24,6 +24,7 @@ CalendarDays,
 Car,
 Check,
 ChevronLeft,
+Clock,
 ChevronRight,
   Copy,
 Fingerprint,
@@ -146,10 +147,10 @@ type Vehicle,
 
 
 
-type Tab = "calendar" | "lists" | "chores" | "meals" | "budget" | "family" | "auto" | "settings";
+type Tab = "calendar" | "lists" | "schedule" | "chores" | "meals" | "budget" | "auto" | "settings";
 
 type Sheet =
-  | { kind: "event"; event?: HubEvent; date?: string }
+  | { kind: "event"; event?: HubEvent; date?: string; time?: string }
   | { kind: "chore"; chore?: Chore; date?: string }
   | { kind: "meal"; date: string; slot: MealSlot }
   | { kind: "member"; member?: Member }
@@ -1789,6 +1790,273 @@ function ChoresTab({
   );
 }
 
+
+/* ----------------------------- Schedule tab ----------------------------- */
+
+/** One day as an hour-by-hour timeline, fed by the same data as the
+    calendar: events at their times, meals at their slot times, and
+    all-day items, holidays, bills, chores, and auto services due that
+    day listed up top. Tapping an item edits it; tapping an empty hour
+    adds an event there. */
+function ScheduleTab({
+  data,
+  selectedDay,
+  onSelectDay,
+  setSheet,
+  isKid,
+}: {
+  data: HubData;
+  selectedDay: string;
+  onSelectDay: (d: string) => void;
+  setSheet: (s: Sheet) => void;
+  /** Kid Safe View: rows are plain text — no edit forms, no adding. */
+  isKid: boolean;
+}) {
+  const today = todayKey();
+  const day = selectedDay;
+  const isToday = day === today;
+  const events = displayEventsOnDay(data, day);
+  const eventAllDay = (e: (typeof events)[number]) =>
+    e.source === "hub" ? e.event.allDay : e.googleEvent.allDay;
+  const eventTime = (e: (typeof events)[number]) =>
+    e.source === "hub" ? e.event.time : e.googleEvent.time;
+  const allDayEvents = events.filter((e) => eventAllDay(e) || !eventTime(e));
+  const timedEvents = events.filter((e) => !eventAllDay(e) && eventTime(e));
+  const dayMeals = data.meals.filter((m) => m.date === day);
+  const dayChores = data.chores.filter((c) => c.dueDate === day);
+  const dayBillOccs = billOccurrencesOnDay(data.bills, data.billPayments, day);
+  const dayAutos = (data.autoTasks ?? []).filter((t) => t.dueDate === day);
+  const dayHolidays = holidaysOnDay(day);
+  const hasDue =
+    dayHolidays.length > 0 ||
+    allDayEvents.length > 0 ||
+    dayBillOccs.length > 0 ||
+    dayChores.length > 0 ||
+    dayAutos.length > 0;
+
+  const now = new Date();
+  const nowHour = now.getHours();
+  const nowRowRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (isToday) nowRowRef.current?.scrollIntoView({ block: "center" });
+  }, [day, isToday]);
+
+  const hourItems = (hour: number) => {
+    const evs = timedEvents.filter((e) => Number((eventTime(e) ?? "00:00").slice(0, 2)) === hour);
+    const meals = MEAL_SLOTS.filter(
+      (slot) => Number(slot.time.slice(0, 2)) === hour,
+    ).flatMap((slot) =>
+      dayMeals.filter((m) => m.slot === slot.slot).map((meal) => ({ slot, meal })),
+    );
+    return { evs, meals };
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <h1 className="text-2xl font-black">Schedule</h1>
+          <p className="text-[var(--dim)]">{formatDayLong(day)}{isToday ? " · Today" : ""}</p>
+        </div>
+        <div className="flex items-center gap-1">
+          {!isToday ? (
+            <button
+              type="button"
+              onClick={() => onSelectDay(today)}
+              className="rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-sm font-black"
+            >
+              Today
+            </button>
+          ) : null}
+          <button
+            type="button"
+            aria-label="Previous day"
+            onClick={() => onSelectDay(addDays(day, -1))}
+            className="grid h-9 w-9 place-items-center rounded-full bg-[var(--surface-2)]"
+          >
+            <ChevronLeft size={18} />
+          </button>
+          <button
+            type="button"
+            aria-label="Next day"
+            onClick={() => onSelectDay(addDays(day, 1))}
+            className="grid h-9 w-9 place-items-center rounded-full bg-[var(--surface-2)]"
+          >
+            <ChevronRight size={18} />
+          </button>
+        </div>
+      </div>
+
+      {hasDue ? (
+        <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+          <h2 className="mb-3 text-lg font-black">All day &amp; due</h2>
+          <ul className="flex flex-col gap-2">
+            {dayHolidays.map((h) => (
+              <HolidayRow key={h.name} holiday={h} />
+            ))}
+            {allDayEvents.map((e) =>
+              e.source !== "hub" ? (
+                <li key={e.key} className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
+                  <AttendeeBars colors={e.colors} />
+                  <span className="min-w-0 flex-1 truncate font-bold">{e.googleEvent.title}</span>
+                  <span className="shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-black text-[var(--dim)]">{e.googleEvent.ownerName} (Google)</span>
+                  <span className="shrink-0 font-bold text-[var(--dim)]">All day</span>
+                </li>
+              ) : isKid ? (
+                <li key={e.key} className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">
+                  <AttendeeBars colors={e.colors} />
+                  <span className="min-w-0 flex-1 truncate font-bold">{e.event.title}</span>
+                  <span className="shrink-0 font-bold text-[var(--dim)]">All day</span>
+                </li>
+              ) : (
+                <li key={e.key}>
+                  <button
+                    type="button"
+                    onClick={() => setSheet({ kind: "event", event: e.event })}
+                    className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
+                  >
+                    <AttendeeBars colors={e.colors} />
+                    <span className="min-w-0 flex-1 truncate font-bold">{e.event.title}</span>
+                    <span className="shrink-0 font-bold text-[var(--dim)]">All day</span>
+                  </button>
+                </li>
+              ),
+            )}
+            {dayBillOccs.map((occ) => (
+              <BillOccurrenceRow
+                key={`sched-bill-${occ.bill.id}-${occ.monthKey}`}
+                data={data}
+                occ={occ}
+                subline={billDueSubline(data, occ)}
+                setSheet={setSheet}
+              />
+            ))}
+            {dayChores.map((c) => {
+              const inner = (
+                <>
+                  <span className={`min-w-0 flex-1 truncate font-bold ${c.done ? "text-[var(--dim)] line-through" : ""}`}>
+                    {c.title}
+                  </span>
+                  <span className="shrink-0 text-sm font-bold text-[var(--dim)]">
+                    {memberName(data.members, c.assigneeMemberId)?.name ?? "Anyone"}
+                  </span>
+                </>
+              );
+              return (
+                <li key={c.id}>
+                  {isKid ? (
+                    <div className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5">{inner}</div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setSheet({ kind: "chore", chore: c })}
+                      className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-left"
+                    >
+                      {inner}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+            {dayAutos.map((t) => (
+              <AutoTaskRow key={`sched-auto-${t.id}`} data={data} task={t} setSheet={setSheet} />
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 sm:px-5">
+        {Array.from({ length: 24 }, (_, hour) => {
+          const { evs, meals } = hourItems(hour);
+          const label = formatTime(`${String(hour).padStart(2, "0")}:00`);
+          const canAdd = !isKid && day >= today;
+          return (
+            <div
+              key={hour}
+              ref={isToday && hour === nowHour ? nowRowRef : undefined}
+              className="relative flex min-h-14 gap-3 border-b border-[var(--border)] py-2 last:border-b-0"
+            >
+              <span className="w-16 shrink-0 pt-1 text-right text-xs font-black text-[var(--dim)] tnum">
+                {label}
+              </span>
+              <div className="relative min-w-0 flex-1">
+                {canAdd ? (
+                  <button
+                    type="button"
+                    aria-label={`Add event at ${label}`}
+                    onClick={() =>
+                      setSheet({ kind: "event", date: day, time: `${String(hour).padStart(2, "0")}:00` })
+                    }
+                    className="absolute inset-0 rounded-xl"
+                  />
+                ) : null}
+                <div className="relative flex flex-col gap-1.5">
+                  {evs.map((e) =>
+                    e.source !== "hub" ? (
+                      <div key={e.key} className="flex items-center gap-2 rounded-xl bg-[var(--surface-2)] px-3 py-2">
+                        <AttendeeBars colors={e.colors} />
+                        <span className="min-w-0 flex-1 truncate font-bold">{e.googleEvent.title}</span>
+                        <span className="shrink-0 text-sm font-bold text-[var(--dim)] tnum">{formatTime(e.googleEvent.time ?? "")}</span>
+                      </div>
+                    ) : isKid ? (
+                      <div key={e.key} className="flex items-center gap-2 rounded-xl bg-[var(--surface-2)] px-3 py-2">
+                        <AttendeeBars colors={e.colors} />
+                        <span className="min-w-0 flex-1 truncate font-bold">{e.event.title}</span>
+                        <span className="shrink-0 text-sm font-bold text-[var(--dim)] tnum">{formatTime(e.event.time ?? "")}</span>
+                      </div>
+                    ) : (
+                      <button
+                        key={e.key}
+                        type="button"
+                        onClick={() => setSheet({ kind: "event", event: e.event })}
+                        className="flex items-center gap-2 rounded-xl bg-[var(--surface-2)] px-3 py-2 text-left"
+                      >
+                        <AttendeeBars colors={e.colors} />
+                        <span className="min-w-0 flex-1 truncate font-bold">{e.event.title}</span>
+                        <span className="shrink-0 text-sm font-bold text-[var(--dim)] tnum">{formatTime(e.event.time ?? "")}</span>
+                      </button>
+                    ),
+                  )}
+                  {meals.map(({ slot, meal }) =>
+                    isKid ? (
+                      <div key={meal.id} className="flex items-center gap-2 rounded-xl bg-[var(--surface-2)] px-3 py-2">
+                        <UtensilsCrossed size={16} className="shrink-0 text-[var(--dim)]" />
+                        <span className="min-w-0 flex-1 truncate font-bold">{meal.dish}</span>
+                        <span className="shrink-0 text-sm font-bold text-[var(--dim)]">{slot.label}</span>
+                      </div>
+                    ) : (
+                      <button
+                        key={meal.id}
+                        type="button"
+                        onClick={() => setSheet({ kind: "meal", date: day, slot: slot.slot })}
+                        className="flex items-center gap-2 rounded-xl bg-[var(--surface-2)] px-3 py-2 text-left"
+                      >
+                        <UtensilsCrossed size={16} className="shrink-0 text-[var(--dim)]" />
+                        <span className="min-w-0 flex-1 truncate font-bold">{meal.dish}</span>
+                        <span className="shrink-0 text-sm font-bold text-[var(--dim)]">{slot.label}</span>
+                      </button>
+                    ),
+                  )}
+                </div>
+                {isToday && hour === nowHour ? (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute right-0 left-0 z-10 flex items-center"
+                    style={{ top: `${(now.getMinutes() / 60) * 100}%` }}
+                  >
+                    <span className="h-2 w-2 shrink-0 rounded-full bg-red-500" />
+                    <span className="h-0.5 flex-1 bg-red-500" />
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          );
+        })}
+      </section>
+    </div>
+  );
+}
+
 /* ------------------------------- Meals tab ------------------------------ */
 
 function MealsTab({
@@ -2117,7 +2385,7 @@ function BudgetTab({
         </div>
         {data.members.length === 0 ? (
           <p className="text-[var(--dim)]">
-            Add family members on the Family tab and each person&apos;s percentage of shared
+            Add family members in Settings and each person&apos;s percentage of shared
             bills will show up here.
           </p>
         ) : (
@@ -2520,6 +2788,7 @@ function AutoTab({
 
 function SettingsTab({
   data,
+  setSheet,
   theme,
   themePref,
   onThemePref,
@@ -2530,6 +2799,7 @@ function SettingsTab({
   install,
 }: {
   data: HubData;
+  setSheet: (s: Sheet) => void;
   theme: "dark" | "light";
   themePref: ThemePreference;
   onThemePref: (pref: ThemePreference) => void;
@@ -2927,7 +3197,6 @@ function SettingsTab({
           <button type="submit" disabled={setHousehold.isPending} className="rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-white disabled:opacity-60">Save Household</button>
         </form>
         <div className="mt-4 grid grid-cols-2 gap-2">
-          <button type="button" onClick={() => goTab("family")} className="rounded-2xl bg-[var(--surface-2)] px-3 py-3 text-left"><span className="block font-black">Family</span><span className="block text-sm font-semibold text-[var(--dim)]">{data.members.length} people · Manage members</span></button>
           <button type="button" onClick={() => goTab("auto")} className="rounded-2xl bg-[var(--surface-2)] px-3 py-3 text-left"><span className="block font-black">Auto</span><span className="block text-sm font-semibold text-[var(--dim)]">{openCount} open{overdueAuto > 0 ? ` · ${overdueAuto} overdue` : ""} · View vehicles</span></button>
           <button type="button" onClick={() => goTab("budget")} className="rounded-2xl bg-[var(--surface-2)] px-3 py-3 text-left"><span className="block font-black">Budget</span><span className="block text-sm font-semibold text-[var(--dim)]">{data.monthlyBudgetCents != null ? `${moneyExact(data.monthlyBudgetCents)}/mo budget` : "No budget set"} · {data.bills.length} bills</span></button>
         </div>
@@ -2937,6 +3206,8 @@ function SettingsTab({
         <h2 className="mb-2 flex items-center gap-2 text-lg font-black"><Users size={19} className="text-[var(--accent)]" /> People &amp; Invites</h2>
         <InviteManager data={data} authUser={authUser} onRemoveSelf={onSignOut} idPrefix="settings-invite" />
       </section>
+
+      <FamilySection data={data} setSheet={setSheet} />
 
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5" aria-label="Fingerprint sign-in">
         <h2 className="mb-2 flex items-center gap-2 text-lg font-black"><Fingerprint size={19} className="text-[var(--accent)]" /> Fingerprint sign-in</h2>
@@ -3597,16 +3868,12 @@ function PasskeyManager() {
 
 /* ------------------------------ Family tab ------------------------------ */
 
-function FamilyTab({
+function FamilySection({
   data,
   setSheet,
-  authUser,
-  onRemoveSelf,
 }: {
   data: HubData;
   setSheet: (s: Sheet) => void;
-  authUser: AuthUser;
-  onRemoveSelf?: () => void;
 }) {
   const [name, setName] = useState("");
   const [color, setColor] = useState<string | null>(null);
@@ -3638,21 +3905,14 @@ function FamilyTab({
   };
 
   return (
-    <div className="flex flex-col gap-4">
-      <h1 className="text-2xl font-black">Family</h1>
-      <p className="-mt-2 text-[var(--dim)]">
+    <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5" aria-label="Family">
+      <h2 className="mb-1 flex items-center gap-2 text-lg font-black">
+        <Users size={19} className="text-[var(--accent)]" /> Family
+      </h2>
+      <p className="mb-3 text-sm font-semibold text-[var(--dim)]">
         People in the household appear as chore assignees and event tags.
       </p>
-      <section className="rounded-3xl border border-[var(--accent)]/40 bg-[var(--surface)] p-4 sm:p-5" aria-label="Invite family to log in">
-        <h2 className="flex items-center gap-2 text-lg font-black">
-          <UserPlus size={19} className="text-[var(--accent)]" /> Invite family to log in
-        </h2>
-        <InviteManager data={data} authUser={authUser} onRemoveSelf={onRemoveSelf} idPrefix="family-invite" />
-      </section>
-      <form
-        onSubmit={submit}
-        className="flex flex-col gap-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
-      >
+      <form onSubmit={submit} className="flex flex-col gap-3">
         <div>
           <label htmlFor="member-name" className={labelCls}>Name</label>
           <input
@@ -3672,9 +3932,9 @@ function FamilyTab({
       </form>
 
       {data.members.length === 0 ? (
-        <p className="text-[var(--dim)]">No family members yet. Add the first person above.</p>
+        <p className="mt-3 text-[var(--dim)]">No family members yet. Add the first person above.</p>
       ) : (
-        <ul className="flex flex-col gap-2">
+        <ul className="mt-3 flex flex-col gap-2">
           {data.members.map((m) => {
             const upcoming = data.events.filter((e) => e.attendeeIds.includes(m.id) && e.date >= today).length;
             const openChores = data.chores.filter((c) => !c.done && c.assigneeMemberId === m.id).length;
@@ -3737,7 +3997,7 @@ function FamilyTab({
           })}
         </ul>
       )}
-    </div>
+    </section>
   );
 }
 
@@ -3860,11 +4120,13 @@ function EventSheet({
   data,
   initial,
   presetDate,
+  presetTime,
   onClose,
 }: {
   data: HubData;
   initial?: HubEvent;
   presetDate?: string;
+  presetTime?: string;
   onClose: () => void;
 }) {
   const [title, setTitle] = useState(initial?.title ?? "");
@@ -3873,7 +4135,7 @@ function EventSheet({
     // New events can't start in the past: a past preset day opens on today.
     return !initial && d < todayKey() ? todayKey() : d;
   });
-  const [time, setTime] = useState(initial?.time ?? "18:00");
+  const [time, setTime] = useState(initial?.time ?? presetTime ?? "18:00");
   const [allDay, setAllDay] = useState(initial?.allDay ?? false);
   // Repeat rule: stored once on the event's date; the calendar expands
   // it into an occurrence on every matching day. Editing or deleting
@@ -5295,23 +5557,23 @@ function AutoTaskSheet({
 
 const TABS: { id: Tab; label: string; icon: typeof Home }[] = [
   { id: "calendar", label: "Calendar", icon: CalendarDays },
+  { id: "schedule", label: "Schedule", icon: Clock },
   { id: "lists", label: "Lists", icon: ShoppingCart },
   { id: "chores", label: "Chores", icon: ListChecks },
   { id: "meals", label: "Meals", icon: UtensilsCrossed },
   { id: "budget", label: "Budget", icon: Wallet },
-  { id: "family", label: "Family", icon: Users },
   { id: "auto", label: "Auto", icon: Car },
   { id: "settings", label: "Settings", icon: Settings },
 ];
 
-// The fixed bottom tab bar shows only the primary sections, with short
-// labels. Chores, Meals, Auto, and Settings stay reachable from the
-// hamburger menu exactly as today.
+// The fixed bottom tab bar: Calendar, Lists, Schedule, Budget, Settings.
+// Chores, Meals, and Auto stay reachable from the hamburger menu.
 const PRIMARY_TABS: { id: Tab; label: string; icon: typeof Home }[] = [
   { id: "calendar", label: "Calendar", icon: CalendarDays },
   { id: "lists", label: "Lists", icon: ShoppingCart },
+  { id: "schedule", label: "Schedule", icon: Clock },
   { id: "budget", label: "Budget", icon: Wallet },
-  { id: "family", label: "Family", icon: Users },
+  { id: "settings", label: "Settings", icon: Settings },
 ];
 
 export function App() {
@@ -5516,14 +5778,14 @@ export function App() {
   // kid is linked to — null when a parent hasn't linked them yet.
   const isKid = myAccount?.isKid === true || authUser?.isKid === true;
   const kidMemberId = myAccount?.memberId ?? null;
-  // Kid Safe View: kids only ever see Calendar, Chores, and Meals.
+  // Kid Safe View: kids only ever see Calendar, Schedule, Chores, and Meals.
   // Lists, Budget, Family, Auto, and Settings are hidden from the menu
   // and the bottom tab bar (the redirect below sends a kid back to the
   // Calendar if they land on one anyway).
   const hiddenMenuTabs = useMemo(() => {
     const hidden = new Set<string>();
     if (isKid) {
-      for (const t of ["lists", "budget", "family", "auto", "settings"]) hidden.add(t);
+      for (const t of ["lists", "budget", "auto", "settings"]) hidden.add(t);
     }
     return hidden;
   }, [isKid]);
@@ -5814,7 +6076,7 @@ export function App() {
       setTab("auto");
       setSheet({ kind: "autoTask", date: selectedDay });
     }
-    else setTab("family");
+    else setTab("settings");
   };
 
   if (!authUser) {
@@ -6163,10 +6425,12 @@ export function App() {
               <MealsTab data={data} weekStart={weekStart} onShiftWeek={shiftWeek} setSheet={setSheet} isKid={isKid} />
             )}
             {tab === "budget" && <BudgetTab data={data} setSheet={setSheet} />}
-            {tab === "family" && <FamilyTab data={data} setSheet={setSheet} authUser={authUser} onRemoveSelf={signOut} />}
             {tab === "auto" && <AutoTab data={data} setSheet={setSheet} />}
+            {tab === "schedule" && (
+              <ScheduleTab data={data} selectedDay={selectedDay} onSelectDay={selectDay} setSheet={setSheet} isKid={isKid} />
+            )}
             {tab === "settings" && (
-              <SettingsTab data={data} theme={theme} themePref={themePref} onThemePref={setThemePref} authUser={authUser} onSignOut={signOut} onRequestSignOut={() => setSignOutConfirm(true)} goTab={setTab} install={install} />
+              <SettingsTab data={data} setSheet={setSheet} theme={theme} themePref={themePref} onThemePref={setThemePref} authUser={authUser} onSignOut={signOut} onRequestSignOut={() => setSignOutConfirm(true)} goTab={setTab} install={install} />
             )}
           </>
         )}
@@ -6218,6 +6482,7 @@ export function App() {
             data={data}
             initial={sheet.event}
             presetDate={sheet.date}
+            presetTime={sheet.time}
             onClose={() => setSheet(null)}
           />
         ) : sheet.kind === "chore" ? (
@@ -6318,7 +6583,7 @@ export function App() {
               </li>
               <li className="flex items-start gap-2.5">
                 <Menu size={18} className="mt-0.5 shrink-0 text-[var(--accent)]" />
-                <span>Tap the menu at the top left to jump between Calendar, Lists, Chores, Meals, Budget, and Family.</span>
+                <span>Tap the menu at the top left to jump between Calendar, Schedule, Lists, Chores, Meals, Budget, and Settings.</span>
               </li>
               <li className="flex items-start gap-2.5">
                 <Plus size={18} className="mt-0.5 shrink-0 text-[var(--accent)]" />
