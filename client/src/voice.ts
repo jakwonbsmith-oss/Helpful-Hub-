@@ -6,7 +6,7 @@
 export type VoiceDraft =
   | { kind: "event"; title: string; date: string; time: string | null }
   | { kind: "chore"; title: string; date: string }
-  | { kind: "bill"; name: string; amountCents: number; dueDay: number }
+  | { kind: "bill"; name: string; amountCents: number; dueDay: number; frequency: "once" | "monthly" | "weekly" | "yearly" }
   | { kind: "list"; listName: string | null; items: string[] };
 
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
@@ -112,10 +112,18 @@ export function parseVoice(raw: string): VoiceDraft | null {
     const amountMatch = text.match(/\$\s?(\d+(?:\.\d{1,2})?)/) ??
       text.match(/\b(\d+(?:\.\d{1,2})?)\s*(?:dollars?|bucks?)\b/);
     const dueMatch = text.match(/\bdue (?:on )?(?:the )?(\d{1,2})(?:st|nd|rd|th)?\b/);
+    const frequency = /\bevery week\b|\bweekly\b/.test(text)
+      ? "weekly" as const
+      : /\bevery year\b|\byearly\b|\bannually\b/.test(text)
+        ? "yearly" as const
+        : /\brecurring\b|\bevery month\b|\bmonthly\b/.test(text)
+          ? "monthly" as const
+          : "once" as const;
     let name = text
       .replace(/\$\s?\d+(?:\.\d{1,2})?/g, " ")
       .replace(/\b\d+(?:\.\d{1,2})?\s*(?:dollars?|bucks?)\b/g, " ")
       .replace(/\bdue (?:on )?(?:the )?\d{1,2}(?:st|nd|rd|th)?\b/g, " ")
+      .replace(/\b(recurring|every month|monthly|every week|weekly|every year|yearly|annually)\b/g, " ")
       .replace(/\bbill\b/g, " ");
     name = cleanTitle(name);
     if (!name) name = "Bill";
@@ -124,6 +132,7 @@ export function parseVoice(raw: string): VoiceDraft | null {
       name: `${name} bill`.replace(/\s+bill bill$/i, " bill"),
       amountCents: amountMatch ? Math.round(Number(amountMatch[1]) * 100) : 0,
       dueDay: dueMatch ? Math.min(31, Math.max(1, Number(dueMatch[1]))) : 1,
+      frequency,
     };
   }
 
