@@ -135,3 +135,29 @@ export function aisleRank(text: string): number {
   }
   return best;
 }
+
+const ITEM_CATEGORY = new Map<string, string>();
+for (const [category, items] of Object.entries(LIST_CATALOG)) {
+  for (const item of items) ITEM_CATEGORY.set(item.toLowerCase(), category);
+}
+
+/** Auto category for an item the catalog recognizes, else null.
+    Used for auto headers on grocery-style lists; unrecognized items
+    (goal lists and the like) get no header. */
+export function aisleCategory(text: string): string | null {
+  const t = text.trim().toLowerCase();
+  const exact = ITEM_CATEGORY.get(t);
+  if (exact) return exact;
+  let best: string | null = null;
+  let bestRank = AISLE_ORDER.length;
+  for (const [item, category] of ITEM_CATEGORY) {
+    if (t.includes(item)) {
+      const rank = AISLE_ORDER.indexOf(category);
+      if (rank >= 0 && rank < bestRank) {
+        bestRank = rank;
+        best = category;
+      }
+    }
+  }
+  return best;
+}
