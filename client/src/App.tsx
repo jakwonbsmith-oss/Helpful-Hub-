@@ -5807,10 +5807,19 @@ function VoiceSheet({ data, onClose }: { data: HubData; onClose: () => void }) {
   const addBill = useHubMutation((args: Parameters<typeof api.addBill>[0]) => api.addBill(args), "Bill saved");
   const addListItem = useHubMutation((args: { listId: number; text: string; categoryId: number | null }) => api.addListItem(args), "Added to list");
 
-  const listen = () => {
+  const listen = async () => {
     setError("");
     setDraft(null);
     setHeard("");
+    // Ask for microphone access up front so the permission prompt
+    // shows on the first tap instead of failing silently.
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((t) => t.stop());
+    } catch {
+      setError("Microphone access was blocked. Allow it in your browser settings, then tap the mic again.");
+      return;
+    }
     const Ctor = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!Ctor) {
       setError("Voice isn't supported in this browser. Try Chrome on Android.");
