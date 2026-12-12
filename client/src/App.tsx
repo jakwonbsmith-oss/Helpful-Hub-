@@ -1596,25 +1596,10 @@ function ListCard({
     return [...starts, ...contains].slice(0, 8);
   })();
 
-  const addSuggestion = async (entry: { text: string; category: string | null }) => {
+  const addSuggestion = (entry: { text: string; category: string | null }) => {
     setSuggestionsOpen(false);
-    let categoryId: number | null = null;
-    if (entry.category) {
-      const existing = list.categories.find(
-        (c) => c.name.toLowerCase() === entry.category?.toLowerCase(),
-      );
-      if (existing) {
-        categoryId = existing.id;
-      } else {
-        const res = (await addCategory.mutateAsync({
-          listId: list.id,
-          name: entry.category,
-        })) as { id: number };
-        categoryId = res.id;
-      }
-    }
     addItem.mutate(
-      { listId: list.id, text: entry.text, categoryId },
+      { listId: list.id, text: entry.text, categoryId: draftCategoryId },
       { onSuccess: () => setDraft("") },
     );
   };
@@ -1857,15 +1842,10 @@ function ListCard({
               <li key={`${entry.text}-${entry.category ?? ""}`}>
                 <button
                   type="button"
-                  onClick={() => void addSuggestion(entry)}
+                  onClick={() => addSuggestion(entry)}
                   className="flex w-full items-center gap-2 px-3 py-2.5 text-left hover:bg-[var(--surface-2)]"
                 >
                   <span className="min-w-0 flex-1 truncate font-bold">{entry.text}</span>
-                  {entry.category ? (
-                    <span className="shrink-0 text-sm font-semibold text-[var(--dim)]">
-                      {entry.category}
-                    </span>
-                  ) : null}
                 </button>
               </li>
             ))}
