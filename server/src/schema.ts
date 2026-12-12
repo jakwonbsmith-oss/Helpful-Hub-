@@ -139,6 +139,9 @@ export const events = sqliteTable("events", {
   title: text("title").notNull(),
   date: text("date").notNull(), // YYYY-MM-DD, household local wall-clock
   time: text("time"), // HH:MM, null for all-day events
+  /** Optional end time (HH:MM, same day, after time). Null when the
+      event has no end time or is all day. */
+  endTime: text("end_time"),
   /** 1 when the event is all day — it has no time, and its reminder
       fires at 09:00 (the same fixed morning time chores use). */
   allDay: integer("all_day").notNull().default(0),
