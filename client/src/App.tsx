@@ -150,7 +150,7 @@ type Member,
 type ReminderItemType,
 type Vehicle,
 } from "./hub";
-import { LIST_SUGGESTIONS, aisleCategory, aisleRank } from "./listCatalog";
+import { LIST_SUGGESTIONS, aisleRank } from "./listCatalog";
 import { parseVoice, voiceSupported, type VoiceDraft } from "./voice";
 
 
@@ -1793,28 +1793,7 @@ function ListCard({
       ) : null}
 
       {uncategorized.length > 0 ? (
-        <div className="mb-3 flex flex-col gap-3">
-          {(() => {
-            // Auto headers for recognized grocery/household items, in
-            // store order. Unrecognized items get no header, so goal
-            // lists and the like stay exactly as made.
-            const groups: { header: string | null; items: typeof uncategorized }[] = [];
-            for (const item of uncategorized) {
-              const header = item.done ? null : aisleCategory(item.text);
-              const last = groups[groups.length - 1];
-              if (last && last.header === header) last.items.push(item);
-              else groups.push({ header, items: [item] });
-            }
-            return groups.map((g, gi) => (
-              <div key={gi}>
-                {g.header ? (
-                  <p className="mb-1.5 text-xs font-black tracking-wide text-[var(--accent)] uppercase">{g.header}</p>
-                ) : null}
-                <ul className="flex flex-col gap-2">{g.items.map(itemRow)}</ul>
-              </div>
-            ));
-          })()}
-        </div>
+        <ul className="mb-3 flex flex-col gap-2">{uncategorized.map(itemRow)}</ul>
       ) : null}
 
       {list.categories.map((c) => {
