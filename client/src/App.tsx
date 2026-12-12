@@ -1802,6 +1802,8 @@ function ListCard({
                     </span>
                   ) : (
                     <>
+                      {addOpen ? (
+                        <>
                       <button
                         type="button"
                         aria-label={`Rename category ${c.name}`}
@@ -1821,6 +1823,8 @@ function ListCard({
                       >
                         <Trash2 size={14} />
                       </button>
+                        </>
+                      ) : null}
                       <button
                         type="button"
                         aria-label={`Add item to ${c.name}`}
