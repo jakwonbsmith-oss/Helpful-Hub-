@@ -7,11 +7,15 @@ type UseMutationResult,
 } from "@tanstack/react-query";
 import { FIELDS } from "./fields";
 import {
+BACKGROUND_OPTIONS,
+applyBackground,
 applyTheme,
 readThemePreference,
 resolveTheme,
+saveBackground,
 saveThemePreference,
 systemPrefersDark,
+type BackgroundId,
 type ThemePreference,
 } from "./theme";
 import { useInstallPrompt, type InstallPromptState } from "./installPrompt";
@@ -2889,6 +2893,7 @@ function SettingsTab({
   install: InstallPromptState;
 }) {
   const qc = useQueryClient();
+  const setBackground = useHubMutation((args: { color: BackgroundId }) => api.setBackgroundColor(args));
   // The caller's role, fresh from the server's account list (falling back
   // to the role saved at sign-in). Only owners can change per-hub settings;
   // everyone still sees the saved values.
@@ -3297,6 +3302,32 @@ function SettingsTab({
             {(["system", "dark", "light"] as const).map((p) => (
               <button key={p} type="button" aria-pressed={themePref === p} onClick={() => onThemePref(p)} className={`rounded-full px-3 py-1.5 text-sm font-black ${themePref === p ? "bg-[var(--accent)] text-white" : ""}`}>{p === "system" ? "System" : p === "dark" ? "Dark" : "Light"}</button>
             ))}
+          </div>
+        </div>
+        <div className="mt-2 rounded-2xl bg-[var(--surface-2)] px-3 py-3">
+          <p className="font-black">Background color</p>
+          <p className="text-sm font-semibold text-[var(--dim)]">For everyone in the hub.</p>
+          <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Background color">
+            {BACKGROUND_OPTIONS.map((o) => {
+              const selected = (data.backgroundColor ?? "navy") === o.id;
+              return (
+                <button
+                  key={o.id}
+                  type="button"
+                  aria-pressed={selected}
+                  aria-label={`Background ${o.label}`}
+                  onClick={() => setBackground.mutate({ color: o.id })}
+                  className={`flex items-center gap-2 rounded-full py-1.5 pr-3 pl-1.5 text-sm font-black ${selected ? "bg-[var(--accent)] text-white" : "bg-[var(--surface)]"}`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="h-6 w-6 rounded-full border border-[var(--border)]"
+                    style={{ background: o.swatch }}
+                  />
+                  {o.label}
+                </button>
+              );
+            })}
           </div>
         </div>
         <div className="mt-2 flex items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-3">
@@ -5861,6 +5892,13 @@ export function App() {
     enabled: !!authUser,
   });
   const data: HubData | undefined = hub.data as ApiResponse<typeof api, "getHub"> | undefined;
+  const hubBackground = (data?.backgroundColor ?? null) as BackgroundId | null;
+  useEffect(() => {
+    if (hubBackground && BACKGROUND_OPTIONS.some((o) => o.id === hubBackground)) {
+      applyBackground(hubBackground);
+      saveBackground(hubBackground);
+    }
+  }, [hubBackground]);
   const qc = useQueryClient();
   // The caller's role, fresh from the server's account list (falling back
   // to the role saved at sign-in). Only owners can hide the Support Us bar.
