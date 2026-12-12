@@ -862,7 +862,68 @@ async function createHousehold(ctx: Ctx, name: string | null): Promise<number> {
     .returning({ id: schema.households.id });
   const row = rows[0];
   if (!row) throw new Error("That household couldn't be created. Try again.");
+  await seedExampleData(db, row.id);
   return row.id;
+}
+
+/** A few clearly-marked example items so a brand-new hub's first screens
+    aren't empty. Every name starts with "Example:" and each item deletes
+    like any other. Only ever called for a just-created household —
+    existing households are never touched. Best-effort: a seeding hiccup
+    must never block signup. */
+async function seedExampleData(db: any, householdId: number): Promise<void> {
+  try {
+    const today = todayKeyServer();
+    const addDays = (key: string, days: number) => {
+      const d = new Date(`${key}T12:00:00Z`);
+      d.setUTCDate(d.getUTCDate() + days);
+      return d.toISOString().slice(0, 10);
+    };
+    const tomorrow = addDays(today, 1);
+    const dueDay = ((Number(today.slice(8, 10)) + 4) % 28) + 1;
+    await db.insert(schema.bills).values({
+      householdId,
+      name: "Example: Electric bill",
+      amountCents: 9640,
+      category: "Utilities",
+      isShared: 1,
+      dueDay,
+    });
+    await db.insert(schema.events).values({
+      householdId,
+      title: "Example: Dentist appointment",
+      date: tomorrow,
+      time: "14:00",
+      allDay: 0,
+      color: "#38BDF8",
+      notes: "Example event — delete it anytime.",
+    });
+    await db.insert(schema.chores).values({
+      householdId,
+      title: "Example: Take out the trash",
+      dueDate: tomorrow,
+    });
+    await db.insert(schema.mealPlans).values({
+      householdId,
+      date: today,
+      slot: "dinner",
+      dish: "Example: Spaghetti",
+    });
+    const listRows = await db
+      .insert(schema.lists)
+      .values({ householdId, name: "Groceries" })
+      .returning({ id: schema.lists.id });
+    const listId = listRows[0]?.id;
+    if (listId) {
+      await db.insert(schema.listItems).values([
+        { householdId, listId, text: "Example: Milk" },
+        { householdId, listId, text: "Example: Eggs" },
+        { householdId, listId, text: "Example: Bread" },
+      ]);
+    }
+  } catch {
+    // Examples are a nicety, not a requirement — never fail signup for them.
+  }
 }
 
 /** The display name of one household (its `household_name` setting),
