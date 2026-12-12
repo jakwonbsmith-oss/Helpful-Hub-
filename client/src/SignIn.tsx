@@ -622,7 +622,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
   };
 
   return (
-    <div className="mx-auto flex min-h-screen w-full max-w-md flex-col px-4 pt-safe pb-10">
+    <div className="mx-auto flex h-dvh w-full max-w-md flex-col overflow-y-auto px-4 pt-safe pb-10">
       <div className="flex items-center gap-3 py-3">
 <img src="/logo-mark.png" alt="" className="h-10 w-10 shrink-0 rounded-xl object-cover" />
         <span className="text-lg font-black">Helpful Hub</span>
@@ -640,7 +640,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
         <img
           src={signinPhoto.src}
           alt={signinPhoto.alt}
-          className="h-44 w-full object-cover sm:h-56"
+          className="h-32 w-full object-cover sm:h-44"
         />
       </div>
 
@@ -1009,11 +1009,7 @@ const googleBtnRef = useRef<HTMLDivElement>(null);
                 ? "Create your own login and start a brand-new hub for your household. Your bills, calendar, lists, and everything else start empty. We'll email you a 6-digit code to verify your address. If someone already invited you to their hub, join with an invite code instead."
                 : "Sign in with your own login to open your hub. Everyone in your household signs in with their own email and password, and you all see the same saved hub."}
             </p>
-            {!creating ? (
-              <p className="mt-2 font-semibold text-[var(--dim)]">
-                Bills, calendar, chores, meals, lists, budget, and family. Everything your household runs on, together in one hub.
-              </p>
-            ) : null}
+
 
             <div className="mt-5 grid grid-cols-2 gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-1" role="tablist" aria-label="Sign in or create account">
               <button
