@@ -69,7 +69,7 @@ export const LIST_CATALOG: Record<string, string[]> = {
     "Aluminum foil", "Plastic wrap", "Parchment paper", "Ziploc bags",
     "Storage containers", "Dish soap", "Dishwasher pods", "Laundry detergent",
     "Fabric softener", "Dryer sheets", "Bleach", "All-purpose cleaner",
-    "Glass cleaner", "Bathroom cleaner", "Disinfectant wipes", "Sponges",
+    "Glass cleaner", "Bathroom cleaner", "Toilet cleaner", "Toilet bowl cleaner", "Floor cleaner", "Laundry pods", "Paper towels holder", "Disinfectant wipes", "Sponges",
     "Paper towels holder", "Light bulbs", "Batteries", "Candles", "Matches",
     "Lighter", "Air freshener", "Hand soap", "Bar soap", "Body wash",
     "Shampoo", "Conditioner", "Toothpaste", "Toothbrush", "Dental floss",
