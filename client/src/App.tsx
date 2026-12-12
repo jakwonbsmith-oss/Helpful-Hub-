@@ -1100,16 +1100,30 @@ function CalendarTab({
       </section>
 
       {detailDay !== null ? (
-      <Card title={formatDayLong(selectedDay)}>
+      <Card
+        title={formatDayLong(selectedDay)}
+        headerAction={
+          <button
+            type="button"
+            onClick={() => {
+              onSelectDay(today);
+              setDetailDay(null);
+            }}
+            className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent)] px-4 py-2 text-base font-black text-white"
+          >
+            <ChevronLeft size={20} strokeWidth={3} /> Upcoming
+          </button>
+        }
+      >
         <button
           type="button"
           onClick={() => {
             onSelectDay(today);
             setDetailDay(null);
           }}
-          className="mb-3 flex items-center gap-1 text-sm font-black text-[var(--accent)]"
+          className="mb-3 flex items-center gap-1 py-1 pr-2 text-base font-black text-[var(--accent)]"
         >
-          <ChevronLeft size={16} strokeWidth={3} /> Upcoming
+          <ChevronLeft size={20} strokeWidth={3} /> Upcoming
         </button>
         {dayEvents.length === 0 &&
         dayChores.length === 0 &&
