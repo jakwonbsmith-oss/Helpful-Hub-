@@ -2549,15 +2549,11 @@ function BudgetTab({
                       className="min-w-0 flex-1 text-left"
                     >
                       <span className="block truncate font-bold">{b.name}</span>
-                      <span className="block text-sm font-semibold text-[var(--dim)]">
-                        {b.category}
-                        {billFrequency(b) !== "monthly" ? ` · ${billFrequencyLabel(b)}` : ""}
-                        {b.dueDay ? ` · Due day ${b.dueDay}` : ""} ·{" "}
-                        {b.shared || b.memberId == null
-                          ? "Shared split"
-                          : `Personal · ${owner?.name ?? "Unassigned"}`}
-                        {` · Starts ${formatMonthLong(startsThisMonth)}`}
-                      </span>
+                      {b.dueDay ? (
+                        <span className="block text-sm font-semibold text-[var(--dim)]">
+                          Due day {b.dueDay}
+                        </span>
+                      ) : null}
                     </button>
                     <span className="shrink-0 font-black tnum">{moneyExact(b.amountCents)}{billAmountSuffix(b)}</span>
                     {notStarted ? (
