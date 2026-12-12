@@ -233,10 +233,24 @@ export const lists = sqliteTable("lists", {
     .$defaultFn(() => new Date()),
 });
 
+/** A section inside a list (FOOD / NON FOOD on a grocery list). Empty
+    categories stay visible so the section is ready for items. */
+export const listCategories = sqliteTable("list_categories", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  householdId: integer("household_id").notNull(),
+  listId: integer("list_id").notNull(),
+  name: text("name").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 export const listItems = sqliteTable("list_items", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   householdId: integer("household_id").notNull(),
   listId: integer("list_id").notNull(),
+  /** Section the item sits in; null = uncategorized. */
+  categoryId: integer("category_id"),
   text: text("text").notNull(),
   done: integer("done").notNull().default(0),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
