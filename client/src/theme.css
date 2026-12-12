@@ -67,6 +67,46 @@
 [data-theme="light"] .text-teal-300 { color: #0f766e; }
 [data-theme="light"] .text-amber-400 { color: #b45309; }
 
+/* Background colors (Settings → Appearance): a per-device choice stored
+   as data-bg on <html> (see theme.ts). Each palette redefines the full
+   variable set, so it wins over the dark/light theme while picked.
+   "navy" is the default theme itself and sets no attribute. */
+[data-bg="forest"] {
+  color-scheme: dark;
+  --bg: #07130c; --surface: #0b1d12; --surface-2: #12291a; --surface-3: #1a3824;
+  --text: #edf5ee; --dim: #8aa892; --border: #1e3d29; --accent: #16a34a;
+}
+[data-bg="plum"] {
+  color-scheme: dark;
+  --bg: #140a1c; --surface: #1d1029; --surface-2: #2a1839; --surface-3: #38224c;
+  --text: #f3eefb; --dim: #a48fc0; --border: #352257; --accent: #8b5cf6;
+}
+[data-bg="slate"] {
+  color-scheme: dark;
+  --bg: #11161d; --surface: #171e27; --surface-2: #202a36; --surface-3: #2a3746;
+  --text: #edf1f5; --dim: #8d9bab; --border: #2c3a49; --accent: #0ea5e9;
+}
+[data-bg="charcoal"] {
+  color-scheme: dark;
+  --bg: #141210; --surface: #1c1917; --surface-2: #272320; --surface-3: #332e2a;
+  --text: #f5f0ea; --dim: #a89c90; --border: #3a342f; --accent: #d97706;
+}
+[data-bg="teal"] {
+  color-scheme: dark;
+  --bg: #04161a; --surface: #07222a; --surface-2: #0c3039; --surface-3: #11414c;
+  --text: #eaf6f8; --dim: #82a8b0; --border: #174a56; --accent: #0d9488;
+}
+[data-bg="cream"] {
+  color-scheme: light;
+  --bg: #f7f1e5; --surface: #fffdf8; --surface-2: #f0e6d4; --surface-3: #e4d6bc;
+  --text: #33291a; --dim: #857355; --border: #e0d2b4; --accent: #b45309;
+}
+[data-bg="sage"] {
+  color-scheme: light;
+  --bg: #e9efe6; --surface: #fbfdf9; --surface-2: #dbe5d4; --surface-3: #c8d8bc;
+  --text: #22301f; --dim: #66755f; --border: #c3d2b6; --accent: #4d7c0f;
+}
+
 body {
   font-family: var(--font-sans);
 }
