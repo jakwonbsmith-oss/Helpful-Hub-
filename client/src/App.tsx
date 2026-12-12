@@ -526,14 +526,13 @@ function BillOccurrenceRow({
 }
 
 function billDueSubline(data: HubData, occ: BillOccurrence): string {
-  const base = billOwnerLabel(data, occ.bill);
   if (occ.paid) {
     const paidDate = billPaidDate(data.billPayments, occ.bill.id, occ.dueKey);
-    return paidDate ? `Paid ${formatDayShort(paidDate)} · ${base}` : `Paid · ${base}`;
+    return paidDate ? `Paid ${formatDayShort(paidDate)}` : "Paid";
   }
-  if (occ.overdue) return `Overdue — was due ${formatDayShort(occ.dueKey)} · ${base}`;
-  if (occ.dueKey === todayKey()) return `Due today · ${base}`;
-  return `Due ${relativeDayLabel(occ.dueKey).toLowerCase()} · ${base}`;
+  if (occ.overdue) return `Overdue — was due ${formatDayShort(occ.dueKey)}`;
+  if (occ.dueKey === todayKey()) return "Due today";
+  return `Due ${relativeDayLabel(occ.dueKey).toLowerCase()}`;
 }
 
 /* ------------------------- Auto tasks on dates -------------------------- */
